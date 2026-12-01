@@ -1,806 +1,1500 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import baliBahasaDataset from "./dataset";
+// Bali Bahasa Dataset v3.0 Expanded
+// Replace your existing src/dataset.js with this file.
+// Compatible with Bali Bahasa App v2.6.0+
+//
+// Item fields (all optional except id/idn/eng):
+//   level          1–3 difficulty (lower is taught first)
+//   note           context shown after answering (never part of the answer)
+//   register       "formal" | "neutral" | "informal" | "slang" | "vulgar"
+//   severity       0–3, swearing only (0 = mild exclamation, 3 = very offensive)
+//   recogniseOnly  true = only "what does this mean?" drills, never "say this"
+//   ageGate        true = hidden unless the profile turns on 18+ words
+//   display        "sign" renders the prompt as a road/public sign
+//   signColor      "red" | "blue" | "yellow" | "green" | "white"
+//
+// Topic fields: recogniseOnly (default for its items), optional (not part of the level path).
 
-const APP_VERSION = "2.5.0";
-const APP_VERSION_LABEL = "Version 2.5 — Polished Guided Learning";
-const STORAGE_KEY = "bali-bahasa-profiles-v25";
-const CORRECT_DELAY_MS = 1600;
+export const DATASET_VERSION = "3.0.0";
 
-function normalize(text) {
-  return String(text || "")
-    .toLowerCase()
-    .replace(/[?.!,;:]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
+  id,
+  idn,
+  eng,
+  level,
+  tags,
+  pattern,
+  breakdown,
+  ...extra
+});
 
-function expandVariants(answer) {
-  const base = normalize(answer);
-  const variants = new Set([base]);
-  const swaps = [
-    ["tidak", "nggak"], ["tidak", "gak"], ["nggak", "tidak"], ["gak", "tidak"],
-    ["saya", "aku"], ["aku", "saya"], ["mau", "ingin"], ["ingin", "mau"],
-    ["bisa", "boleh"], ["boleh", "bisa"]
-  ];
-  swaps.forEach(([from, to]) => variants.add(base.replace(new RegExp(`\\b${from}\\b`, "g"), to)));
-  variants.add(base.replace(/^saya /, ""));
-  variants.add(base.replace(/^aku /, ""));
-  return Array.from(variants).filter(Boolean);
-}
+const makeWord = (id, idn, eng, type = "word", level = 1, tags = [], extra = {}) => ({
+  id,
+  idn,
+  eng,
+  type,
+  level,
+  tags,
+  ...extra
+});
 
-function getAcceptedAnswers(answer) {
-  const raw = String(answer || "").trim();
-  const normal = normalize(raw);
-  const parts = raw
-    .replace(/[(][^)]*[)]/g, "")
-    .replace(/,/g, "/")
-    .split("/")
-    .map((part) => normalize(part))
-    .filter(Boolean);
+const sign = (id, idn, eng, signColor, level = 2, note = "") =>
+  makeWord(id, idn, eng, "sign", level, ["sign"], { display: "sign", signColor, recogniseOnly: true, ...(note ? { note } : {}) });
 
-  const variants = new Set([normal, ...parts]);
-  Array.from(variants).forEach((item) => {
-    variants.add(item.replace(/^(the|a|an) +/, ""));
-  });
-
-  return Array.from(variants).filter(Boolean);
-}
-
-function isCorrect(input, answers) {
-  const value = normalize(input);
-  return answers
-    .flatMap(getAcceptedAnswers)
-    .flatMap(expandVariants)
-    .some((answer) => answer === value);
-}
-
-function shuffle(items) {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function addDays(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function getXpRank(score) {
-  if (score >= 1200) return { level: 6, title: "Confident Speaker", next: 1600 };
-  if (score >= 850) return { level: 5, title: "Local Flow", next: 1200 };
-  if (score >= 550) return { level: 4, title: "Villa & Driver Confidence", next: 850 };
-  if (score >= 300) return { level: 3, title: "Real Conversations", next: 550 };
-  if (score >= 120) return { level: 2, title: "Daily Bali Basics", next: 300 };
-  return { level: 1, title: "First Steps", next: 120 };
-}
-
-function diffHint(wrote, correct) {
-  const a = normalize(wrote).split(" ").filter(Boolean);
-  const b = normalize(correct).split(" ").filter(Boolean);
-  if (!a.length) return "You did not enter an answer.";
-  const missing = b.filter((w) => !a.includes(w));
-  const extra = a.filter((w) => !b.includes(w));
-  if (missing.length) return `Missing: ${missing.slice(0, 4).join(", ")}.`;
-  if (extra.length) return `Check: ${extra.slice(0, 4).join(", ")}.`;
-  return "Very close. Check word order or spelling.";
-}
-
-function safeHint(drill) {
-  if (!drill) return "Use the context first.";
-  if (drill.type === "word-choice") return "Recognise the word before trying to recall it.";
-  if (drill.type === "word-id-en") return "Think of the everyday meaning.";
-  if (drill.type === "word-en-id") return "Recall the Bahasa word from memory.";
-  if (drill.type === "typing") return "Think of the pattern, then fill the key words.";
-  if (drill.type === "builder") return "Start with the subject or request word.";
-  if (drill.type === "listening") return "Listen for the key word.";
-  if (drill.type === "conversation") return "Choose the reply that fits the situation.";
-  return "Use context, not guessing.";
-}
-
-function flattenPhrases(dataset) {
-  return (dataset?.topics || []).flatMap((topic) =>
-    (topic.phrases || []).map((p) => ({ ...p, topicId: topic.id, category: topic.label, topicPriority: topic.priority || 99 }))
+// field: which English form of the slot to use ("eng", "base" for verbs in "Can you ___?", "past" for "I have ___").
+const buildPatternPhrases = (prefix, patternIdn, patternEng, slots, level, tags, field = "eng") =>
+  slots.map((slot, index) =>
+    makePhrase(
+      `${prefix}${String(index + 1).padStart(3, "0")}`,
+      patternIdn.replace("___", slot.idn),
+      patternEng.replace("___", slot[field] || slot.eng),
+      level,
+      tags,
+      `${patternIdn} = ${patternEng}`,
+      [[slot.idn, slot.eng]]
+    )
   );
-}
 
-function flattenWords(dataset) {
-  return (dataset?.topics || []).flatMap((topic) =>
-    (topic.coreWords || []).map((w) => ({ ...w, topicId: topic.id, category: topic.label, topicPriority: topic.priority || 99 }))
-  );
-}
+/* ------------------------------------------------------------------ */
+/* Shared slot lists                                                   */
+/* ------------------------------------------------------------------ */
 
-function flattenConversations(dataset) {
-  return (dataset?.topics || []).flatMap((topic) =>
-    (topic.conversationChains || []).map((c) => ({ ...c, topicId: topic.id, category: topic.label, topicPriority: topic.priority || 99 }))
-  );
-}
-
-const allTopics = baliBahasaDataset?.topics || [];
-const allWords = flattenWords(baliBahasaDataset);
-const allPhrases = flattenPhrases(baliBahasaDataset);
-const allChains = flattenConversations(baliBahasaDataset);
-
-function wordDistractors(word, field) {
-  return shuffle(allWords.filter((w) => w.id !== word.id)).slice(0, 3).map((w) => w[field]);
-}
-
-function phraseDistractors(phrase, field = "idn") {
-  const same = allPhrases.filter((p) => p.id !== phrase.id && p.topicId === phrase.topicId);
-  const other = allPhrases.filter((p) => p.id !== phrase.id && p.topicId !== phrase.topicId);
-  return shuffle([...same, ...other]).slice(0, 3).map((p) => p[field]);
-}
-
-function makeWordDrills(words) {
-  return words.flatMap((w, i) => {
-    const isSameInBothLanguages = normalize(w.idn) === normalize(w.eng);
-    if (isSameInBothLanguages) return [];
-
-    return [
-      {
-        id: `word-choice-${w.id || i}`,
-        sourceId: w.id,
-        type: "word-choice",
-        category: w.category,
-        topicId: w.topicId,
-        scenario: "Word recognition",
-        instruction: "Choose the meaning",
-        prompt: w.idn,
-        answers: [w.eng],
-        options: shuffle([w.eng, ...wordDistractors(w, "eng")]),
-        explanation: `${w.idn} = ${w.eng}`,
-        level: w.level || 1,
-        breakdown: [[w.idn, w.eng]],
-        baseWord: w
-      },
-      {
-        id: `word-id-en-${w.id || i}`,
-        sourceId: w.id,
-        type: "word-id-en",
-        category: w.category,
-        topicId: w.topicId,
-        scenario: "Word meaning",
-        instruction: "Type the English meaning",
-        prompt: w.idn,
-        answers: [w.eng],
-        options: shuffle([w.eng, ...wordDistractors(w, "eng")]),
-        explanation: `${w.idn} = ${w.eng}`,
-        level: w.level || 1,
-        breakdown: [[w.idn, w.eng]],
-        baseWord: w
-      },
-      {
-        id: `word-en-id-${w.id || i}`,
-        sourceId: w.id,
-        type: "word-en-id",
-        category: w.category,
-        topicId: w.topicId,
-        scenario: "Word recall",
-        instruction: "Type the Bahasa Indonesia word",
-        prompt: w.eng,
-        answers: [w.idn],
-        options: shuffle([w.idn, ...wordDistractors(w, "idn")]),
-        explanation: `${w.idn} = ${w.eng}`,
-        level: w.level || 1,
-        breakdown: [[w.idn, w.eng]],
-        baseWord: w
-      }
-    ];
-  });
-}
-
-function makePhraseDrills(phrases) {
-  const typing = phrases.map((p, i) => ({
-    id: `phrase-${p.id || i}`,
-    sourceId: p.id,
-    type: "typing",
-    category: p.category,
-    topicId: p.topicId,
-    scenario: p.category,
-    instruction: "Say this in Bahasa Indonesia",
-    prompt: p.eng,
-    answers: [p.idn],
-    options: shuffle([p.idn, ...phraseDistractors(p)]),
-    explanation: `${p.idn} = ${p.eng}`,
-    breakdown: p.breakdown || [],
-    level: p.level || 1,
-    tags: p.tags || []
-  }));
-
-  const builder = phrases
-    .filter((p) => p.idn.split(" ").length >= 2 && p.idn.split(" ").length <= 8)
-    .map((p, i) => ({
-      id: `builder-${p.id || i}`,
-      sourceId: p.id,
-      type: "builder",
-      category: p.category,
-      topicId: p.topicId,
-      scenario: p.category,
-      instruction: "Build the sentence",
-      prompt: p.eng,
-      answers: [p.idn],
-      tiles: shuffle(p.idn.split(" ")),
-      explanation: `${p.idn} = ${p.eng}`,
-      breakdown: p.breakdown || [],
-      level: p.level || 1,
-      tags: p.tags || []
-    }));
-
-  const listening = phrases.map((p, i) => ({
-    id: `listen-${p.id || i}`,
-    sourceId: p.id,
-    type: "listening",
-    category: p.category,
-    topicId: p.topicId,
-    scenario: p.category,
-    instruction: "Choose the meaning",
-    prompt: p.idn,
-    answers: [p.eng],
-    options: shuffle([p.eng, ...phraseDistractors(p, "eng")]),
-    explanation: `${p.idn} = ${p.eng}`,
-    breakdown: p.breakdown || [],
-    level: p.level || 1,
-    tags: p.tags || []
-  }));
-
-  const choice = phrases.map((p, i) => ({
-    id: `choice-${p.id || i}`,
-    sourceId: p.id,
-    type: "choice",
-    category: p.category,
-    topicId: p.topicId,
-    scenario: p.category,
-    instruction: "Choose the Bahasa phrase",
-    prompt: p.eng,
-    answers: [p.idn],
-    options: shuffle([p.idn, ...phraseDistractors(p)]),
-    explanation: `${p.idn} = ${p.eng}`,
-    breakdown: p.breakdown || [],
-    level: p.level || 1,
-    tags: p.tags || []
-  }));
-
-  return { typing, builder, listening, choice };
-}
-
-function makeConversationDrills(chains) {
-  const out = [];
-  chains.forEach((chain) => {
-    (chain.turns || []).forEach((turn, idx) => {
-      if (turn.speaker !== "user") return;
-      const previous = chain.turns[idx - 1];
-      if (!previous || previous.speaker === "user" || !previous.idn) return;
-      const alternatives = chains.flatMap((c) =>
-        (c.turns || [])
-          .filter((t) => t.speaker === "user" && t.idn !== turn.idn)
-          .map((t) => t.idn)
-      );
-      out.push({
-        id: `conversation-${chain.id}-${idx}`,
-        type: "conversation",
-        category: chain.category,
-        topicId: chain.topicId,
-        scenario: chain.title || chain.category,
-        instruction: "Choose the best reply",
-        theySay: previous.idn,
-        prompt: previous.idn,
-        answers: [turn.idn],
-        options: shuffle([turn.idn, ...shuffle(alternatives).slice(0, 3)]),
-        explanation: `${turn.idn} = ${turn.eng}`,
-        breakdown: [],
-        level: chain.level || 1
-      });
-    });
-  });
-  return out;
-}
-
-const phraseDrills = makePhraseDrills(allPhrases);
-const baseContent = {
-  words: makeWordDrills(allWords),
-  typing: phraseDrills.typing,
-  builder: phraseDrills.builder,
-  listening: phraseDrills.listening,
-  choice: phraseDrills.choice,
-  conversation: makeConversationDrills(allChains)
-};
-
-const levelRoadmap = [
-  { level: 1, title: "First Steps", capability: "Introduce yourself, recognise core words, and ask simple questions.", topics: ["core_basics", "warung_food"], wordLimit: 14, phraseLimit: 12, requiredCorrect: 14 },
-  { level: 2, title: "Daily Bali Basics", capability: "Order simple food, ask where things are, and use polite requests.", topics: ["warung_food", "directions_locations", "time_numbers"], wordLimit: 18, phraseLimit: 18, requiredCorrect: 20 },
-  { level: 3, title: "Real Conversations", capability: "Handle short daily exchanges and simple WhatsApp messages.", topics: ["social_smalltalk", "whatsapp_messages", "transport_driver"], wordLimit: 22, phraseLimit: 22, requiredCorrect: 26 },
-  { level: 4, title: "Villa & Driver Confidence", capability: "Talk to staff, arrange pickups, and explain common villa issues.", topics: ["villa_staff", "transport_driver", "problems_help"], wordLimit: 25, phraseLimit: 28, requiredCorrect: 32 },
-  { level: 5, title: "Local Flow", capability: "Shop, bargain, book services, and understand natural replies.", topics: ["shopping_bargaining", "appointments_services", "social_smalltalk"], wordLimit: 28, phraseLimit: 32, requiredCorrect: 38 },
-  { level: 6, title: "Confident Speaker", capability: "Build flexible daily conversation skills across major Bali situations.", topics: allTopics.map((t) => t.id), wordLimit: 36, phraseLimit: 40, requiredCorrect: 48 }
+const foodItems = [
+  { idn: "nasi goreng", eng: "fried rice" },
+  { idn: "mie goreng", eng: "fried noodles" },
+  { idn: "ayam goreng", eng: "fried chicken" },
+  { idn: "ikan bakar", eng: "grilled fish" },
+  { idn: "sate ayam", eng: "chicken satay" },
+  { idn: "gado-gado", eng: "vegetables with peanut sauce" },
+  { idn: "capcay", eng: "stir-fried vegetables" },
+  { idn: "bakso", eng: "meatball soup" },
+  { idn: "soto ayam", eng: "chicken soup" },
+  { idn: "nasi campur", eng: "mixed rice" },
+  { idn: "ayam betutu", eng: "Balinese spiced chicken" },
+  { idn: "lalapan", eng: "fresh vegetables with sambal" },
+  { idn: "tempe", eng: "tempeh" },
+  { idn: "tahu", eng: "tofu" },
+  { idn: "telur dadar", eng: "omelette" },
+  { idn: "sambal", eng: "chilli sauce" },
+  { idn: "babi guling", eng: "Balinese roast pork" },
+  { idn: "nasi putih", eng: "plain rice" }
 ];
 
-const survivalPacks = [
-  { id: "pack-first-day", label: "First Day in Bali", topics: ["core_basics", "transport_driver", "directions_locations"], description: "Arrive, move around, and ask simple questions." },
-  { id: "pack-food", label: "Order Food", topics: ["warung_food", "time_numbers"], description: "Warung, drinks, spice level, and paying." },
-  { id: "pack-driver", label: "Driver Conversations", topics: ["transport_driver", "directions_locations", "whatsapp_messages"], description: "Pickup, location, traffic, and timing." },
-  { id: "pack-villa", label: "Villa Management", topics: ["villa_staff", "problems_help", "whatsapp_messages"], description: "Housekeeping, maintenance, and staff messages." },
-  { id: "pack-emergency", label: "Problems & Help", topics: ["problems_help", "villa_staff", "transport_driver"], description: "Broken things, urgent help, and practical safety." }
+const drinks = [
+  { idn: "air putih", eng: "water" },
+  { idn: "kopi", eng: "coffee" },
+  { idn: "teh", eng: "tea" },
+  { idn: "es teh", eng: "iced tea" },
+  { idn: "jus mangga", eng: "mango juice" },
+  { idn: "jus alpukat", eng: "avocado juice" },
+  { idn: "kelapa muda", eng: "young coconut" },
+  { idn: "es jeruk", eng: "iced orange juice" },
+  { idn: "kopi susu", eng: "coffee with milk" }
 ];
 
-function blankUser() {
-  return {
-    started: false,
-    activeTab: "learn",
-    learningStage: "intro",
-    currentLevel: 1,
-    completedLevels: [],
-    levelProgress: {},
-    lastUnlocked: null,
-    currentFlow: "level",
-    currentDrillId: "",
-    selectedTopicId: "core_basics",
-    selectedPackId: "pack-first-day",
-    score: 0,
-    coins: 0,
-    streak: 0,
-    bestStreak: 0,
-    completedToday: 0,
-    hearts: 3,
-    feedback: null,
-    wrongIds: [],
-    recentIds: [],
-    drillStats: {},
-    reviewSchedule: {},
-    shuffledOptions: {},
-    builderAnswer: [],
-    phrasebook: [],
-    muted: false,
-    autoPlayAnswer: false,
-    lastCorrectAnswer: ""
-  };
-}
+const places = [
+  { idn: "villa", eng: "the villa" },
+  { idn: "pantai", eng: "the beach" },
+  { idn: "bandara", eng: "the airport" },
+  { idn: "restoran", eng: "the restaurant" },
+  { idn: "warung", eng: "the warung" },
+  { idn: "supermarket", eng: "the supermarket" },
+  { idn: "apotek", eng: "the pharmacy" },
+  { idn: "ATM", eng: "the ATM" },
+  { idn: "hotel", eng: "the hotel" },
+  { idn: "pasar", eng: "the market" },
+  { idn: "pura", eng: "the temple" },
+  { idn: "Sanur", eng: "Sanur" },
+  { idn: "Ubud", eng: "Ubud" },
+  { idn: "Canggu", eng: "Canggu" },
+  { idn: "Seminyak", eng: "Seminyak" },
+  { idn: "Uluwatu", eng: "Uluwatu" }
+];
 
-function chooseNext(items, stats, currentId, schedule = {}, onlyDue = false, recentIds = []) {
-  const today = todayKey();
-  const recentSet = new Set([currentId, ...(recentIds || [])].filter(Boolean));
-  let candidates = items.filter((x) => !recentSet.has(x.id));
-  if (onlyDue) {
-    const due = candidates.filter((x) => !schedule[x.id]?.nextReview || schedule[x.id].nextReview <= today);
-    if (due.length) candidates = due;
-  }
-  if (!candidates.length) candidates = items.filter((x) => x.id !== currentId);
-  if (!candidates.length) candidates = items;
-  if (!candidates.length) return null;
+const staffTasks = [
+  { idn: "bersihkan kamar", eng: "clean the room" },
+  { idn: "bersihkan dapur", eng: "clean the kitchen" },
+  { idn: "ganti handuk", eng: "change the towels" },
+  { idn: "ganti seprai", eng: "change the sheets" },
+  { idn: "matikan AC", eng: "turn off the AC" },
+  { idn: "nyalakan lampu", eng: "turn on the light" },
+  { idn: "tutup pintu", eng: "close the door" },
+  { idn: "buka pintu", eng: "open the door" },
+  { idn: "cek kolam", eng: "check the pool" },
+  { idn: "buang sampah", eng: "take out the rubbish" },
+  { idn: "beli air galon", eng: "buy a water gallon" },
+  { idn: "cek kamar mandi", eng: "check the bathroom" }
+];
 
-  const weighted = candidates.map((item) => {
-    const s = stats[item.id] || { seen: 0, correct: 0, wrong: 0, streak: 0 };
-    const weak = s.wrong * 3 + Math.max(0, s.seen - s.correct);
-    const mastered = Math.min(s.streak * 0.8, 4);
-    return { item, weight: Math.max(1, 1 + weak - mastered) };
+const problems = [
+  { idn: "AC tidak dingin", eng: "the AC is not cold" },
+  { idn: "air panas tidak jalan", eng: "the hot water is not working" },
+  { idn: "lampu mati", eng: "the light is not working" },
+  { idn: "wifi tidak jalan", eng: "the wifi is not working" },
+  { idn: "pintu tidak bisa dibuka", eng: "the door cannot be opened" },
+  { idn: "kunci hilang", eng: "the key is missing" },
+  { idn: "toilet mampet", eng: "the toilet is blocked" },
+  { idn: "air bocor", eng: "water is leaking" },
+  { idn: "listrik mati", eng: "the power is out" },
+  { idn: "ada bau tidak enak", eng: "there is a bad smell" },
+  { idn: "ada nyamuk", eng: "there are mosquitoes" },
+  { idn: "ada semut", eng: "there are ants" }
+];
+
+const times = [
+  { idn: "sekarang", eng: "now" },
+  { idn: "nanti", eng: "later" },
+  { idn: "besok pagi", eng: "tomorrow morning" },
+  { idn: "besok sore", eng: "tomorrow afternoon" },
+  { idn: "malam ini", eng: "tonight" },
+  { idn: "jam tujuh", eng: "at seven o'clock" },
+  { idn: "jam delapan", eng: "at eight o'clock" },
+  { idn: "jam sembilan", eng: "at nine o'clock" },
+  { idn: "jam sepuluh", eng: "at ten o'clock" },
+  { idn: "setelah makan", eng: "after eating" },
+  { idn: "sebelum berangkat", eng: "before leaving" }
+];
+
+// base = plain verb for "Can you ___?" / "I want to ___"; past = participle for "I have ___".
+const verbs = [
+  { idn: "makan", eng: "eat", base: "eat", past: "eaten" },
+  { idn: "minum", eng: "drink", base: "drink", past: "drunk" },
+  { idn: "pergi", eng: "go", base: "go", past: "gone" },
+  { idn: "datang", eng: "come", base: "come", past: "come" },
+  { idn: "tidur", eng: "sleep", base: "sleep", past: "slept" },
+  { idn: "belajar", eng: "study", base: "study", past: "studied" },
+  { idn: "kerja", eng: "work", base: "work", past: "worked" },
+  { idn: "beli", eng: "buy", base: "buy", past: "bought" },
+  { idn: "bayar", eng: "pay", base: "pay", past: "paid" },
+  { idn: "tunggu", eng: "wait", base: "wait", past: "waited" },
+  { idn: "lihat", eng: "see / look", base: "look", past: "seen" },
+  { idn: "cari", eng: "look for", base: "look for it", past: "looked for it" },
+  { idn: "pakai", eng: "use / wear", base: "use it", past: "used it" },
+  { idn: "ambil", eng: "take / get", base: "take it", past: "taken it" },
+  { idn: "kirim", eng: "send", base: "send it", past: "sent it" },
+  { idn: "bantu", eng: "help", base: "help", past: "helped" }
+];
+
+const adjectives = [
+  { idn: "baik", eng: "good / fine" },
+  { idn: "enak", eng: "tasty / nice" },
+  { idn: "mahal", eng: "expensive" },
+  { idn: "murah", eng: "cheap" },
+  { idn: "dekat", eng: "near" },
+  { idn: "jauh", eng: "far" },
+  { idn: "cepat", eng: "fast" },
+  { idn: "lama", eng: "a long time" },
+  { idn: "panas", eng: "hot" },
+  { idn: "dingin", eng: "cold" },
+  { idn: "bersih", eng: "clean" },
+  { idn: "kotor", eng: "dirty" },
+  { idn: "ramai", eng: "busy / crowded" },
+  { idn: "sepi", eng: "quiet" },
+  { idn: "mudah", eng: "easy" },
+  { idn: "susah", eng: "difficult" }
+];
+
+const people = [
+  { idn: "saya", eng: "I / me" },
+  { idn: "aku", eng: "I / me (informal)", note: "Informal — with friends and family." },
+  { idn: "kamu", eng: "you (informal)", note: "Informal. Use Bapak/Ibu or a name with older people." },
+  { idn: "Anda", eng: "you (formal)", note: "Formal — signs, business, and strangers." },
+  { idn: "dia", eng: "he / she" },
+  { idn: "kita", eng: "we / us (including you)", note: "Inclusive — includes the person you're talking to." },
+  { idn: "kami", eng: "we / us (not including you)", note: "Exclusive — does NOT include the person you're talking to." },
+  { idn: "mereka", eng: "they" },
+  { idn: "tamu", eng: "guest" },
+  { idn: "sopir", eng: "driver", note: "Also commonly written 'supir'." },
+  { idn: "teman", eng: "friend" },
+  { idn: "orang", eng: "person / people" }
+];
+
+const needs = [
+  { idn: "bantuan", eng: "help" },
+  { idn: "air", eng: "water" },
+  { idn: "taksi", eng: "a taxi" },
+  { idn: "uang tunai", eng: "cash" },
+  { idn: "istirahat", eng: "a rest" },
+  { idn: "obat", eng: "medicine" },
+  { idn: "handuk", eng: "a towel" },
+  { idn: "charger", eng: "a charger" }
+];
+
+const numbers = [
+  ["satu", "one"], ["dua", "two"], ["tiga", "three"], ["empat", "four"], ["lima", "five"],
+  ["enam", "six"], ["tujuh", "seven"], ["delapan", "eight"], ["sembilan", "nine"], ["sepuluh", "ten"],
+  ["sebelas", "eleven"], ["dua belas", "twelve"], ["dua puluh", "twenty"], ["lima puluh", "fifty"],
+  ["seratus", "one hundred"], ["seribu", "one thousand"], ["sepuluh ribu", "ten thousand"], ["seratus ribu", "one hundred thousand"]
+];
+
+/* ------------------------------------------------------------------ */
+/* Existing topics (fixed)                                             */
+/* ------------------------------------------------------------------ */
+
+const coreBasicsPhrases = [
+  makePhrase("core001", "Nama saya Tony", "My name is Tony", 1, ["intro"], "Nama saya + name", [["nama", "name"], ["saya", "I / my"]]),
+  makePhrase("core002", "Saya dari Australia", "I am from Australia", 1, ["intro"], "Saya dari + place", [["dari", "from"]]),
+  makePhrase("core003", "Saya tinggal di Sanur", "I live in Sanur", 1, ["intro", "location"], "Saya tinggal di + place", [["tinggal", "live"], ["di", "in / at"]]),
+  makePhrase("core004", "Kamu dari mana?", "Where are you from?", 1, ["question"], "Kamu dari mana?", [["dari mana", "from where"]]),
+  makePhrase("core005", "Kamu tinggal di mana?", "Where do you live?", 1, ["question"], "Kamu tinggal di mana?", [["di mana", "where"]]),
+  makePhrase("core006", "Saya tidak tahu", "I do not know", 1, ["core"], "Saya tidak tahu", [["tidak", "not"], ["tahu", "know"]]),
+  makePhrase("core007", "Saya belum tahu", "I do not know yet", 2, ["core"], "Saya belum tahu", [["belum", "not yet"]]),
+  makePhrase("core008", "Bisa bantu saya?", "Can you help me?", 1, ["help"], "Bisa + verb?", [["bisa", "can"], ["bantu", "help"]]),
+  makePhrase("core009", "Tolong ulangi", "Please repeat", 1, ["classroom", "help"], "Tolong + verb", [["tolong", "please"], ["ulangi", "repeat"]]),
+  makePhrase("core010", "Pelan-pelan ya", "Slowly please", 1, ["listening"], "Pelan-pelan ya", [["pelan-pelan", "slowly"], ["ya", "softener — 'okay?'"]]),
+  makePhrase("core011", "Apa artinya?", "What does it mean?", 1, ["learning"], "Apa artinya?", [["arti", "meaning"], ["-nya", "its / the"]]),
+  makePhrase("core012", "Bagaimana cara bilang ini?", "How do you say this?", 3, ["learning"], "Bagaimana cara bilang + object", [["bagaimana", "how"], ["cara", "way"], ["bilang", "say"]]),
+  makePhrase("core013", "Saya sedang belajar Bahasa Indonesia", "I am learning Indonesian", 2, ["learning"], "Saya sedang + verb", [["sedang", "currently"]]),
+  makePhrase("core014", "Saya mengerti sedikit", "I understand a little", 2, ["learning"], "Saya mengerti + amount", [["mengerti", "understand"], ["sedikit", "a little"]]),
+  makePhrase("core015", "Saya belum mengerti", "I do not understand yet", 2, ["learning"], "Saya belum + verb", [["belum", "not yet"], ["mengerti", "understand"]]),
+  makePhrase("core016", "Apa ini?", "What is this?", 1, ["question"], "Apa + ini/itu?", [["apa", "what"], ["ini", "this"]]),
+  makePhrase("core017", "Siapa namanya?", "What is his / her name?", 2, ["question"], "Siapa + namanya?", [["siapa", "who"], ["namanya", "his / her name"]]),
+  makePhrase("core018", "Kapan?", "When?", 1, ["question"], "Kapan?", [["kapan", "when"]]),
+  makePhrase("core019", "Kenapa?", "Why?", 1, ["question"], "Kenapa?", [["kenapa", "why"]])
+];
+
+const warungPhrases = [
+  makePhrase("food001", "Mau makan di mana?", "Where do you want to eat?", 1, ["food", "question"], "Mau + verb + di mana?"),
+  makePhrase("food002", "Saya mau pesan makanan", "I want to order food", 1, ["food", "ordering"], "Saya mau + verb + object", [["pesan", "order"], ["makanan", "food"]]),
+  makePhrase("food003", "Mau pesan apa?", "What would you like to order?", 1, ["food", "question"], "Mau pesan apa?"),
+  makePhrase("food004", "Yang enak apa?", "What is good?", 1, ["food", "recommendation"], "Yang enak apa?", [["yang", "the one that"]]),
+  makePhrase("food005", "Yang paling enak apa?", "What is the best?", 2, ["food", "recommendation"], "Yang paling + adjective + apa?", [["paling", "most"]]),
+  makePhrase("food006", "Pedas tidak?", "Is it spicy?", 1, ["food", "question"], "Adjective + tidak?"),
+  makePhrase("food007", "Jangan terlalu pedas", "Not too spicy please", 2, ["food", "preference"], "Jangan terlalu + adjective", [["jangan", "don't"], ["terlalu", "too"]]),
+  makePhrase("food008", "Sedikit pedas saja", "Just a little spicy", 2, ["food", "preference"], "Sedikit + adjective + saja", [["saja", "just / only"]]),
+  makePhrase("food009", "Tidak pakai sambal", "No sambal", 2, ["food", "preference"], "Tidak pakai + noun", [["pakai", "with / use"]]),
+  makePhrase("food010", "Tanpa gula", "Without sugar", 2, ["drink", "preference"], "Tanpa + noun", [["tanpa", "without"], ["gula", "sugar"]]),
+  makePhrase("food011", "Pakai es?", "With ice?", 2, ["drink", "question"], "Pakai + noun?"),
+  makePhrase("food012", "Makan di sini", "Eat here", 1, ["food"], "Makan di sini"),
+  makePhrase("food013", "Bungkus ya", "Takeaway please", 2, ["food", "takeaway"], "Bungkus ya"),
+  makePhrase("food014", "Berapa semuanya?", "How much is everything?", 2, ["payment"], "Berapa semuanya?"),
+  makePhrase("food015", "Bisa bayar pakai kartu?", "Can I pay by card?", 2, ["payment"], "Bisa bayar pakai + method?"),
+  makePhrase("food016", "Bisa bayar tunai?", "Can I pay cash?", 2, ["payment"], "Bisa bayar + method?"),
+  makePhrase("food017", "Ada menu bahasa Inggris?", "Is there an English menu?", 2, ["food", "question"], "Ada + noun?"),
+  makePhrase("food018", "Saya alergi kacang", "I am allergic to peanuts", 3, ["food", "health"], "Saya alergi + noun"),
+  makePhrase("food019", "Saya tidak makan babi", "I do not eat pork", 2, ["food", "preference"], "Saya tidak makan + noun"),
+  makePhrase("food020", "Ini sudah termasuk pajak?", "Does this include tax?", 3, ["payment", "question"], "Ini sudah termasuk + noun?"),
+  makePhrase("food021", "Minta bon", "The bill, please", 2, ["payment"], "Minta + noun", [["minta", "ask for"], ["bon", "bill"]]),
+  makePhrase("food022", "Enak sekali!", "Very tasty!", 1, ["food"], "Adjective + sekali", [["sekali", "very"]]),
+  ...buildPatternPhrases("foodMau", "Saya mau ___", "I want ___", [...foodItems, ...drinks], 1, ["food", "ordering", "pattern:saya_mau"]),
+  ...buildPatternPhrases("foodAda", "Ada ___?", "Do you have ___?", [...foodItems, ...drinks], 2, ["food", "question", "pattern:ada"])
+];
+
+const transportPhrases = [
+  makePhrase("trans001", "Bisa jemput kami?", "Can you pick us up?", 2, ["driver", "pickup"], "Bisa + verb + object?"),
+  makePhrase("trans002", "Bisa jemput kami jam tujuh?", "Can you pick us up at seven?", 2, ["driver", "pickup", "time"], "Bisa jemput + person + time?"),
+  makePhrase("trans003", "Saya kirim lokasi sekarang", "I will send the location now", 2, ["driver", "location"], "Saya kirim + object + time"),
+  makePhrase("trans004", "Di mana lokasinya?", "Where is the location?", 1, ["location"], "Di mana + noun?"),
+  makePhrase("trans005", "Berapa lama ke sana?", "How long to get there?", 2, ["transport", "time"], "Berapa lama ke + place?"),
+  makePhrase("trans006", "Macet ya?", "Bad traffic, huh?", 2, ["transport", "spoken"], "Macet ya?"),
+  makePhrase("trans007", "Kita berangkat sekarang", "We leave now", 2, ["transport"], "Kita + verb + time"),
+  makePhrase("trans008", "Tolong tunggu sebentar", "Please wait a moment", 1, ["driver", "polite"], "Tolong + verb + duration"),
+  makePhrase("trans009", "Bisa langsung ke villa?", "Can we go directly to the villa?", 3, ["driver", "villa"], "Bisa langsung ke + place?"),
+  makePhrase("trans010", "Berapa ongkosnya?", "How much is the fare?", 1, ["payment"], "Berapa + noun-nya?", [["ongkos", "fare / cost"]]),
+  makePhrase("trans011", "Tolong pelan-pelan", "Please go slowly", 2, ["driver", "safety"], "Tolong + adverb"),
+  makePhrase("trans012", "Tolong hati-hati", "Please be careful", 2, ["driver", "safety"], "Tolong + adjective"),
+  makePhrase("trans013", "Bisa berhenti di sini?", "Can you stop here?", 2, ["driver"], "Bisa + verb + location?"),
+  makePhrase("trans014", "Kita hampir sampai?", "Are we almost there?", 2, ["driver", "question"], "Kita hampir + verb?"),
+  makePhrase("trans015", "Lewat jalan mana?", "Which road are we taking?", 3, ["driver", "question"], "Lewat jalan mana?"),
+  makePhrase("trans016", "Isi penuh", "Fill it up", 2, ["scooter", "fuel"], "Isi penuh", [["isi", "fill"], ["penuh", "full"]]),
+  makePhrase("trans017", "Ban saya bocor", "My tyre is flat", 2, ["scooter", "problem"], "Noun + saya + problem", [["ban", "tyre"], ["bocor", "leaking / flat"]]),
+  makePhrase("trans018", "Bengkel di mana?", "Where is a repair shop?", 2, ["scooter"], "Noun + di mana?", [["bengkel", "repair shop"]]),
+  makePhrase("trans019", "Boleh parkir di sini?", "Can I park here?", 2, ["scooter", "parking"], "Boleh + verb + di sini?"),
+  makePhrase("trans020", "Berapa parkirnya?", "How much is parking?", 2, ["scooter", "parking"], "Berapa + noun-nya?"),
+  makePhrase("trans021", "Saya punya SIM internasional", "I have an international driving licence", 3, ["scooter", "police"], "Saya punya + noun"),
+  makePhrase("trans022", "Saya sewa motor", "I am renting a scooter", 2, ["scooter"], "Saya sewa + noun", [["sewa", "rent"], ["motor", "scooter / motorbike"]]),
+  ...buildPatternPhrases("goTo", "Saya mau ke ___", "I want to go to ___", places, 1, ["transport", "pattern:saya_mau_ke"]),
+  ...buildPatternPhrases("fromPlace", "Saya dari ___", "I have just come from ___", places, 2, ["transport", "location", "pattern:saya_dari"]),
+  ...buildPatternPhrases("howLong", "Berapa lama ke ___?", "How long to ___?", places, 2, ["transport", "time", "pattern:berapa_lama"])
+];
+
+const villaPhrases = [
+  makePhrase("villa001", "Cleaning jam berapa?", "What time is cleaning?", 1, ["villa", "cleaning"], "Noun + jam berapa?"),
+  makePhrase("villa002", "Besok cleaning jam sebelas pagi", "Cleaning tomorrow at eleven in the morning", 2, ["villa", "cleaning"], "Time + activity + time"),
+  makePhrase("villa003", "Tolong matikan AC kalau keluar", "Please turn off the AC when going out", 2, ["villa", "instruction"], "Tolong + verb + kalau + action", [["kalau", "if / when"], ["keluar", "go out"]]),
+  makePhrase("villa005", "Kunci di mana?", "Where is the key?", 1, ["villa", "question"], "Noun + di mana?"),
+  makePhrase("villa006", "Tamu sudah datang", "The guests have arrived", 2, ["villa", "guests"], "Subject + sudah + verb"),
+  makePhrase("villa007", "Tamunya sudah datang belum?", "Have the guests arrived yet?", 3, ["villa", "guests"], "Subject + sudah + verb + belum?"),
+  makePhrase("villa008", "Tolong siapkan kamar", "Please prepare the room", 2, ["villa", "instruction"], "Tolong + verb + object"),
+  makePhrase("villa009", "Tolong cek semuanya", "Please check everything", 2, ["villa", "instruction"], "Tolong + verb + object"),
+  makePhrase("villa010", "Tolong kirim foto setelah selesai", "Please send a photo after finishing", 3, ["villa", "whatsapp"], "Tolong + verb + object + time"),
+  makePhrase("villa011", "Saya akan datang sebentar lagi", "I will come soon", 2, ["villa", "message"], "Saya akan + verb + time"),
+  makePhrase("villa012", "Bisa datang sekarang?", "Can you come now?", 2, ["villa", "request"], "Bisa + verb + time?"),
+  makePhrase("villa013", "Jangan lupa kunci pintu", "Do not forget to lock the door", 2, ["villa", "instruction"], "Jangan lupa + verb + object"),
+  makePhrase("villa014", "Tolong kabari saya", "Please update me", 2, ["villa", "whatsapp"], "Tolong kabari + person"),
+  makePhrase("villa015", "Sudah selesai belum?", "Is it finished yet?", 2, ["villa", "question"], "Sudah + adjective + belum?"),
+  ...buildPatternPhrases("villaTask", "Tolong ___", "Please ___", staffTasks, 1, ["villa", "instruction", "pattern:tolong"]),
+  ...buildPatternPhrases("villaCan", "Bisa ___ sekarang?", "Can you ___ now?", staffTasks.slice(0, 8), 2, ["villa", "request", "pattern:bisa"]),
+  ...buildPatternPhrases("villaProblem", "Ada masalah, ___", "There is a problem, ___", problems, 2, ["villa", "problem", "pattern:ada_masalah"])
+];
+
+const shoppingPhrases = [
+  makePhrase("shop001", "Ini berapa?", "How much is this?", 1, ["shopping", "price"], "Ini berapa?"),
+  makePhrase("shop002", "Berapa harganya?", "How much is the price?", 1, ["shopping", "price"], "Berapa harganya?"),
+  makePhrase("shop003", "Bisa kurang?", "Can you lower the price?", 2, ["shopping", "bargaining"], "Bisa + verb?"),
+  makePhrase("shop004", "Mahal sekali", "Very expensive", 2, ["shopping", "bargaining"], "Adjective + sekali"),
+  makePhrase("shop005", "Saya lihat dulu", "I will just look first", 2, ["shopping", "polite_refusal"], "Saya + verb + dulu", [["dulu", "first"]]),
+  makePhrase("shop006", "Ada warna lain?", "Do you have another colour?", 2, ["shopping", "question"], "Ada + noun + lain?", [["lain", "other"]]),
+  makePhrase("shop007", "Ada ukuran lain?", "Do you have another size?", 2, ["shopping", "question"], "Ada + noun + lain?"),
+  makePhrase("shop008", "Saya mau yang ini", "I want this one", 1, ["shopping", "choosing"], "Saya mau yang + demonstrative"),
+  makePhrase("shop009", "Saya tidak jadi", "I changed my mind", 2, ["shopping", "polite_refusal"], "Saya tidak jadi"),
+  makePhrase("shop010", "Nanti saya kembali", "I will come back later", 2, ["shopping", "polite_refusal"], "Nanti saya + verb"),
+  makePhrase("shop011", "Boleh coba?", "May I try it?", 2, ["shopping", "question"], "Boleh + verb?"),
+  makePhrase("shop012", "Ada yang lebih murah?", "Is there a cheaper one?", 2, ["shopping", "question"], "Ada yang lebih + adjective?", [["lebih", "more"]]),
+  makePhrase("shop013", "Terlalu mahal untuk saya", "Too expensive for me", 3, ["shopping", "bargaining"], "Terlalu + adjective + untuk saya"),
+  makePhrase("shop014", "Harga pas berapa?", "What is the final price?", 3, ["shopping", "bargaining"], "Harga pas berapa?"),
+  makePhrase("shop015", "Saya bayar sekarang", "I will pay now", 1, ["shopping", "payment"], "Saya bayar + time"),
+  makePhrase("shop016", "Tidak, terima kasih", "No, thank you", 1, ["shopping", "polite_refusal"], "Tidak, terima kasih"),
+  makePhrase("shop017", "Sudah punya, terima kasih", "I already have one, thanks", 2, ["shopping", "polite_refusal"], "Sudah punya", [["punya", "have / own"]]),
+  makePhrase("shop018", "Ada yang lebih besar?", "Is there a bigger one?", 2, ["shopping", "question"], "Ada yang lebih + adjective?"),
+  makePhrase("shop019", "Ada yang lebih kecil?", "Is there a smaller one?", 2, ["shopping", "question"], "Ada yang lebih + adjective?")
+];
+
+const problemPhrases = [
+  makePhrase("prob001", "Ada masalah", "There is a problem", 2, ["problem"], "Ada + noun"),
+  makePhrase("prob002", "Ini tidak bisa", "This does not work", 1, ["problem"], "Ini tidak bisa"),
+  makePhrase("prob003", "Tidak jalan", "It is not working", 2, ["problem"], "Tidak jalan"),
+  makePhrase("prob004", "Ini rusak", "This is broken", 2, ["problem"], "Ini + adjective"),
+  makePhrase("prob005", "Tolong bantu sekarang", "Please help now", 2, ["urgent"], "Tolong + verb + time"),
+  makePhrase("prob008", "Bisa datang cepat?", "Can you come quickly?", 3, ["urgent"], "Bisa + verb + adverb?"),
+  makePhrase("prob009", "Ini darurat", "This is an emergency", 2, ["emergency"], "Ini + noun/adjective"),
+  makePhrase("prob010", "Saya butuh bantuan", "I need help", 2, ["problem"], "Saya butuh + noun"),
+  makePhrase("prob011", "Bisa telepon saya?", "Can you call me?", 2, ["problem", "phone"], "Bisa + verb + person?"),
+  makePhrase("prob012", "Tolong kirim lokasi", "Please send the location", 2, ["problem", "location"], "Tolong + verb + object"),
+  makePhrase("prob013", "Kapan bisa diperbaiki?", "When can it be fixed?", 3, ["problem"], "Kapan bisa di- + verb?", [["diperbaiki", "be fixed"]]),
+  makePhrase("prob014", "Tolong panggil tukang", "Please call a tradesman", 2, ["problem"], "Tolong panggil + person", [["panggil", "call"], ["tukang", "tradesman"]]),
+  ...problems.map((p, i) => makePhrase(`probX${String(i + 1).padStart(3, "0")}`, `${p.idn[0].toUpperCase()}${p.idn.slice(1)}`, `${p.eng[0].toUpperCase()}${p.eng.slice(1)}`, 2, ["problem", "villa"], "Problem phrase", [[p.idn, p.eng]]))
+];
+
+const timeNumberPhrases = [
+  makePhrase("time001", "Jam berapa?", "What time?", 1, ["time"], "Jam berapa?"),
+  makePhrase("time002", "Berapa lama?", "How long?", 2, ["time"], "Berapa lama?"),
+  makePhrase("time003", "Besok pagi", "Tomorrow morning", 1, ["time"], "Day + time"),
+  makePhrase("time004", "Nanti sore", "Later this afternoon", 2, ["time"], "Nanti + time"),
+  makePhrase("time005", "Hari ini", "Today", 1, ["time"], "Time phrase"),
+  makePhrase("time006", "Minggu depan", "Next week", 2, ["time"], "Time phrase"),
+  makePhrase("time007", "Bulan depan", "Next month", 2, ["time"], "Time phrase"),
+  makePhrase("time008", "Sebentar lagi", "Soon", 2, ["time"], "Time phrase"),
+  makePhrase("time009", "Terlambat sedikit", "A little late", 2, ["time"], "Adjective + amount"),
+  makePhrase("time010", "Tepat waktu", "On time", 2, ["time"], "Time phrase"),
+  makePhrase("time012", "Lusa", "The day after tomorrow", 2, ["time"], "Time phrase"),
+  makePhrase("time013", "Jam setengah delapan", "Half past seven", 3, ["time"], "Jam setengah + NEXT hour", [["setengah delapan", "half to eight = 7:30"]], { note: "Careful: 'setengah delapan' means half-way TO eight, i.e. 7:30." }),
+  ...buildPatternPhrases("timeAt", "Saya datang ___", "I will come ___", times, 2, ["time", "pattern:saya_datang"]),
+  ...buildPatternPhrases("timeCan", "Bisa ___?", "How about ___?", times, 2, ["time", "pattern:bisa"])
+];
+
+const socialPhrases = [
+  makePhrase("soc001", "Apa kabar?", "How are you?", 1, ["social", "greeting"], "Apa kabar?"),
+  makePhrase("soc002", "Baik, terima kasih", "Good, thank you", 1, ["social", "reply"], "Baik, terima kasih"),
+  makePhrase("soc003", "Sudah makan?", "Have you eaten yet?", 1, ["social", "daily"], "Sudah + verb?", [], { note: "A common friendly greeting, not an invitation." }),
+  makePhrase("soc004", "Belum, nanti", "Not yet, later", 1, ["social", "reply"], "Belum, nanti"),
+  makePhrase("soc005", "Sudah lama tinggal di Bali?", "Have you lived in Bali for a long time?", 3, ["social", "question"], "Sudah lama + verb + place?"),
+  makePhrase("soc006", "Belum lama", "Not long yet", 2, ["social", "reply"], "Belum + adjective"),
+  makePhrase("soc007", "Kerja apa?", "What work do you do?", 2, ["work", "question"], "Kerja apa?"),
+  makePhrase("soc008", "Saya kerja online", "I work online", 2, ["work", "reply"], "Saya kerja + method"),
+  makePhrase("soc009", "Keluarga kamu di mana?", "Where is your family?", 3, ["family", "question"], "Noun + kamu + di mana?"),
+  makePhrase("soc010", "Anak kamu berapa?", "How many children do you have?", 3, ["family", "question"], "Noun + kamu + berapa?"),
+  makePhrase("soc011", "Saya punya dua anak", "I have two children", 2, ["family"], "Saya punya + number + noun"),
+  makePhrase("soc012", "Bali sangat indah", "Bali is very beautiful", 2, ["social"], "Subject + sangat + adjective"),
+  makePhrase("soc013", "Saya suka tinggal di Bali", "I like living in Bali", 2, ["social"], "Saya suka + verb"),
+  makePhrase("soc014", "Cuaca panas hari ini", "The weather is hot today", 2, ["weather"], "Noun + adjective + time"),
+  makePhrase("soc015", "Hujan sebentar lagi", "It will rain soon", 2, ["weather"], "Weather + time"),
+  makePhrase("soc016", "Mau ke mana?", "Where are you going?", 1, ["social", "greeting"], "Mau ke mana?", [], { note: "A friendly greeting. 'Jalan-jalan' (just wandering) is a fine answer." }),
+  makePhrase("soc017", "Jalan-jalan saja", "Just wandering around", 1, ["social", "reply"], "Jalan-jalan saja"),
+  makePhrase("soc018", "Sudah menikah?", "Are you married?", 2, ["family", "question"], "Sudah + verb?", [], { note: "Personal questions like this are normal small talk in Indonesia." }),
+  ...buildPatternPhrases("socAlready", "Sudah ___?", "Have you ___ yet?", verbs.slice(1, 8), 1, ["social", "pattern:sudah"], "past"),
+  ...buildPatternPhrases("socWant", "Mau ___?", "Do you want to ___?", verbs.slice(0, 10), 1, ["social", "pattern:mau"], "base")
+];
+
+const directionsPhrases = [
+  makePhrase("dir001", "Di mana toilet?", "Where is the toilet?", 1, ["direction"], "Di mana + noun?"),
+  makePhrase("dir002", "Di mana pintu masuk?", "Where is the entrance?", 2, ["direction"], "Di mana + noun?"),
+  makePhrase("dir003", "Di mana pintu keluar?", "Where is the exit?", 2, ["direction"], "Di mana + noun?"),
+  makePhrase("dir004", "Belok kiri", "Turn left", 1, ["direction"], "Direction phrase"),
+  makePhrase("dir005", "Belok kanan", "Turn right", 1, ["direction"], "Direction phrase"),
+  makePhrase("dir006", "Jalan lurus", "Go straight", 1, ["direction"], "Direction phrase"),
+  makePhrase("dir007", "Di depan", "In front", 1, ["direction"], "Location phrase"),
+  makePhrase("dir008", "Di belakang", "Behind", 1, ["direction"], "Location phrase"),
+  makePhrase("dir009", "Di sebelah kiri", "On the left side", 2, ["direction"], "Location phrase"),
+  makePhrase("dir010", "Di sebelah kanan", "On the right side", 2, ["direction"], "Location phrase"),
+  makePhrase("dir011", "Dekat sini?", "Is it near here?", 1, ["direction"], "Adjective + sini?"),
+  makePhrase("dir012", "Jauh dari sini?", "Is it far from here?", 2, ["direction"], "Jauh dari + place?"),
+  makePhrase("dir013", "Di seberang jalan", "Across the road", 2, ["direction"], "Location phrase"),
+  makePhrase("dir014", "Di pojok", "On the corner", 2, ["direction"], "Location phrase"),
+  makePhrase("dir015", "Setelah lampu merah, belok kiri", "After the traffic lights, turn left", 3, ["direction"], "Setelah + place, + direction"),
+  makePhrase("dir016", "Masuk gang", "Go into the lane", 2, ["direction"], "Masuk + place", [["gang", "small lane / alley"]]),
+  ...buildPatternPhrases("wherePlace", "Di mana ___?", "Where is ___?", places, 1, ["direction", "pattern:di_mana"])
+];
+
+const whatsappPhrases = [
+  makePhrase("wa001", "Halo, selamat pagi", "Hello, good morning", 1, ["whatsapp", "greeting"], "Greeting"),
+  makePhrase("wa002", "Maaf baru balas", "Sorry for the late reply", 2, ["whatsapp"], "Maaf baru + verb"),
+  makePhrase("wa003", "Saya cek dulu", "I will check first", 2, ["whatsapp"], "Saya + verb + dulu"),
+  makePhrase("wa004", "Saya kabari nanti", "I will update you later", 2, ["whatsapp"], "Saya kabari + time"),
+  makePhrase("wa005", "Bisa kirim foto?", "Can you send a photo?", 2, ["whatsapp"], "Bisa + verb + object?"),
+  makePhrase("wa006", "Bisa kirim lokasi?", "Can you send the location?", 2, ["whatsapp"], "Bisa + verb + object?"),
+  makePhrase("wa007", "Saya sudah kirim", "I already sent it", 2, ["whatsapp"], "Saya sudah + verb"),
+  makePhrase("wa008", "Saya belum terima", "I have not received it yet", 3, ["whatsapp"], "Saya belum + verb"),
+  makePhrase("wa009", "Tolong balas kalau sudah selesai", "Please reply when finished", 3, ["whatsapp"], "Tolong + verb + kalau + condition"),
+  makePhrase("wa010", "Terima kasih banyak", "Thank you very much", 1, ["whatsapp", "polite"], "Terima kasih + amount"),
+  makePhrase("wa011", "Baik, saya tunggu", "Okay, I will wait", 2, ["whatsapp"], "Baik, saya + verb"),
+  makePhrase("wa012", "Tidak apa-apa", "No problem / It is okay", 1, ["whatsapp"], "Fixed phrase"),
+  makePhrase("wa013", "Sampai nanti", "See you later", 1, ["whatsapp"], "Fixed phrase"),
+  makePhrase("wa014", "Sampai besok", "See you tomorrow", 1, ["whatsapp"], "Fixed phrase"),
+  makePhrase("wa015", "Saya sedang di jalan", "I am on the way", 2, ["whatsapp", "transport"], "Saya sedang + location/activity")
+];
+
+const appointmentPhrases = [
+  makePhrase("appt001", "Bisa buat janji?", "Can I make an appointment?", 2, ["appointment"], "Bisa + verb + noun?"),
+  makePhrase("appt002", "Ada waktu besok?", "Is there time tomorrow?", 2, ["appointment"], "Ada waktu + time?"),
+  makePhrase("appt003", "Jam berapa tersedia?", "What time is available?", 3, ["appointment"], "Jam berapa + adjective?"),
+  makePhrase("appt004", "Saya mau booking", "I want to book", 2, ["appointment"], "Saya mau + verb"),
+  makePhrase("appt005", "Bisa ubah jadwal?", "Can we change the schedule?", 3, ["appointment"], "Bisa + verb + object?"),
+  makePhrase("appt006", "Saya terlambat sedikit", "I am a little late", 2, ["appointment"], "Saya + adjective + amount"),
+  makePhrase("appt007", "Saya datang tepat waktu", "I will come on time", 2, ["appointment"], "Saya datang + time phrase"),
+  makePhrase("appt008", "Bisa mulai sekarang?", "Can we start now?", 2, ["appointment"], "Bisa + verb + time?"),
+  makePhrase("appt009", "Bisa selesai jam lima?", "Can it finish at five?", 3, ["appointment"], "Bisa selesai + time?"),
+  makePhrase("appt010", "Konfirmasi untuk besok", "Confirming for tomorrow", 3, ["appointment", "whatsapp"], "Konfirmasi untuk + time"),
+  makePhrase("appt011", "Saya mau pijat satu jam", "I want a one-hour massage", 2, ["appointment", "spa"], "Saya mau + service + duration", [["pijat", "massage"]]),
+  makePhrase("appt012", "Saya mau potong rambut", "I want a haircut", 2, ["appointment"], "Saya mau + service", [["potong rambut", "haircut"]])
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Forms of address & politeness (incl. Balinese basics)          */
+/* ------------------------------------------------------------------ */
+
+const addressWords = [
+  makeWord("adr001", "Pak", "Sir / Mr", "address", 1, ["address"], { note: "Short for Bapak. For men older than you or in a service role." }),
+  makeWord("adr002", "Bu", "Ma'am / Mrs", "address", 1, ["address"], { note: "Short for Ibu. For women older than you or in a service role." }),
+  makeWord("adr003", "Mas", "young man (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young men in shops and cafés." }),
+  makeWord("adr004", "Mbak", "young woman (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young women in shops and cafés." }),
+  makeWord("adr005", "Bli", "older brother / man (Balinese)", "address", 1, ["address", "balinese"], { note: "The Balinese way to address a man around your age or older." }),
+  makeWord("adr006", "Mbok", "older sister / woman (Balinese)", "address", 2, ["address", "balinese"], { note: "Balinese address for a woman around your age or older." }),
+  makeWord("adr007", "Kak", "older sibling (polite, any gender)", "address", 2, ["address"], { note: "Short for Kakak. Common, friendly, and safe with young adults." }),
+  makeWord("adr008", "Dik", "younger person", "address", 2, ["address"], { note: "Short for Adik. For children or someone clearly younger." }),
+  makeWord("adr009", "permisi", "excuse me", "politeness", 1, ["polite"], { note: "To get attention or to pass by someone." }),
+  makeWord("adr010", "silakan", "please (go ahead)", "politeness", 1, ["polite"], { note: "Offering: 'silakan duduk' = please sit. Different from 'tolong' (asking for help)." }),
+  makeWord("adr011", "sama-sama", "you're welcome", "politeness", 1, ["polite"]),
+  makeWord("adr012", "selamat", "safe / congratulations", "politeness", 2, ["polite"], { note: "Used in greetings: selamat pagi, selamat datang." }),
+  makeWord("adr013", "Om Swastiastu", "Balinese Hindu greeting", "greeting", 2, ["balinese"], { note: "Respectful greeting in Bali, often with palms together." }),
+  makeWord("adr014", "suksma", "thank you (Balinese)", "politeness", 2, ["balinese"], { note: "Balinese for thank you. Locals love hearing it." }),
+  makeWord("adr015", "inggih", "yes (polite Balinese)", "politeness", 3, ["balinese"]),
+  makeWord("adr016", "Wayan", "first-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name. Also Putu or Gede." }),
+  makeWord("adr017", "Made", "second-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name. Also Kadek or Nengah." }),
+  makeWord("adr018", "Nyoman", "third-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name. Also Komang." }),
+  makeWord("adr019", "Ketut", "fourth-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name." })
+];
+
+const addressPhrases = [
+  makePhrase("adrp001", "Selamat pagi", "Good morning", 1, ["greeting"], "Selamat + time of day", [], { note: "Until about 11am." }),
+  makePhrase("adrp002", "Selamat siang", "Good day", 1, ["greeting"], "Selamat + time of day", [], { note: "About 11am–3pm." }),
+  makePhrase("adrp003", "Selamat sore", "Good afternoon", 1, ["greeting"], "Selamat + time of day", [], { note: "About 3pm–6pm." }),
+  makePhrase("adrp004", "Selamat malam", "Good evening", 1, ["greeting"], "Selamat + time of day"),
+  makePhrase("adrp005", "Permisi, Pak", "Excuse me, sir", 1, ["polite"], "Permisi + address"),
+  makePhrase("adrp006", "Terima kasih, Bu", "Thank you, ma'am", 1, ["polite"], "Terima kasih + address"),
+  makePhrase("adrp007", "Silakan masuk", "Please come in", 1, ["polite"], "Silakan + verb"),
+  makePhrase("adrp008", "Silakan duduk", "Please sit down", 1, ["polite"], "Silakan + verb"),
+  makePhrase("adrp009", "Selamat datang", "Welcome", 1, ["greeting"], "Fixed phrase"),
+  makePhrase("adrp010", "Selamat makan", "Enjoy your meal", 1, ["polite"], "Selamat + activity"),
+  makePhrase("adrp011", "Hati-hati di jalan", "Take care on the road", 2, ["polite"], "Fixed phrase", [], { note: "A warm goodbye when someone is leaving." }),
+  makePhrase("adrp012", "Sampai jumpa", "See you", 1, ["greeting"], "Fixed phrase"),
+  makePhrase("adrp013", "Maaf mengganggu", "Sorry to bother you", 2, ["polite"], "Maaf + verb"),
+  makePhrase("adrp014", "Boleh saya tanya?", "May I ask something?", 2, ["polite"], "Boleh saya + verb?"),
+  makePhrase("adrp015", "Numpang lewat", "Excuse me, coming through", 2, ["polite"], "Fixed phrase"),
+  makePhrase("adrp016", "Maaf, saya tidak mengerti", "Sorry, I do not understand", 1, ["polite"], "Maaf, saya tidak + verb"),
+  makePhrase("adrp017", "Bli, minta tolong ya", "Bli, could you help me please?", 2, ["polite", "balinese"], "Address + minta tolong ya"),
+  makePhrase("adrp018", "Suksma, Bli", "Thank you, Bli", 2, ["balinese"], "Suksma + address")
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Emergency & health                                             */
+/* ------------------------------------------------------------------ */
+
+const emergencyWords = [
+  makeWord("emw001", "polisi", "police", "noun", 1, ["emergency"]),
+  makeWord("emw002", "ambulans", "ambulance", "noun", 1, ["emergency"]),
+  makeWord("emw003", "rumah sakit", "hospital", "noun", 1, ["emergency"]),
+  makeWord("emw004", "klinik", "clinic", "noun", 1, ["health"]),
+  makeWord("emw005", "dokter", "doctor", "noun", 1, ["health"]),
+  makeWord("emw006", "kecelakaan", "accident", "noun", 1, ["emergency"]),
+  makeWord("emw007", "kebakaran", "fire", "noun", 2, ["emergency"]),
+  makeWord("emw008", "darurat", "emergency", "noun", 1, ["emergency"]),
+  makeWord("emw009", "obat", "medicine", "noun", 1, ["health"]),
+  makeWord("emw010", "resep", "prescription", "noun", 2, ["health"]),
+  makeWord("emw011", "demam", "fever", "noun", 1, ["health"]),
+  makeWord("emw012", "pusing", "dizzy / headache", "adjective", 1, ["health"]),
+  makeWord("emw013", "mual", "nauseous", "adjective", 2, ["health"]),
+  makeWord("emw014", "muntah", "vomit", "verb", 2, ["health"]),
+  makeWord("emw015", "diare", "diarrhoea", "noun", 1, ["health"], { note: "Hello, Bali belly." }),
+  makeWord("emw016", "batuk", "cough", "noun", 2, ["health"]),
+  makeWord("emw017", "luka", "wound / injured", "noun", 2, ["health"]),
+  makeWord("emw018", "berdarah", "bleeding", "adjective", 2, ["health"]),
+  makeWord("emw019", "patah", "broken (bone)", "adjective", 2, ["health"]),
+  makeWord("emw020", "digigit", "bitten", "verb", 2, ["health"]),
+  makeWord("emw021", "alergi", "allergic / allergy", "noun", 1, ["health"]),
+  makeWord("emw022", "sakit perut", "stomach ache", "noun", 1, ["health"]),
+  makeWord("emw023", "sakit kepala", "headache", "noun", 1, ["health"]),
+  makeWord("emw024", "sakit gigi", "toothache", "noun", 2, ["health"]),
+  makeWord("emw025", "dicuri", "stolen", "verb", 2, ["emergency"]),
+  makeWord("emw026", "kecopetan", "pickpocketed", "verb", 3, ["emergency"]),
+  makeWord("emw027", "sakit", "sick / painful", "adjective", 1, ["health"]),
+  makeWord("emw028", "gatal", "itchy", "adjective", 2, ["health"])
+];
+
+const emergencyPhrases = [
+  makePhrase("emp001", "Tolong!", "Help!", 1, ["emergency"], "Fixed phrase"),
+  makePhrase("emp002", "Panggil polisi", "Call the police", 1, ["emergency"], "Panggil + noun", [["panggil", "call"]], { note: "Emergency numbers: 112 (general), 110 (police)." }),
+  makePhrase("emp003", "Panggil ambulans", "Call an ambulance", 1, ["emergency"], "Panggil + noun", [["panggil", "call"]], { note: "Ambulance: 118 or 119. General emergency: 112." }),
+  makePhrase("emp004", "Di mana rumah sakit terdekat?", "Where is the nearest hospital?", 2, ["emergency"], "Di mana + noun + terdekat?", [["terdekat", "nearest"]]),
+  makePhrase("emp005", "Saya perlu dokter", "I need a doctor", 1, ["health"], "Saya perlu + noun"),
+  makePhrase("emp006", "Saya sakit perut", "I have a stomach ache", 1, ["health"], "Saya + symptom"),
+  makePhrase("emp007", "Saya demam", "I have a fever", 1, ["health"], "Saya + symptom"),
+  makePhrase("emp008", "Saya pusing", "I feel dizzy", 1, ["health"], "Saya + symptom"),
+  makePhrase("emp009", "Saya digigit anjing", "I was bitten by a dog", 2, ["health"], "Saya digigit + animal", [], { note: "Rabies exists in Bali — get to a clinic the same day for a vaccine." }),
+  makePhrase("emp010", "Saya digigit monyet", "I was bitten by a monkey", 2, ["health"], "Saya digigit + animal", [], { note: "Also a rabies risk — get it checked the same day." }),
+  makePhrase("emp011", "Saya kena ubur-ubur", "I was stung by a jellyfish", 3, ["health", "beach"], "Saya kena + noun", [["kena", "hit by / affected by"], ["ubur-ubur", "jellyfish"]]),
+  makePhrase("emp012", "Ada kecelakaan", "There has been an accident", 1, ["emergency"], "Ada + noun"),
+  makePhrase("emp013", "Dompet saya dicuri", "My wallet was stolen", 2, ["emergency"], "Noun + saya + dicuri", [["dompet", "wallet"]]),
+  makePhrase("emp014", "HP saya hilang", "I lost my phone", 2, ["emergency"], "Noun + saya + hilang", [["HP", "mobile phone (said 'ha-peh')"]]),
+  makePhrase("emp015", "Saya alergi penisilin", "I am allergic to penicillin", 3, ["health"], "Saya alergi + noun"),
+  makePhrase("emp016", "Berapa kali sehari?", "How many times a day?", 2, ["health"], "Berapa kali + period?", [["kali", "times"], ["sehari", "a day"]]),
+  makePhrase("emp017", "Minum obat ini tiga kali sehari", "Take this medicine three times a day", 3, ["health"], "Minum obat + frequency", [], { note: "Indonesian says 'drink' medicine, not 'take'." }),
+  makePhrase("emp018", "Ada yang bisa bahasa Inggris?", "Does anyone speak English?", 2, ["emergency"], "Ada yang bisa + language?"),
+  makePhrase("emp019", "Saya tidak bisa bernapas", "I cannot breathe", 2, ["emergency"], "Saya tidak bisa + verb"),
+  makePhrase("emp020", "Kaki saya sakit", "My leg hurts", 2, ["health"], "Body part + saya + sakit", [["kaki", "leg / foot"]]),
+  makePhrase("emp021", "Tangan saya luka", "My hand is injured", 2, ["health"], "Body part + saya + luka", [["tangan", "hand / arm"]])
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Road signs & scooter                                           */
+/* ------------------------------------------------------------------ */
+
+const roadSignWords = [
+  sign("rs001", "Dilarang Parkir", "No parking", "red", 1),
+  sign("rs002", "Dilarang Berhenti", "No stopping", "red", 1),
+  sign("rs003", "Dilarang Masuk", "No entry", "red", 1),
+  sign("rs004", "Dilarang Putar Balik", "No U-turn", "red", 2),
+  sign("rs005", "Dilarang Belok Kiri", "No left turn", "red", 2),
+  sign("rs006", "Dilarang Belok Kanan", "No right turn", "red", 2),
+  sign("rs007", "Dilarang Mendahului", "No overtaking", "red", 2),
+  sign("rs008", "Jalan Satu Arah", "One-way street", "blue", 1),
+  sign("rs009", "Belok Kiri Jalan Terus", "Left turn allowed without stopping", "blue", 2, "Common at traffic lights. Some intersections now require stopping — read the signs."),
+  sign("rs010", "Putar Balik", "U-turn", "blue", 1),
+  sign("rs011", "Kurangi Kecepatan", "Reduce speed", "yellow", 1),
+  sign("rs012", "Hati-hati", "Be careful", "yellow", 1),
+  sign("rs013", "Awas", "Watch out", "yellow", 1),
+  sign("rs014", "Tikungan Tajam", "Sharp bend", "yellow", 2),
+  sign("rs015", "Tanjakan Curam", "Steep climb", "yellow", 2),
+  sign("rs016", "Turunan Curam", "Steep descent", "yellow", 2),
+  sign("rs017", "Jalan Licin", "Slippery road", "yellow", 2),
+  sign("rs018", "Jalan Rusak", "Damaged road", "yellow", 2),
+  sign("rs019", "Ada Perbaikan Jalan", "Roadworks ahead", "yellow", 2),
+  sign("rs020", "Jalan Ditutup", "Road closed", "red", 1),
+  sign("rs021", "Pengalihan Arus", "Traffic diversion", "yellow", 3),
+  sign("rs022", "Rawan Kecelakaan", "Accident-prone area", "yellow", 2),
+  sign("rs023", "Rawan Longsor", "Landslide risk", "yellow", 3),
+  sign("rs024", "Hati-hati Banyak Anak Sekolah", "Careful, school children", "yellow", 2),
+  sign("rs025", "Jalur Evakuasi Tsunami", "Tsunami evacuation route", "green", 2, "Follow these signs inland and uphill if the tsunami siren sounds."),
+  sign("rs026", "Titik Kumpul", "Assembly point", "green", 2),
+  sign("rs027", "Gunakan Helm", "Wear a helmet", "blue", 1),
+  sign("rs028", "Parkir Motor", "Scooter parking", "blue", 1),
+  sign("rs029", "Jalan Buntu", "Dead end", "blue", 2),
+  sign("rs030", "Jalan Tol", "Toll road", "green", 2, "Bali's toll road needs an e-toll card. Scooters use a separate lane."),
+  sign("rs031", "Ada Upacara Adat", "Traditional ceremony in progress", "yellow", 2, "Expect road closures and slow traffic. Wait patiently and don't push through."),
+  sign("rs032", "Lajur Kiri", "Left lane", "blue", 3)
+];
+
+const scooterWords = [
+  makeWord("scw001", "lampu merah", "traffic light", "noun", 1, ["scooter"], { note: "Literally 'red light'." }),
+  makeWord("scw002", "bensin", "petrol", "noun", 1, ["scooter"]),
+  makeWord("scw003", "pom bensin", "petrol station", "noun", 1, ["scooter"]),
+  makeWord("scw004", "bengkel", "repair shop", "noun", 2, ["scooter"]),
+  makeWord("scw005", "ban", "tyre", "noun", 1, ["scooter"]),
+  makeWord("scw006", "helm", "helmet", "noun", 1, ["scooter"]),
+  makeWord("scw007", "parkir", "parking / to park", "noun/verb", 1, ["scooter"]),
+  makeWord("scw008", "motor", "scooter / motorbike", "noun", 1, ["scooter"]),
+  makeWord("scw009", "mobil", "car", "noun", 1, ["scooter"]),
+  makeWord("scw010", "SIM", "driving licence", "noun", 2, ["scooter"]),
+  makeWord("scw011", "STNK", "vehicle registration papers", "noun", 3, ["scooter"], { note: "Always carry it with the scooter — police check it." }),
+  makeWord("scw012", "tilang", "traffic fine", "noun", 2, ["scooter"]),
+  makeWord("scw013", "tukang parkir", "parking attendant", "noun", 2, ["scooter"], { note: "Usually 2,000–5,000 rupiah for a scooter." }),
+  makeWord("scw014", "sewa", "rent", "verb", 1, ["scooter"]),
+  makeWord("scw015", "jalan", "road / street / walk", "noun/verb", 1, ["scooter"])
+];
+
+const roadPhrases = [
+  makePhrase("rsp001", "Pertalite lima puluh ribu", "Pertalite, fifty thousand worth", 2, ["scooter", "fuel"], "Fuel type + amount", [], { note: "Pertalite is the standard scooter fuel at Pertamina stations." }),
+  makePhrase("rsp002", "Kenapa saya ditilang?", "Why am I being fined?", 3, ["scooter", "police"], "Kenapa saya di- + verb?"),
+  makePhrase("rsp003", "Ini SIM dan STNK saya", "Here is my licence and registration", 2, ["scooter", "police"], "Ini + noun + saya"),
+  makePhrase("rsp004", "Jalannya ditutup", "The road is closed", 2, ["scooter"], "Noun-nya + ditutup"),
+  makePhrase("rsp005", "Ada jalan lain?", "Is there another road?", 2, ["scooter"], "Ada + noun + lain?")
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Public signs                                                   */
+/* ------------------------------------------------------------------ */
+
+const publicSignWords = [
+  sign("ps001", "Masuk", "Entrance / In", "white", 1),
+  sign("ps002", "Keluar", "Exit / Out", "white", 1),
+  sign("ps003", "Tarik", "Pull", "white", 1),
+  sign("ps004", "Dorong", "Push", "white", 1),
+  sign("ps005", "Buka", "Open", "green", 1),
+  sign("ps006", "Tutup", "Closed", "red", 1),
+  sign("ps007", "Dilarang Merokok", "No smoking", "red", 1),
+  sign("ps008", "Dilarang Berenang", "No swimming", "red", 1, "Take this seriously — Bali's rip currents are strong."),
+  sign("ps009", "Awas Ombak Besar", "Beware of big waves", "yellow", 2),
+  sign("ps010", "Arus Kuat", "Strong current", "yellow", 2),
+  sign("ps011", "Awas Anjing Galak", "Beware of the dog", "red", 1, "'Galak' means fierce. Believe it."),
+  sign("ps012", "Lantai Licin", "Slippery floor", "yellow", 2),
+  sign("ps013", "Pria", "Men", "blue", 1),
+  sign("ps014", "Wanita", "Women", "red", 1),
+  sign("ps015", "Kamar Kecil", "Toilet", "white", 1, "Literally 'small room'."),
+  sign("ps016", "Disewakan", "For rent", "white", 1),
+  sign("ps017", "Dijual", "For sale", "white", 1),
+  sign("ps018", "Dikontrakkan", "For lease (long-term)", "white", 2),
+  sign("ps019", "Kosong", "Vacant / Empty", "green", 1),
+  sign("ps020", "Penuh", "Full", "red", 1),
+  sign("ps021", "Area Pribadi", "Private area", "red", 2),
+  sign("ps022", "Selain Karyawan Dilarang Masuk", "Staff only", "red", 2),
+  sign("ps023", "Harap Tenang", "Please be quiet", "white", 2),
+  sign("ps024", "Harap Antre", "Please queue", "white", 2, "Also spelled 'antri'."),
+  sign("ps025", "Buanglah Sampah pada Tempatnya", "Put rubbish in the bin", "green", 2),
+  sign("ps026", "Wajib Memakai Kamen dan Selendang", "Sarong and sash required", "yellow", 2, "At temples. Many lend or rent them at the entrance."),
+  sign("ps027", "Tempat Suci", "Holy place", "yellow", 2),
+  sign("ps028", "Wanita Haid Dilarang Masuk", "Menstruating women may not enter", "yellow", 3, "A common rule at Balinese temple entrances."),
+  sign("ps029", "Harga Pas", "Fixed price", "white", 2, "No bargaining here."),
+  sign("ps030", "Bayar di Kasir", "Pay at the cashier", "white", 2),
+  sign("ps031", "Jam Buka", "Opening hours", "white", 2),
+  sign("ps032", "Sedang Istirahat", "On a break", "yellow", 2),
+  sign("ps033", "Diskon", "Discount / Sale", "red", 1),
+  sign("ps034", "Gratis", "Free", "green", 1)
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Slang & texting                                                */
+/* ------------------------------------------------------------------ */
+
+const slang = (id, idn, eng, level = 2, note = "", extra = {}) => makeWord(id, idn, eng, "slang", level, ["slang"], { register: "slang", ...(note ? { note } : {}), ...extra });
+const texting = (id, idn, eng, full) => makeWord(id, idn, eng, "texting", 2, ["texting"], { register: "slang", recogniseOnly: true, note: `Short for '${full}'.` });
+
+const slangWords = [
+  slang("sl001", "gak", "no / not", 1, "Casual form of 'tidak'. Also nggak, enggak."),
+  slang("sl002", "udah", "already", 1, "Casual form of 'sudah'."),
+  slang("sl003", "belom", "not yet", 2, "Casual form of 'belum'."),
+  slang("sl004", "aja", "just / only", 1, "Casual form of 'saja'."),
+  slang("sl005", "banget", "very / really", 1, "Goes AFTER the word: enak banget = really tasty."),
+  slang("sl006", "dong", "come on / of course (particle)", 2, "Adds emphasis or a gentle push: 'Ayo dong!'"),
+  slang("sl007", "sih", "though / anyway (particle)", 3, "Softens a question or statement: 'Kenapa sih?'"),
+  slang("sl008", "kok", "how come (particle)", 2, "Shows surprise: 'Kok mahal?' = How come it's so expensive?"),
+  slang("sl009", "deh", "okay then (particle)", 3, "Softens a decision: 'Ya udah deh' = okay then, fine."),
+  slang("sl010", "kan", "right? / isn't it?", 2, "Tag question: 'Besok libur, kan?' = Tomorrow's a day off, right?"),
+  slang("sl011", "emang", "really / indeed", 2, "Casual form of 'memang'."),
+  slang("sl012", "gimana", "how", 1, "Casual form of 'bagaimana'."),
+  slang("sl013", "ngapain", "what are you doing / why bother", 2),
+  slang("sl014", "kayak", "like / similar to", 2, "Casual form of 'seperti'."),
+  slang("sl015", "bener", "true / right", 2, "Casual form of 'benar'."),
+  slang("sl016", "cewek", "girl / woman", 2),
+  slang("sl017", "cowok", "guy / man", 2),
+  slang("sl018", "bule", "Westerner / white foreigner", 1, "Very common. Usually neutral or friendly, not an insult."),
+  slang("sl019", "bos", "boss (casual address for a man)", 1, "Drivers and sellers often call you 'bos'."),
+  slang("sl020", "mantap", "awesome / great", 1),
+  slang("sl021", "santai", "relax / chill", 1),
+  slang("sl022", "keren", "cool", 1),
+  slang("sl023", "gue", "I / me (Jakarta slang)", 3, "Jakarta-style. Sounds odd from a foreigner in Bali — recognise it, use 'saya' or 'aku'.", { recogniseOnly: true }),
+  slang("sl024", "lo", "you (Jakarta slang)", 3, "Jakarta-style. Recognise it, don't use it with strangers.", { recogniseOnly: true }),
+  slang("sl025", "ngerti", "understand", 2, "Casual form of 'mengerti'."),
+  slang("sl026", "tau", "know", 1, "Casual form of 'tahu'."),
+  slang("sl027", "pengen", "want", 2, "Casual form of 'ingin'."),
+  slang("sl028", "siap", "ready / will do", 1, "Very common reply to an instruction: 'Siap, Pak!'"),
+  slang("sl029", "capek", "tired", 1),
+  slang("sl030", "ayo", "come on / let's go", 1),
+  texting("tx001", "yg", "which / that (text)", "yang"),
+  texting("tx002", "sdh", "already (text)", "sudah"),
+  texting("tx003", "blm", "not yet (text)", "belum"),
+  texting("tx004", "tdk", "no / not (text)", "tidak"),
+  texting("tx005", "gpp", "no problem (text)", "gak apa-apa"),
+  texting("tx006", "otw", "on the way (text)", "on the way"),
+  texting("tx007", "bsk", "tomorrow (text)", "besok"),
+  texting("tx008", "mksh", "thanks (text)", "makasih"),
+  texting("tx009", "wkwk", "haha (text)", "laughter"),
+  texting("tx010", "sy", "I / me (text)", "saya"),
+  texting("tx011", "dmn", "where (text)", "di mana"),
+  texting("tx012", "jg", "also (text)", "juga"),
+  texting("tx013", "tp", "but (text)", "tapi"),
+  texting("tx014", "utk", "for (text)", "untuk"),
+  texting("tx015", "bgt", "very (text)", "banget"),
+  texting("tx016", "skrg", "now (text)", "sekarang"),
+  texting("tx017", "kalo", "if / when (text)", "kalau")
+];
+
+const slangPhrases = [
+  makePhrase("slp001", "Gak apa-apa", "It's okay / No worries", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
+  makePhrase("slp002", "Udah makan belum?", "Have you eaten yet? (casual)", 1, ["slang"], "Udah + verb + belum?", [], { register: "informal" }),
+  makePhrase("slp003", "Santai aja", "Just relax / No rush", 1, ["slang"], "Santai aja", [], { register: "informal" }),
+  makePhrase("slp004", "Mantap!", "Awesome!", 1, ["slang"], "Fixed phrase", [], { register: "slang" }),
+  makePhrase("slp005", "Siap, bos", "Will do, boss", 1, ["slang"], "Siap + address", [], { register: "slang" }),
+  makePhrase("slp006", "Enak banget", "Really tasty", 1, ["slang"], "Adjective + banget", [], { register: "informal" }),
+  makePhrase("slp007", "Kok mahal?", "How come it's so expensive?", 2, ["slang"], "Kok + adjective?", [], { register: "informal" }),
+  makePhrase("slp008", "Ya udah", "Okay then / Fine", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
+  makePhrase("slp009", "Gimana kabarnya?", "How's it going?", 1, ["slang"], "Gimana + noun?", [], { register: "informal" }),
+  makePhrase("slp010", "Makasih ya", "Thanks", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
+  makePhrase("slp011", "Beneran?", "Really?", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
+  makePhrase("slp012", "Gak usah", "No need", 1, ["slang"], "Gak usah", [], { register: "informal" }),
+  makePhrase("slp013", "Bentar ya", "Hang on a sec", 1, ["slang"], "Bentar ya", [], { register: "informal", note: "Short for 'sebentar'." }),
+  makePhrase("slp014", "Lagi di mana?", "Where are you right now?", 2, ["slang"], "Lagi + location?", [], { register: "informal" }),
+  makePhrase("slp015", "Lagi otw", "I'm on my way", 2, ["slang"], "Lagi + activity", [], { register: "slang" }),
+  makePhrase("slp016", "Ayo makan", "Let's eat", 1, ["slang"], "Ayo + verb", [], { register: "informal" }),
+  makePhrase("slp017", "Capek banget", "So tired", 1, ["slang"], "Adjective + banget", [], { register: "informal" })
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Swearing & insults (optional, recognise-only)                  */
+/* ------------------------------------------------------------------ */
+
+const swear = (id, idn, eng, severity, note, extra = {}) =>
+  makeWord(id, idn, eng, "swearing", severity >= 2 ? 3 : 2, ["swearing"], {
+    register: severity >= 3 ? "vulgar" : severity >= 1 ? "slang" : "informal",
+    severity,
+    note,
+    ...extra
   });
-  const total = weighted.reduce((sum, x) => sum + x.weight, 0);
-  let roll = Math.random() * total;
-  for (const entry of weighted) {
-    roll -= entry.weight;
-    if (roll <= 0) return entry.item;
-  }
-  return weighted[0].item;
-}
 
-function getRandomDrillId(items) {
-  return items.length ? items[Math.floor(Math.random() * items.length)].id : "";
-}
+const swearWords = [
+  // Severity 0 — mild exclamations. Safe to say yourself.
+  swear("sw001", "aduh", "ouch / oh no", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
+  swear("sw002", "waduh", "uh-oh / yikes", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
+  swear("sw003", "astaga", "oh my God", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
+  swear("sw004", "ya ampun", "oh my gosh", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
+  swear("sw005", "sial", "damn", 0, "Mild frustration. Fine about a situation, rude if aimed at a person."),
+  swear("sw006", "sialan", "damn it / damn you", 1, "Rude when said to someone."),
+  swear("sw007", "gila", "crazy / wow", 0, "Can mean 'wow!' or 'you're crazy' — tone decides."),
+  // Severity 1 — insults.
+  swear("sw008", "bodoh", "stupid", 1, "Insulting when aimed at a person."),
+  swear("sw009", "goblok", "idiot", 1, "Rude. Common in traffic arguments."),
+  swear("sw010", "tolol", "idiot / moron", 1, "Rude."),
+  swear("sw011", "bego", "dumb", 1, "Rude but common among friends."),
+  swear("sw012", "brengsek", "jerk / bastard", 2, "Strong insult."),
+  swear("sw013", "kampret", "jerk", 1, "Literally a small bat. Rude but sometimes jokey among friends."),
+  swear("sw014", "kurang ajar", "rude / insolent", 2, "Sounds mild but is a serious accusation of disrespect. If someone says this to you, apologise and de-escalate."),
+  swear("sw015", "anjir", "damn / holy crap", 1, "A softened version of 'anjing'. Young people use it as a casual exclamation."),
+  // Severity 2 — strong.
+  swear("sw016", "bangsat", "bastard", 2, "Strong insult. Expect a fight."),
+  swear("sw017", "bajingan", "scoundrel / bastard", 2, "Strong insult."),
+  swear("sw018", "keparat", "damned / bastard", 2, "Strong insult."),
+  swear("sw019", "anjing", "dog (as an insult)", 2, "Literally 'dog'. One of the most offensive insults in Indonesia — never say it to someone."),
+  swear("sw020", "babi", "pig (as an insult)", 2, "Literally 'pig'. Very offensive as an insult, especially to Muslims."),
+  swear("sw021", "cicing", "dog (Balinese insult)", 2, "Balinese for 'dog'. A strong insult in Bali."),
+  swear("sw022", "setan", "devil / damn", 1, "Used as a curse: 'Dasar setan!'"),
+  swear("sw023", "tai", "shit", 2, "Crude."),
+  // Severity 3 — vulgar. Hidden unless 18+ is turned on.
+  swear("sw024", "ngentot", "fuck", 3, "Extremely vulgar.", { ageGate: true }),
+  swear("sw025", "kontol", "dick", 3, "Extremely vulgar.", { ageGate: true }),
+  swear("sw026", "memek", "vulgar word for female genitals", 3, "Extremely vulgar.", { ageGate: true }),
+  swear("sw027", "jancuk", "fuck (East Javanese)", 3, "East Javanese. Extremely rude, though used casually among friends in Surabaya.", { ageGate: true })
+];
 
-const styles = {
-  page: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 92px", boxSizing: "border-box" },
-  focusPage: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 28px", boxSizing: "border-box" },
-  wrap: { maxWidth: 540, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 },
-  card: { background: "rgba(255,255,255,.06)", border: "1px solid rgba(255,255,255,.10)", borderRadius: 24, padding: 16, boxShadow: "0 18px 50px rgba(0,0,0,.24)", backdropFilter: "blur(12px)" },
-  hero: { background: "linear-gradient(135deg,rgba(16,185,129,.22),rgba(34,211,238,.12))", border: "1px solid rgba(134,239,172,.25)", borderRadius: 28, padding: 18 },
-  title: { fontSize: 31, lineHeight: 1.05, margin: "8px 0", fontWeight: 900 },
-  text: { color: "#b8c5d7", lineHeight: 1.5, margin: 0 },
-  muted: { color: "#94a3b8" },
-  pill: { display: "inline-flex", padding: "6px 12px", borderRadius: 999, background: "rgba(16,185,129,.12)", color: "#9af3d4", border: "1px solid rgba(16,185,129,.28)", fontSize: 13, fontWeight: 800 },
-  row: { display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between" },
-  grid2: { display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 8 },
-  grid3: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 },
-  button: { minHeight: 46, borderRadius: 18, border: "1px solid rgba(255,255,255,.12)", background: "rgba(255,255,255,.055)", color: "#fff", padding: "0 14px", cursor: "pointer", fontWeight: 800 },
-  primary: { minHeight: 52, borderRadius: 18, border: "none", background: "#10b981", color: "white", padding: "0 16px", cursor: "pointer", fontWeight: 900, fontSize: 16 },
-  active: { background: "rgba(34,211,238,.18)", border: "1px solid rgba(103,232,249,.28)", color: "#d7fbff" },
-  warn: { background: "rgba(245,158,11,.14)", border: "1px solid rgba(245,158,11,.22)", color: "#fde68a" },
-  input: { width: "100%", minHeight: 52, background: "rgba(15,23,42,.82)", border: "1px solid rgba(255,255,255,.14)", color: "white", borderRadius: 18, padding: "0 16px", fontSize: 16, outline: "none", boxSizing: "border-box" },
-  textarea: { width: "100%", minHeight: 86, background: "rgba(15,23,42,.82)", border: "1px solid rgba(255,255,255,.14)", color: "white", borderRadius: 18, padding: 14, fontSize: 16, outline: "none", boxSizing: "border-box", resize: "vertical", lineHeight: 1.45 },
-  stat: { background: "rgba(15,23,42,.72)", borderRadius: 18, padding: 12, textAlign: "center", border: "1px solid rgba(255,255,255,.07)" },
-  item: { borderRadius: 18, padding: 12, border: "1px solid rgba(255,255,255,.10)", background: "rgba(15,23,42,.68)" },
-  choice: { textAlign: "left", minHeight: 54, padding: "12px 14px", borderRadius: 18, border: "1px solid rgba(255,255,255,.10)", background: "rgba(15,23,42,.82)", color: "white", cursor: "pointer", fontWeight: 700, lineHeight: 1.35 },
-  badge: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: "rgba(34,211,238,.14)", color: "#c8fbff", border: "1px solid rgba(34,211,238,.22)", fontSize: 12, fontWeight: 800 },
-  progress: { width: "100%", height: 9, background: "rgba(255,255,255,.08)", borderRadius: 999, overflow: "hidden" },
-  good: { borderRadius: 18, padding: 14, border: "1px solid rgba(52,211,153,.24)", background: "rgba(16,185,129,.12)", whiteSpace: "pre-line" },
-  bad: { borderRadius: 18, padding: 14, border: "1px solid rgba(251,113,133,.24)", background: "rgba(244,63,94,.12)", whiteSpace: "pre-line" },
-  bottomNav: { position: "fixed", left: 0, right: 0, bottom: 0, background: "rgba(2,6,23,.92)", backdropFilter: "blur(14px)", borderTop: "1px solid rgba(255,255,255,.10)", padding: "8px 8px 12px", zIndex: 20 },
-  navInner: { maxWidth: 540, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6 },
-  navBtn: { border: "none", borderRadius: 16, minHeight: 52, background: "transparent", color: "#94a3b8", fontWeight: 800, fontSize: 11, cursor: "pointer" },
-  navActive: { background: "rgba(16,185,129,.16)", color: "#a7f3d0" },
-  footer: { textAlign: "center", fontSize: 12, color: "rgba(255,255,255,.45)", padding: "8px 0 18px" }
+const swearPhrases = [
+  makePhrase("swp001", "Dasar bodoh!", "You idiot!", 2, ["swearing"], "Dasar + insult!", [["dasar", "you're such a…"]], { register: "slang", severity: 1, note: "'Dasar' + insult = 'you're such a…!'" }),
+  makePhrase("swp002", "Jangan kurang ajar!", "Don't be rude!", 2, ["swearing"], "Jangan + adjective!", [], { register: "informal", severity: 2, note: "Someone feels disrespected. Time to apologise." }),
+  makePhrase("swp003", "Apa lihat-lihat?", "What are you looking at?", 2, ["swearing"], "Fixed phrase", [], { register: "slang", severity: 1, note: "Confrontational. Look away and move on." }),
+  makePhrase("swp004", "Awas kamu!", "You'll regret this!", 2, ["swearing"], "Awas + person!", [], { register: "informal", severity: 1, note: "A threat. Leave the situation." }),
+  makePhrase("swp005", "Gila kamu!", "You're crazy!", 2, ["swearing"], "Gila + person!", [], { register: "slang", severity: 1 }),
+  // De-escalation — these you SHOULD learn to say.
+  makePhrase("swp006", "Sabar, sabar", "Calm down, be patient", 1, ["de-escalation"], "Fixed phrase", [], { recogniseOnly: false, note: "Use this to calm a heated moment." }),
+  makePhrase("swp007", "Maaf, saya tidak sengaja", "Sorry, I didn't mean to", 1, ["de-escalation"], "Maaf, saya tidak + adverb", [["sengaja", "on purpose"]], { recogniseOnly: false }),
+  makePhrase("swp008", "Saya minta maaf", "I apologise", 1, ["de-escalation"], "Saya minta maaf", [], { recogniseOnly: false }),
+  makePhrase("swp009", "Tenang, Pak", "Calm down, sir", 2, ["de-escalation"], "Tenang + address", [["tenang", "calm"]], { recogniseOnly: false })
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Money & payments                                               */
+/* ------------------------------------------------------------------ */
+
+const moneyWords = [
+  makeWord("mw001", "uang", "money", "noun", 1, ["money"]),
+  makeWord("mw002", "kembalian", "change (money back)", "noun", 1, ["money"]),
+  makeWord("mw003", "uang pas", "exact money", "noun", 2, ["money"]),
+  makeWord("mw004", "uang kecil", "small notes / small change", "noun", 2, ["money"]),
+  makeWord("mw005", "tunai", "cash", "noun", 1, ["money"]),
+  makeWord("mw006", "kartu", "card", "noun", 1, ["money"]),
+  makeWord("mw007", "struk", "receipt", "noun", 2, ["money"]),
+  makeWord("mw008", "QRIS", "QR code payment", "noun", 2, ["money"], { note: "Indonesia's standard QR payment. Most warungs have a QRIS code." }),
+  makeWord("mw009", "ribu", "thousand", "number", 1, ["money"]),
+  makeWord("mw010", "juta", "million", "number", 1, ["money"]),
+  makeWord("mw011", "ratus", "hundred", "number", 1, ["money"]),
+  makeWord("mw012", "setengah", "half", "number", 1, ["money"]),
+  makeWord("mw013", "ongkos", "fare / fee", "noun", 2, ["money"]),
+  makeWord("mw014", "biaya", "cost / charge", "noun", 2, ["money"]),
+  makeWord("mw015", "pajak", "tax", "noun", 2, ["money"]),
+  makeWord("mw016", "saldo", "balance (account)", "noun", 3, ["money"]),
+  makeWord("mw017", "utang", "debt / owe", "noun", 3, ["money"]),
+  makeWord("mw018", "lunas", "paid in full", "adjective", 3, ["money"]),
+  makeWord("mw019", "rb", "thousand (written)", "abbreviation", 2, ["money"], { recogniseOnly: true, note: "Prices are written like 50rb = 50,000." }),
+  makeWord("mw020", "jt", "million (written)", "abbreviation", 2, ["money"], { recogniseOnly: true, note: "1,5jt = 1.5 million. Indonesia uses a comma for decimals." }),
+  makeWord("mw021", "goceng", "five thousand (slang)", "slang", 3, ["money"], { recogniseOnly: true, register: "slang" }),
+  makeWord("mw022", "ceban", "ten thousand (slang)", "slang", 3, ["money"], { recogniseOnly: true, register: "slang" }),
+  makeWord("mw023", "dua ribu", "two thousand", "number", 1, ["money"]),
+  makeWord("mw024", "lima ribu", "five thousand", "number", 1, ["money"]),
+  makeWord("mw025", "dua puluh ribu", "twenty thousand", "number", 1, ["money"]),
+  makeWord("mw026", "lima puluh ribu", "fifty thousand", "number", 1, ["money"]),
+  makeWord("mw027", "dua ratus ribu", "two hundred thousand", "number", 2, ["money"]),
+  makeWord("mw028", "lima ratus ribu", "five hundred thousand", "number", 2, ["money"]),
+  makeWord("mw029", "satu juta", "one million", "number", 2, ["money"])
+];
+
+const moneyPhrases = [
+  makePhrase("mp001", "Ada kembalian?", "Do you have change?", 1, ["money"], "Ada + noun?"),
+  makePhrase("mp002", "Tidak ada uang kecil", "I don't have small change", 2, ["money"], "Tidak ada + noun"),
+  makePhrase("mp003", "Uangnya pas", "It's the exact amount", 2, ["money"], "Noun-nya + adjective"),
+  makePhrase("mp004", "Kembaliannya ambil saja", "Keep the change", 2, ["money"], "Noun-nya + ambil saja"),
+  makePhrase("mp005", "Bisa pakai QRIS?", "Can I pay with QRIS?", 1, ["money"], "Bisa pakai + method?"),
+  makePhrase("mp006", "Bisa transfer?", "Can I pay by bank transfer?", 2, ["money"], "Bisa + verb?"),
+  makePhrase("mp007", "Minta struk ya", "Can I have the receipt please?", 2, ["money"], "Minta + noun + ya"),
+  makePhrase("mp008", "Totalnya berapa?", "What is the total?", 1, ["money"], "Noun-nya + berapa?"),
+  makePhrase("mp009", "Ini uangnya", "Here is the money", 1, ["money"], "Ini + noun-nya"),
+  makePhrase("mp010", "ATM terdekat di mana?", "Where is the nearest ATM?", 2, ["money"], "Noun + terdekat di mana?"),
+  makePhrase("mp011", "Kartunya ditolak", "The card was declined", 3, ["money"], "Noun-nya + di- + verb", [["ditolak", "rejected"]]),
+  makePhrase("mp012", "Ada biaya tambahan?", "Is there an extra fee?", 2, ["money"], "Ada + noun + tambahan?", [["tambahan", "extra"]]),
+  makePhrase("mp013", "Saya bayar setengah dulu", "I will pay half first", 2, ["money"], "Saya bayar + amount + dulu"),
+  makePhrase("mp014", "Bisa bayar besok?", "Can I pay tomorrow?", 2, ["money"], "Bisa bayar + time?"),
+  makePhrase("mp015", "Harganya seratus lima puluh ribu", "The price is one hundred and fifty thousand", 3, ["money", "numbers"], "Harganya + number"),
+  makePhrase("mp016", "Dua puluh lima ribu", "Twenty-five thousand", 2, ["money", "numbers"], "Number + ribu")
+];
+
+/* ------------------------------------------------------------------ */
+/* NEW: Gojek / Grab ride apps                                         */
+/* ------------------------------------------------------------------ */
+
+const rideWords = [
+  makeWord("rw001", "ojek", "motorbike taxi", "noun", 1, ["ride"]),
+  makeWord("rw002", "ojol", "app motorbike taxi", "noun", 2, ["ride"], { note: "Short for 'ojek online' — Gojek, Grab, Maxim." }),
+  makeWord("rw003", "aplikasi", "app", "noun", 1, ["ride"]),
+  makeWord("rw004", "titik jemput", "pickup point", "noun", 2, ["ride"]),
+  makeWord("rw005", "tujuan", "destination", "noun", 2, ["ride"]),
+  makeWord("rw006", "bintang", "star (rating)", "noun", 2, ["ride"]),
+  makeWord("rw007", "batal", "cancel / cancelled", "verb", 2, ["ride"]),
+  makeWord("rw008", "tarif", "fare / rate", "noun", 2, ["ride"]),
+  makeWord("rw009", "jas hujan", "raincoat", "noun", 2, ["ride"], { note: "Ojek drivers usually carry a spare one." }),
+  makeWord("rw010", "gang", "small lane / alley", "noun", 1, ["ride"], { note: "Many Bali villas are down narrow gangs — cars can't fit." }),
+  makeWord("rw011", "posisi", "position / where you are", "noun", 2, ["ride"]),
+  makeWord("rw012", "atas nama", "under the name of", "phrase", 2, ["ride"])
+];
+
+const ridePhrases = [
+  makePhrase("rdp001", "Saya sudah di titik jemput", "I am at the pickup point", 2, ["ride"], "Saya sudah di + place"),
+  makePhrase("rdp002", "Saya tunggu di depan", "I will wait out the front", 1, ["ride"], "Saya tunggu di + place"),
+  makePhrase("rdp003", "Sesuai aplikasi ya", "As per the app, okay?", 2, ["ride"], "Sesuai + noun", [["sesuai", "according to"]]),
+  makePhrase("rdp004", "Bayar tunai ya", "I'll pay cash, okay?", 1, ["ride", "money"], "Bayar + method + ya"),
+  makePhrase("rdp005", "Saya pakai baju merah", "I am wearing a red shirt", 2, ["ride"], "Saya pakai + clothing", [["baju", "shirt / top"], ["merah", "red"]]),
+  makePhrase("rdp006", "Bisa masuk gang?", "Can you come into the lane?", 2, ["ride"], "Bisa masuk + place?"),
+  makePhrase("rdp007", "Mobilnya tidak bisa masuk", "The car cannot get in", 2, ["ride"], "Noun-nya + tidak bisa + verb"),
+  makePhrase("rdp008", "Posisi di mana?", "Where are you now?", 1, ["ride"], "Posisi di mana?", [], { note: "What drivers message you when they arrive." }),
+  makePhrase("rdp009", "Sudah dekat?", "Are you close?", 1, ["ride"], "Sudah + adjective?"),
+  makePhrase("rdp010", "Jangan dibatalkan ya", "Please don't cancel", 2, ["ride"], "Jangan + di- + verb + ya"),
+  makePhrase("rdp011", "Ada jas hujan?", "Do you have a raincoat?", 2, ["ride"], "Ada + noun?"),
+  makePhrase("rdp012", "Turun di sini saja", "I'll get off here", 1, ["ride"], "Turun di + place + saja", [["turun", "get off / go down"]]),
+  makePhrase("rdp013", "Lewat sini lebih cepat", "This way is faster", 2, ["ride"], "Lewat + place + lebih + adjective"),
+  makePhrase("rdp014", "Tolong ikuti maps", "Please follow the map", 2, ["ride"], "Tolong + verb + object"),
+  makePhrase("rdp015", "Atas nama Tony", "Under the name Tony", 1, ["ride"], "Atas nama + name"),
+  makePhrase("rdp016", "Saya kasih bintang lima", "I will give you five stars", 2, ["ride"], "Saya kasih + object", [["kasih", "give"]])
+];
+
+/* ------------------------------------------------------------------ */
+/* Core word lists per topic (each word appears once)                  */
+/* ------------------------------------------------------------------ */
+
+const topicCoreWords = {
+  core_basics: [
+    ...people.map((p, i) => makeWord(`cwP${i}`, p.idn, p.eng, "pronoun/person", 1, ["core"], p.note ? { note: p.note } : {})),
+    ...verbs.map((v, i) => makeWord(`cwV${i}`, v.idn, v.eng, "verb", i < 8 ? 1 : 2, ["verb"])),
+    ...adjectives.map((a, i) => makeWord(`cwA${i}`, a.idn, a.eng, "adjective", i < 8 ? 1 : 2, ["adjective"])),
+    makeWord("cw001", "di", "in / at / on", "preposition", 1, ["core"]),
+    makeWord("cw002", "ke", "to", "preposition", 1, ["core"]),
+    makeWord("cw003", "dari", "from", "preposition", 1, ["core"]),
+    makeWord("cw004", "dan", "and", "connector", 1, ["core"]),
+    makeWord("cw005", "tapi", "but", "connector", 1, ["core"]),
+    makeWord("cw006", "atau", "or", "connector", 2, ["core"]),
+    makeWord("cw007", "karena", "because", "connector", 2, ["core"]),
+    makeWord("cw008", "sudah", "already", "aspect", 1, ["core"]),
+    makeWord("cw009", "belum", "not yet", "aspect", 1, ["core"]),
+    makeWord("cw010", "sedang", "currently", "aspect", 2, ["core"]),
+    makeWord("cw011", "akan", "will", "future marker", 2, ["core"]),
+    makeWord("cw012", "mungkin", "maybe", "adverb", 2, ["core"]),
+    makeWord("cw013", "tolong", "please (asking for help)", "politeness", 1, ["core"]),
+    makeWord("cw014", "maaf", "sorry / excuse me", "politeness", 1, ["core"]),
+    makeWord("cw015", "terima kasih", "thank you", "politeness", 1, ["core"]),
+    makeWord("cw016", "apa", "what", "question", 1, ["question"]),
+    makeWord("cw017", "siapa", "who", "question", 1, ["question"]),
+    makeWord("cw018", "kapan", "when", "question", 1, ["question"]),
+    makeWord("cw019", "kenapa", "why", "question", 1, ["question"]),
+    makeWord("cw020", "bagaimana", "how", "question", 2, ["question"]),
+    makeWord("cw021", "berapa", "how much / how many", "question", 1, ["question"]),
+    makeWord("cw022", "ya", "yes", "core", 1, ["core"]),
+    makeWord("cw023", "tidak", "no / not", "core", 1, ["core"]),
+    makeWord("cw024", "ini", "this", "demonstrative", 1, ["core"]),
+    makeWord("cw025", "itu", "that", "demonstrative", 1, ["core"]),
+    makeWord("cw026", "ada", "there is / have", "core", 1, ["core"]),
+    makeWord("cw027", "bisa", "can", "core", 1, ["core"]),
+    makeWord("cw028", "mau", "want", "core", 1, ["core"]),
+    makeWord("cw029", "perlu", "need", "core", 2, ["core"]),
+    makeWord("cw030", "yang", "which / that / the one", "connector", 2, ["core"]),
+    makeWord("cw031", "kalau", "if / when", "connector", 2, ["core"]),
+    makeWord("cw032", "juga", "also", "adverb", 2, ["core"])
+  ],
+  warung_food: [
+    ...foodItems.map((f, i) => makeWord(`fwF${i}`, f.idn, f.eng, "food", 1, ["food"])),
+    ...drinks.map((d, i) => makeWord(`fwD${i}`, d.idn, d.eng, "drink", 1, ["drink"])),
+    makeWord("fw001", "pedas", "spicy", "adjective", 1, ["food"]),
+    makeWord("fw002", "manis", "sweet", "adjective", 2, ["food"]),
+    makeWord("fw003", "asin", "salty", "adjective", 2, ["food"]),
+    makeWord("fw004", "bungkus", "takeaway", "verb/noun", 2, ["food"]),
+    makeWord("fw006", "gula", "sugar", "noun", 1, ["food"]),
+    makeWord("fw007", "es", "ice", "noun", 1, ["food"]),
+    makeWord("fw008", "makanan", "food", "noun", 1, ["food"]),
+    makeWord("fw009", "minuman", "drink", "noun", 1, ["food"]),
+    makeWord("fw010", "pesan", "order / message", "verb/noun", 1, ["food"]),
+    makeWord("fw011", "kacang", "peanuts / nuts", "noun", 2, ["food"]),
+    makeWord("fw012", "sayur", "vegetables", "noun", 2, ["food"]),
+    makeWord("fw013", "daging", "meat", "noun", 2, ["food"]),
+    makeWord("fw014", "ikan", "fish", "noun", 1, ["food"]),
+    makeWord("fw015", "ayam", "chicken", "noun", 1, ["food"]),
+    makeWord("fw016", "babi", "pork / pig", "noun", 2, ["food"], { note: "Fine on a menu. As an insult it's very offensive." })
+  ],
+  transport_driver: [
+    makeWord("tw001", "jemput", "pick up", "verb", 2, ["driver"]),
+    makeWord("tw002", "antar", "drop off / take", "verb", 2, ["driver"]),
+    makeWord("tw003", "lokasi", "location", "noun", 1, ["location"]),
+    makeWord("tw004", "alamat", "address", "noun", 2, ["location"]),
+    makeWord("tw005", "macet", "traffic jam", "noun/adjective", 2, ["transport"]),
+    makeWord("tw006", "langsung", "directly", "adverb", 3, ["transport"]),
+    makeWord("tw007", "berangkat", "leave / depart", "verb", 2, ["transport"]),
+    makeWord("tw008", "sampai", "arrive / until", "verb", 2, ["transport"]),
+    makeWord("tw009", "berhenti", "stop", "verb", 2, ["transport"]),
+    makeWord("tw010", "hampir", "almost", "adverb", 2, ["transport"]),
+    ...places.map((p, i) => makeWord(`twP${i}`, p.idn, p.eng, "place", 1, ["place"])),
+    ...scooterWords
+  ],
+  villa_staff: [
+    makeWord("vw001", "kamar", "room", "noun", 1, ["villa"]),
+    makeWord("vw002", "kunci", "key / lock", "noun", 1, ["villa"]),
+    makeWord("vw003", "pintu", "door", "noun", 1, ["villa"]),
+    makeWord("vw004", "AC", "air conditioner", "noun", 1, ["villa"]),
+    makeWord("vw005", "kolam", "pool", "noun", 2, ["villa"]),
+    makeWord("vw007", "sampah", "rubbish", "noun", 2, ["villa"]),
+    makeWord("vw008", "handuk", "towel", "noun", 1, ["villa"]),
+    makeWord("vw009", "seprai", "bed sheet", "noun", 2, ["villa"]),
+    makeWord("vw010", "dapur", "kitchen", "noun", 1, ["villa"]),
+    makeWord("vw011", "kamar mandi", "bathroom", "noun", 1, ["villa"]),
+    makeWord("vw012", "lampu", "light / lamp", "noun", 1, ["villa"]),
+    makeWord("vw013", "bersihkan", "clean (something)", "verb", 2, ["villa"]),
+    makeWord("vw014", "ganti", "change / replace", "verb", 2, ["villa"]),
+    makeWord("vw015", "matikan", "turn off", "verb", 2, ["villa"]),
+    makeWord("vw016", "nyalakan", "turn on", "verb", 2, ["villa"]),
+    makeWord("vw017", "siapkan", "prepare", "verb", 2, ["villa"]),
+    makeWord("vw018", "selesai", "finished / done", "adjective", 1, ["villa"])
+  ],
+  shopping_bargaining: [
+    makeWord("sw001", "harga", "price", "noun", 1, ["shopping"]),
+    makeWord("sw005", "jual", "sell", "verb", 2, ["shopping"]),
+    makeWord("sw006", "warna", "colour", "noun", 2, ["shopping"]),
+    makeWord("sw007", "ukuran", "size", "noun", 2, ["shopping"]),
+    makeWord("sw008", "kurang", "less / lower", "verb/adjective", 2, ["shopping"]),
+    makeWord("sw009", "toko", "shop", "noun", 1, ["shopping"]),
+    makeWord("sw010", "besar", "big", "adjective", 1, ["shopping"]),
+    makeWord("sw011", "kecil", "small", "adjective", 1, ["shopping"]),
+    makeWord("sw012", "coba", "try", "verb", 2, ["shopping"]),
+    makeWord("sw013", "lain", "other / different", "adjective", 2, ["shopping"]),
+    makeWord("sw014", "lebih", "more", "adverb", 2, ["shopping"]),
+    makeWord("sw015", "terlalu", "too (much)", "adverb", 2, ["shopping"])
+  ].map((w) => ({ ...w, id: `shop_${w.id}` })), // keep ids unique vs swearing (sw###)
+  problems_help: [
+    makeWord("pw001", "masalah", "problem", "noun", 1, ["problem"]),
+    makeWord("pw002", "rusak", "broken", "adjective", 1, ["problem"]),
+    makeWord("pw003", "mati", "dead / off / not working", "adjective", 1, ["problem"]),
+    makeWord("pw004", "bocor", "leaking", "adjective", 2, ["problem"]),
+    makeWord("pw005", "hilang", "lost / missing", "adjective", 1, ["problem"]),
+    makeWord("pw006", "mampet", "blocked", "adjective", 2, ["problem"]),
+    makeWord("pw007", "bantuan", "help (noun)", "noun", 2, ["problem"]),
+    makeWord("pw008", "bau", "smell", "noun", 2, ["problem"]),
+    makeWord("pw009", "nyamuk", "mosquito", "noun", 1, ["problem"]),
+    makeWord("pw010", "semut", "ant", "noun", 2, ["problem"]),
+    makeWord("pw011", "listrik", "electricity", "noun", 2, ["problem"]),
+    makeWord("pw012", "air panas", "hot water", "noun", 1, ["problem"]),
+    makeWord("pw013", "tukang", "tradesman / handyman", "noun", 2, ["problem"]),
+    makeWord("pw014", "perbaiki", "fix / repair", "verb", 2, ["problem"]),
+    makeWord("pw015", "panggil", "call (someone over)", "verb", 2, ["problem"])
+  ],
+  time_numbers: [
+    ...numbers.map(([idn, eng], i) => makeWord(`nw${i}`, idn, eng, "number", i < 10 ? 1 : 2, ["number"])),
+    ...times.map((t, i) => makeWord(`twTime${i}`, t.idn, t.eng, "time", 1, ["time"])),
+    makeWord("tn001", "jam", "hour / o'clock", "noun", 1, ["time"]),
+    makeWord("tn002", "menit", "minute", "noun", 1, ["time"]),
+    makeWord("tn003", "hari", "day", "noun", 1, ["time"]),
+    makeWord("tn004", "minggu", "week", "noun", 1, ["time"], { note: "Capitalised, 'Minggu' also means Sunday." }),
+    makeWord("tn005", "bulan", "month / moon", "noun", 1, ["time"]),
+    makeWord("tn006", "tahun", "year", "noun", 1, ["time"]),
+    makeWord("tn007", "pagi", "morning", "noun", 1, ["time"]),
+    makeWord("tn008", "siang", "midday", "noun", 1, ["time"]),
+    makeWord("tn009", "sore", "afternoon", "noun", 1, ["time"]),
+    makeWord("tn010", "malam", "night / evening", "noun", 1, ["time"]),
+    makeWord("tn011", "kemarin", "yesterday", "noun", 1, ["time"]),
+    makeWord("tn012", "besok", "tomorrow", "noun", 1, ["time"]),
+    makeWord("tn013", "sebentar", "a moment", "noun", 1, ["time"])
+  ],
+  social_smalltalk: [
+    makeWord("socw001", "apa kabar", "how are you", "expression", 1, ["social"]),
+    makeWord("socw002", "keluarga", "family", "noun", 1, ["family"]),
+    makeWord("socw003", "anak", "child", "noun", 1, ["family"]),
+    makeWord("socw004", "istri", "wife", "noun", 2, ["family"]),
+    makeWord("socw005", "suami", "husband", "noun", 2, ["family"]),
+    makeWord("socw006", "pekerjaan", "job", "noun", 2, ["work"]),
+    makeWord("socw007", "libur", "holiday / day off", "noun/verb", 2, ["daily"]),
+    makeWord("socw008", "cuaca", "weather", "noun", 2, ["weather"]),
+    makeWord("socw009", "hujan", "rain", "noun/verb", 2, ["weather"]),
+    makeWord("socw010", "suka", "like", "verb", 1, ["social"]),
+    makeWord("socw011", "tinggal", "live / stay", "verb", 1, ["social"]),
+    makeWord("socw012", "menikah", "married", "verb", 2, ["family"]),
+    makeWord("socw013", "indah", "beautiful", "adjective", 2, ["social"]),
+    makeWord("socw014", "senang", "happy", "adjective", 1, ["social"]),
+    makeWord("socw015", "punya", "have / own", "verb", 1, ["social"])
+  ],
+  directions_locations: [
+    makeWord("dw001", "kiri", "left", "direction", 1, ["direction"]),
+    makeWord("dw002", "kanan", "right", "direction", 1, ["direction"]),
+    makeWord("dw003", "lurus", "straight", "direction", 1, ["direction"]),
+    makeWord("dw004", "belok", "turn", "verb", 1, ["direction"]),
+    makeWord("dw005", "depan", "front", "direction", 1, ["direction"]),
+    makeWord("dw006", "belakang", "back / behind", "direction", 1, ["direction"]),
+    makeWord("dw007", "sebelah", "next to / side", "direction", 2, ["direction"]),
+    makeWord("dw008", "seberang", "across / opposite", "direction", 2, ["direction"]),
+    makeWord("dw009", "pojok", "corner", "direction", 2, ["direction"]),
+    makeWord("dw010", "sini", "here", "direction", 1, ["direction"]),
+    makeWord("dw011", "sana", "there", "direction", 1, ["direction"]),
+    makeWord("dw012", "situ", "there (near you)", "direction", 2, ["direction"]),
+    makeWord("dw013", "atas", "up / above", "direction", 2, ["direction"]),
+    makeWord("dw014", "bawah", "down / below", "direction", 2, ["direction"]),
+    makeWord("dw015", "samping", "beside", "direction", 2, ["direction"]),
+    makeWord("dw016", "jalan raya", "main road", "noun", 2, ["direction"])
+  ],
+  whatsapp_messages: [
+    makeWord("waw002", "balas", "reply", "verb", 2, ["whatsapp"]),
+    makeWord("waw003", "foto", "photo", "noun", 1, ["whatsapp"]),
+    makeWord("waw005", "kabari", "update / let know", "verb", 2, ["whatsapp"]),
+    makeWord("waw006", "telepon", "phone / call", "noun/verb", 1, ["whatsapp"]),
+    makeWord("waw007", "terima", "receive", "verb", 2, ["whatsapp"]),
+    makeWord("waw008", "cek", "check", "verb", 1, ["whatsapp"])
+  ],
+  appointments_services: [
+    makeWord("appw001", "janji", "appointment / promise", "noun", 2, ["appointment"]),
+    makeWord("appw002", "jadwal", "schedule", "noun", 2, ["appointment"]),
+    makeWord("appw004", "tersedia", "available", "adjective", 3, ["appointment"]),
+    makeWord("appw005", "konfirmasi", "confirmation", "noun/verb", 3, ["appointment"]),
+    makeWord("appw006", "pijat", "massage", "noun", 1, ["appointment"]),
+    makeWord("appw007", "potong rambut", "haircut", "noun", 2, ["appointment"]),
+    makeWord("appw008", "ubah", "change", "verb", 2, ["appointment"]),
+    makeWord("appw009", "mulai", "start", "verb", 2, ["appointment"]),
+    makeWord("appw010", "terlambat", "late", "adjective", 2, ["appointment"])
+  ],
+  address_politeness: addressWords,
+  emergency_health: emergencyWords,
+  road_signs: roadSignWords,
+  public_signs: publicSignWords,
+  slang_texting: slangWords,
+  swearing: swearWords,
+  money_payments: moneyWords,
+  ride_apps: rideWords
 };
 
-export default function App() {
-  const [profiles, setProfiles] = useState({ Tony: blankUser() });
-  const [activeProfile, setActiveProfile] = useState("Tony");
-  const [showProfileManager, setShowProfileManager] = useState(true);
-  const [newProfileName, setNewProfileName] = useState("");
-  const [draftInput, setDraftInput] = useState("");
-  const [draftPhrase, setDraftPhrase] = useState({ idn: "", eng: "", note: "" });
-  const [voiceSupported, setVoiceSupported] = useState(false);
-  const recognitionRef = useRef(null);
+/* ------------------------------------------------------------------ */
+/* Conversation chains                                                 */
+/* ------------------------------------------------------------------ */
 
-  const user = profiles[activeProfile] || blankUser();
-  const levelInfo = levelRoadmap.find((l) => l.level === user.currentLevel) || levelRoadmap[0];
-  const xpRank = getXpRank(user.score);
-
-  const phrasebook = useMemo(() => {
-    const clean = (user.phrasebook || []).filter((x) => x.idn && x.eng);
-    const typing = clean.map((p) => ({
-      id: `pb-${p.id}`,
-      type: "typing",
-      category: "My Phrasebook",
-      topicId: "phrasebook",
-      scenario: "Personal phrasebook",
-      instruction: "Say this in Bahasa Indonesia",
-      prompt: p.eng,
-      answers: [p.idn],
-      options: [p.idn],
-      explanation: `${p.idn} = ${p.eng}`,
-      breakdown: [[p.idn, p.eng]],
-      level: 1
-    }));
-    return { typing, all: typing };
-  }, [user.phrasebook]);
-
-  const content = useMemo(() => ({
-    words: baseContent.words,
-    typing: [...baseContent.typing, ...phrasebook.typing],
-    builder: baseContent.builder,
-    listening: baseContent.listening,
-    choice: baseContent.choice,
-    conversation: baseContent.conversation,
-    phrasebook: phrasebook.all
-  }), [phrasebook]);
-
-  const updateUser = (patch) => setProfiles((prev) => ({ ...prev, [activeProfile]: { ...blankUser(), ...(prev[activeProfile] || {}), ...patch } }));
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const data = JSON.parse(saved);
-        if (data.profiles) setProfiles(data.profiles);
-        if (data.activeProfile) setActiveProfile(data.activeProfile);
-        if (typeof data.showProfileManager === "boolean") setShowProfileManager(data.showProfileManager);
-      }
-    } catch (e) { console.error(e); }
-  }, []);
-
-  useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify({ profiles, activeProfile, showProfileManager })), [profiles, activeProfile, showProfileManager]);
-
-  useEffect(() => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    setVoiceSupported(Boolean(SR));
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  }, []);
-
-  useEffect(() => setDraftInput(""), [user.currentDrillId, activeProfile]);
-
-  const levelWords = useMemo(() => allWords.filter((w) => levelInfo.topics.includes(w.topicId)).slice(0, levelInfo.wordLimit), [levelInfo]);
-  const levelPhrases = useMemo(() => allPhrases.filter((p) => levelInfo.topics.includes(p.topicId)).slice(0, levelInfo.phraseLimit), [levelInfo]);
-  const levelWordDrills = useMemo(() => makeWordDrills(levelWords), [levelWords]);
-  const levelPhraseDrills = useMemo(() => makePhraseDrills(levelPhrases), [levelPhrases]);
-  const levelConversationDrills = useMemo(() => content.conversation.filter((d) => levelInfo.topics.includes(d.topicId)), [content.conversation, levelInfo]);
-
-  const levelCorrect = user.levelProgress?.[user.currentLevel]?.correct || 0;
-  const levelNeeded = levelInfo.requiredCorrect;
-  const wordTarget = Math.ceil(levelNeeded * 0.33);
-  const phraseTarget = Math.ceil(levelNeeded * 0.7);
-  const conversationTarget = Math.ceil(levelNeeded * 0.88);
-  const stageLabel = user.learningStage === "word-choice" ? "Word Recognition" : user.learningStage === "word-typing" ? "Word Recall" : user.learningStage === "phrases" ? "Phrases" : user.learningStage === "conversation" ? "Conversation" : user.learningStage === "test" ? "Level Test" : "Preview";
-
-  const microLesson = useMemo(() => {
-    if (user.learningStage === "word-choice" || user.learningStage === "word-typing") return { title: "Words First", body: "Recognise the words before you use them in phrases. This makes speaking feel easier." };
-    if (user.learningStage === "phrases") return { title: "Pattern Practice", body: "Now use your words inside short, useful Bali phrases." };
-    if (user.learningStage === "conversation") return { title: "Real Replies", body: "Now choose replies that fit a real situation." };
-    if (user.learningStage === "test") return { title: "Level Test", body: "Pass this mixed review to unlock the next level." };
-    return { title: "Words You'll Learn", body: "Each level starts with new words, then phrases, then conversation." };
-  }, [user.learningStage]);
-
-  const levelDrills = useMemo(() => {
-    if (user.learningStage === "word-choice") return levelWordDrills.filter((d) => d.type === "word-choice");
-    if (user.learningStage === "word-typing") return levelWordDrills.filter((d) => d.type !== "word-choice");
-    if (user.learningStage === "phrases") return [...levelPhraseDrills.choice, ...levelPhraseDrills.builder, ...levelPhraseDrills.typing];
-    if (user.learningStage === "conversation") return levelConversationDrills.length ? levelConversationDrills : [...levelPhraseDrills.listening, ...levelPhraseDrills.typing];
-    if (user.learningStage === "test") return [...levelWordDrills.slice(0, 8), ...levelPhraseDrills.typing.slice(0, 8), ...levelPhraseDrills.builder.slice(0, 5), ...levelConversationDrills.slice(0, 4)];
-    return levelWordDrills.filter((d) => d.type === "word-choice");
-  }, [user.learningStage, levelWordDrills, levelPhraseDrills, levelConversationDrills]);
-
-  const dueItems = useMemo(() => {
-    const today = todayKey();
-    return content.typing.filter((d) => user.reviewSchedule?.[d.id]?.nextReview <= today);
-  }, [content.typing, user.reviewSchedule]);
-
-  const weakItems = useMemo(() => content.typing.filter((d) => user.wrongIds.includes(d.id)), [content.typing, user.wrongIds]);
-  const selectedPack = survivalPacks.find((p) => p.id === user.selectedPackId) || survivalPacks[0];
-
-  const pool = useMemo(() => {
-    if (user.currentFlow === "level") return levelDrills.length ? levelDrills : levelWordDrills;
-    if (user.currentFlow === "review") return dueItems;
-    if (user.currentFlow === "weak") return weakItems;
-    if (user.currentFlow === "topic") return content.typing.filter((d) => d.topicId === user.selectedTopicId);
-    if (user.currentFlow === "topic-words") return content.words.filter((d) => d.topicId === user.selectedTopicId);
-    if (user.currentFlow === "topic-builder") return content.builder.filter((d) => d.topicId === user.selectedTopicId);
-    if (user.currentFlow === "topic-listening") return content.listening.filter((d) => d.topicId === user.selectedTopicId);
-    if (user.currentFlow === "topic-choice") return content.choice.filter((d) => d.topicId === user.selectedTopicId);
-    if (user.currentFlow === "pack") return content.typing.filter((d) => selectedPack.topics.includes(d.topicId));
-    if (user.currentFlow === "phrasebook") return content.phrasebook;
-    if (dueItems.length) return dueItems;
-    if (weakItems.length >= 3) return weakItems;
-    return levelDrills.length ? levelDrills : content.typing;
-  }, [user.currentFlow, user.selectedTopicId, selectedPack, levelDrills, levelWordDrills, dueItems, weakItems, content]);
-
-  const current = useMemo(() => pool.find((d) => d.id === user.currentDrillId) || pool[0] || content.words[0], [pool, user.currentDrillId, content.words]);
-  const currentOptions = useMemo(() => {
-    const key = `${user.currentFlow}-${current?.id}`;
-    return user.shuffledOptions?.[key] || shuffle(current?.options || []);
-  }, [current, user.currentFlow, user.shuffledOptions]);
-
-  useEffect(() => {
-    if (!current || current.type === "builder") return;
-    const key = `${user.currentFlow}-${current.id}`;
-    if (!user.shuffledOptions?.[key] && current.options) updateUser({ shuffledOptions: { ...(user.shuffledOptions || {}), [key]: shuffle(current.options) } });
-  }, [current?.id, user.currentFlow]);
-
-  const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: "linear-gradient(90deg,#34d399,#10b981)" });
-  const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL}</div>;
-  const feedback = user.feedback ? <div style={{ marginTop: 14, ...(user.feedback.ok ? styles.good : styles.bad) }}><strong>{user.feedback.text}</strong><div style={{ marginTop: 6, color: "#d6deea", lineHeight: 1.45 }}>{user.feedback.explanation}</div></div> : null;
-
-  const playSound = (type) => {
-    if (user.muted) return;
-    try { const audio = new Audio(`/sounds/${type}.mp3`); audio.volume = 0.45; audio.play().catch(() => {}); } catch (e) {}
-  };
-
-  const speak = (text) => {
-    if (!("speechSynthesis" in window) || !text) return;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "id-ID";
-    utterance.rate = 0.92;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-  };
-
-  const poolForFlow = (flow) => {
-    if (flow === "level") return levelDrills.length ? levelDrills : levelWordDrills;
-    if (flow === "topic") return content.typing.filter((d) => d.topicId === user.selectedTopicId);
-    if (flow === "topic-words") return content.words.filter((d) => d.topicId === user.selectedTopicId);
-    if (flow === "topic-builder") return content.builder.filter((d) => d.topicId === user.selectedTopicId);
-    if (flow === "topic-listening") return content.listening.filter((d) => d.topicId === user.selectedTopicId);
-    if (flow === "topic-choice") return content.choice.filter((d) => d.topicId === user.selectedTopicId);
-    if (flow === "pack") return content.typing.filter((d) => selectedPack.topics.includes(d.topicId));
-    if (flow === "review") return dueItems;
-    if (flow === "weak") return weakItems;
-    if (flow === "phrasebook") return content.phrasebook;
-    return content.typing;
-  };
-
-  const startFlow = (flow, explicitPool) => {
-    const nextPool = explicitPool || poolForFlow(flow);
-    if (!nextPool.length) {
-      updateUser({ feedback: { ok: false, text: "Nothing to practise yet", explanation: "Try another topic or mode." } });
-      return;
+const conversations = {
+  warung_food: [
+    {
+      id: "ccFood001",
+      title: "Ordering Fried Rice",
+      level: 1,
+      turns: [
+        { speaker: "staff", idn: "Mau pesan apa?", eng: "What would you like to order?" },
+        { speaker: "user", idn: "Saya mau nasi goreng", eng: "I want fried rice" },
+        { speaker: "staff", idn: "Pedas?", eng: "Spicy?" },
+        { speaker: "user", idn: "Sedikit pedas saja", eng: "Just a little spicy" },
+        { speaker: "staff", idn: "Minum apa?", eng: "What drink?" },
+        { speaker: "user", idn: "Air putih satu", eng: "One water" }
+      ]
+    },
+    {
+      id: "ccFood002",
+      title: "Asking Recommendation",
+      level: 2,
+      turns: [
+        { speaker: "user", idn: "Yang paling enak apa?", eng: "What is the best?" },
+        { speaker: "staff", idn: "Nasi campur enak", eng: "The mixed rice is good" },
+        { speaker: "user", idn: "Oke, saya mau nasi campur", eng: "Okay, I want mixed rice" }
+      ]
+    },
+    {
+      id: "ccFood003",
+      title: "Paying at the Warung",
+      level: 1,
+      turns: [
+        { speaker: "user", idn: "Berapa semuanya?", eng: "How much is everything?" },
+        { speaker: "staff", idn: "Empat puluh lima ribu", eng: "Forty-five thousand" },
+        { speaker: "user", idn: "Bisa pakai QRIS?", eng: "Can I pay with QRIS?" },
+        { speaker: "staff", idn: "Bisa, Pak", eng: "Yes, sir" },
+        { speaker: "user", idn: "Terima kasih, enak sekali", eng: "Thank you, it was delicious" }
+      ]
     }
-    updateUser({ activeTab: "train", currentFlow: flow, currentDrillId: getRandomDrillId(nextPool), feedback: null, lastCorrectAnswer: "", builderAnswer: [], shuffledOptions: {} });
-    setDraftInput("");
-  };
-
-  const updateStats = (id, ok, shown = false) => {
-    const old = user.drillStats[id] || { seen: 0, correct: 0, wrong: 0, streak: 0, shown: 0 };
-    const oldSchedule = user.reviewSchedule[id] || { interval: 0 };
-    const interval = ok ? Math.min(Math.max(1, oldSchedule.interval || 1) * 2, 30) : shown ? 1 : 1;
-    return {
-      drillStats: { ...user.drillStats, [id]: { seen: old.seen + 1, correct: old.correct + (ok ? 1 : 0), wrong: old.wrong + (!ok && !shown ? 1 : 0), shown: old.shown + (shown ? 1 : 0), streak: ok ? old.streak + 1 : 0 } },
-      reviewSchedule: { ...user.reviewSchedule, [id]: { interval, nextReview: ok ? addDays(interval) : addDays(1), lastResult: ok ? "correct" : shown ? "shown" : "wrong" } }
-    };
-  };
-
-  const maybeStageAdvance = (nextCorrect) => {
-    if (user.currentFlow !== "level") return null;
-    if (user.learningStage === "word-choice" && nextCorrect >= Math.ceil(wordTarget * 0.55)) return "word-typing";
-    if (user.learningStage === "word-typing" && nextCorrect >= wordTarget) return "phrases";
-    if (user.learningStage === "phrases" && nextCorrect >= phraseTarget) return "conversation";
-    if (user.learningStage === "conversation" && nextCorrect >= conversationTarget) return "test";
-    return null;
-  };
-
-  const nextDrill = () => {
-    const recentIds = [current?.id, ...(user.recentIds || [])].filter(Boolean).slice(0, 8);
-    const next = chooseNext(pool, user.drillStats, current?.id, user.reviewSchedule, user.currentFlow === "review", recentIds);
-    updateUser({ currentDrillId: next ? next.id : getRandomDrillId(pool), shuffledOptions: {}, builderAnswer: [], feedback: null, lastCorrectAnswer: "", recentIds });
-    setDraftInput("");
-  };
-
-  const completeLevel = () => {
-    const completedLevel = user.currentLevel;
-    const nextLevel = Math.min(user.currentLevel + 1, levelRoadmap.length);
-    updateUser({
-      activeTab: "level-complete",
-      completedLevels: Array.from(new Set([...(user.completedLevels || []), completedLevel])),
-      currentLevel: nextLevel,
-      lastUnlocked: { completedLevel, nextLevel },
-      learningStage: "intro",
-      currentFlow: "level",
-      feedback: null,
-      lastCorrectAnswer: ""
-    });
-    playSound("level-up");
-  };
-
-  const submitAnswer = (answer, showOnly = false) => {
-    if (!current) return;
-    const ok = !showOnly && isCorrect(answer, current.answers);
-    const statsPatch = updateStats(current.id, ok, showOnly);
-    if (ok) {
-      playSound("correct");
-      const newStreak = user.streak + 1;
-      const gained = 10 + Math.min(newStreak * 2, 20);
-      const nextCorrect = user.currentFlow === "level" ? levelCorrect + 1 : levelCorrect;
-      const nextStage = maybeStageAdvance(nextCorrect);
-      const progressPatch = user.currentFlow === "level" ? { levelProgress: { ...user.levelProgress, [user.currentLevel]: { correct: nextCorrect } } } : {};
-      updateUser({
-        ...statsPatch,
-        ...progressPatch,
-        score: user.score + gained,
-        coins: user.coins + Math.max(1, Math.round(gained / 5)),
-        streak: newStreak,
-        bestStreak: Math.max(user.bestStreak, newStreak),
-        completedToday: user.completedToday + 1,
-        wrongIds: user.wrongIds.filter((id) => id !== current.id),
-        feedback: { ok: true, text: `Correct · +${gained} XP`, explanation: current.explanation },
-        builderAnswer: [],
-        lastCorrectAnswer: current.answers[0],
-        learningStage: nextStage || user.learningStage
-      });
-      if (user.autoPlayAnswer) speak(current.answers[0]);
-      setDraftInput("");
-      if (user.currentFlow === "level" && nextCorrect >= levelNeeded) {
-        setTimeout(completeLevel, CORRECT_DELAY_MS);
-      } else {
-        setTimeout(nextDrill, CORRECT_DELAY_MS);
-      }
-    } else {
-      playSound(showOnly ? "correct" : "wrong");
-      const recentIds = [current?.id, ...(user.recentIds || [])].filter(Boolean).slice(0, 8);
-      updateUser({
-        ...statsPatch,
-        hearts: current.topicId === "phrasebook" || showOnly ? user.hearts : Math.max(user.hearts - 1, 0),
-        streak: 0,
-        wrongIds: showOnly ? user.wrongIds : user.wrongIds.includes(current.id) ? user.wrongIds : [...user.wrongIds, current.id],
-        recentIds,
-        feedback: { ok: false, text: showOnly ? "Answer shown" : "Not quite", explanation: `You wrote: ${showOnly ? "—" : answer || "—"}\nCorrect: ${current.answers[0]}\n${showOnly ? "This will return later for practice." : diffHint(answer, current.answers[0])}` },
-        lastCorrectAnswer: current.answers[0]
-      });
+  ],
+  transport_driver: [
+    {
+      id: "ccTrans001",
+      title: "Arrange Pickup",
+      level: 2,
+      turns: [
+        { speaker: "user", idn: "Bisa jemput kami jam tujuh?", eng: "Can you pick us up at seven?" },
+        { speaker: "driver", idn: "Bisa. Lokasinya di mana?", eng: "Sure. Where is the location?" },
+        { speaker: "user", idn: "Saya kirim lokasi sekarang", eng: "I will send the location now" },
+        { speaker: "driver", idn: "Oke, sampai nanti", eng: "Okay, see you later" }
+      ]
+    },
+    {
+      id: "ccTrans002",
+      title: "Traffic Delay",
+      level: 2,
+      turns: [
+        { speaker: "driver", idn: "Maaf, jalan macet", eng: "Sorry, the traffic is bad" },
+        { speaker: "user", idn: "Tidak apa-apa, hati-hati", eng: "No problem, be careful" },
+        { speaker: "driver", idn: "Saya datang sebentar lagi", eng: "I will arrive soon" },
+        { speaker: "user", idn: "Baik, saya tunggu", eng: "Okay, I will wait" }
+      ]
+    },
+    {
+      id: "ccTrans003",
+      title: "Petrol Station",
+      level: 2,
+      turns: [
+        { speaker: "attendant", idn: "Berapa, Pak?", eng: "How much, sir?" },
+        { speaker: "user", idn: "Isi penuh", eng: "Fill it up" },
+        { speaker: "attendant", idn: "Dua puluh lima ribu", eng: "Twenty-five thousand" },
+        { speaker: "user", idn: "Ini uangnya", eng: "Here is the money" }
+      ]
     }
-  };
+  ],
+  villa_staff: [
+    {
+      id: "ccVilla001",
+      title: "Arrange Cleaning",
+      level: 2,
+      turns: [
+        { speaker: "staff", idn: "Besok cleaning jam berapa?", eng: "What time is cleaning tomorrow?" },
+        { speaker: "user", idn: "Jam sebelas pagi ya", eng: "Eleven in the morning please" },
+        { speaker: "staff", idn: "Baik, Pak", eng: "Okay, sir" },
+        { speaker: "user", idn: "Terima kasih", eng: "Thank you" }
+      ]
+    },
+    {
+      id: "ccVilla002",
+      title: "Fix AC",
+      level: 2,
+      turns: [
+        { speaker: "user", idn: "Ada masalah, AC tidak dingin", eng: "There is a problem, the AC is not cold" },
+        { speaker: "staff", idn: "Baik, saya cek sekarang", eng: "Okay, I will check now" },
+        { speaker: "user", idn: "Tolong kabari saya", eng: "Please update me" }
+      ]
+    }
+  ],
+  shopping_bargaining: [
+    {
+      id: "ccShop001",
+      title: "Market Price",
+      level: 2,
+      turns: [
+        { speaker: "user", idn: "Ini berapa?", eng: "How much is this?" },
+        { speaker: "seller", idn: "Seratus ribu", eng: "One hundred thousand" },
+        { speaker: "user", idn: "Bisa kurang?", eng: "Can you lower the price?" },
+        { speaker: "seller", idn: "Bisa sedikit", eng: "A little" },
+        { speaker: "user", idn: "Oke, saya mau yang ini", eng: "Okay, I want this one" }
+      ]
+    },
+    {
+      id: "ccShop002",
+      title: "Saying No to a Hawker",
+      level: 1,
+      turns: [
+        { speaker: "seller", idn: "Mampir dulu, Bos! Murah!", eng: "Come in, boss! Cheap!" },
+        { speaker: "user", idn: "Tidak, terima kasih", eng: "No, thank you" },
+        { speaker: "seller", idn: "Lihat-lihat saja", eng: "Just have a look" },
+        { speaker: "user", idn: "Nanti saya kembali", eng: "I will come back later" }
+      ]
+    }
+  ],
+  problems_help: [
+    {
+      id: "ccProb001",
+      title: "Ask for Help",
+      level: 2,
+      turns: [
+        { speaker: "user", idn: "Tolong bantu sekarang", eng: "Please help now" },
+        { speaker: "staff", idn: "Ada masalah apa?", eng: "What is the problem?" },
+        { speaker: "user", idn: "Air bocor", eng: "Water is leaking" },
+        { speaker: "staff", idn: "Saya datang cepat", eng: "I will come quickly" }
+      ]
+    }
+  ],
+  social_smalltalk: [
+    {
+      id: "ccSoc001",
+      title: "Friendly Small Talk",
+      level: 2,
+      turns: [
+        { speaker: "local", idn: "Apa kabar?", eng: "How are you?" },
+        { speaker: "user", idn: "Baik, terima kasih", eng: "Good, thank you" },
+        { speaker: "local", idn: "Sudah lama tinggal di Bali?", eng: "Have you lived in Bali long?" },
+        { speaker: "user", idn: "Belum lama", eng: "Not long yet" }
+      ]
+    },
+    {
+      id: "ccSoc002",
+      title: "Family Chat",
+      level: 3,
+      turns: [
+        { speaker: "local", idn: "Anak kamu berapa?", eng: "How many children do you have?" },
+        { speaker: "user", idn: "Saya punya dua anak", eng: "I have two children" },
+        { speaker: "local", idn: "Keluarga kamu di Bali?", eng: "Is your family in Bali?" },
+        { speaker: "user", idn: "Ya, kami tinggal di Sanur", eng: "Yes, we live in Sanur" }
+      ]
+    },
+    {
+      id: "ccSoc003",
+      title: "Where Are You Going?",
+      level: 1,
+      turns: [
+        { speaker: "local", idn: "Mau ke mana?", eng: "Where are you going?" },
+        { speaker: "user", idn: "Jalan-jalan saja", eng: "Just wandering around" },
+        { speaker: "local", idn: "Hati-hati di jalan", eng: "Take care on the road" },
+        { speaker: "user", idn: "Terima kasih, Bli", eng: "Thank you, Bli" }
+      ]
+    }
+  ],
+  whatsapp_messages: [
+    {
+      id: "ccWa001",
+      title: "WhatsApp Update",
+      level: 2,
+      turns: [
+        { speaker: "staff", idn: "Sudah selesai, Pak", eng: "It is finished, sir" },
+        { speaker: "user", idn: "Tolong kirim foto", eng: "Please send a photo" },
+        { speaker: "staff", idn: "Baik, saya kirim sekarang", eng: "Okay, I will send it now" },
+        { speaker: "user", idn: "Terima kasih banyak", eng: "Thank you very much" }
+      ]
+    }
+  ],
+  appointments_services: [
+    {
+      id: "ccApp001",
+      title: "Make Appointment",
+      level: 3,
+      turns: [
+        { speaker: "user", idn: "Bisa buat janji besok?", eng: "Can I make an appointment tomorrow?" },
+        { speaker: "staff", idn: "Jam berapa?", eng: "What time?" },
+        { speaker: "user", idn: "Jam sepuluh pagi", eng: "Ten in the morning" }
+      ]
+    },
+    {
+      id: "ccApp002",
+      title: "Booking a Massage",
+      level: 2,
+      turns: [
+        { speaker: "staff", idn: "Selamat datang. Mau pijat?", eng: "Welcome. Would you like a massage?" },
+        { speaker: "user", idn: "Saya mau pijat satu jam", eng: "I want a one-hour massage" },
+        { speaker: "staff", idn: "Bisa sekarang. Silakan masuk", eng: "We can do it now. Please come in" },
+        { speaker: "user", idn: "Terima kasih", eng: "Thank you" }
+      ]
+    }
+  ],
+  address_politeness: [
+    {
+      id: "ccAdr001",
+      title: "Arriving at a Shop",
+      level: 1,
+      turns: [
+        { speaker: "staff", idn: "Selamat pagi, Pak", eng: "Good morning, sir" },
+        { speaker: "user", idn: "Selamat pagi, Mbak", eng: "Good morning (to a young woman)" },
+        { speaker: "staff", idn: "Silakan masuk", eng: "Please come in" },
+        { speaker: "user", idn: "Terima kasih", eng: "Thank you" }
+      ]
+    }
+  ],
+  emergency_health: [
+    {
+      id: "ccEm001",
+      title: "At the Pharmacy",
+      level: 2,
+      turns: [
+        { speaker: "pharmacist", idn: "Ada yang bisa dibantu?", eng: "Can I help you?" },
+        { speaker: "user", idn: "Saya sakit perut", eng: "I have a stomach ache" },
+        { speaker: "pharmacist", idn: "Sudah berapa lama?", eng: "For how long?" },
+        { speaker: "user", idn: "Sejak kemarin", eng: "Since yesterday" },
+        { speaker: "pharmacist", idn: "Minum obat ini tiga kali sehari", eng: "Take this medicine three times a day" },
+        { speaker: "user", idn: "Baik, terima kasih", eng: "Okay, thank you" }
+      ]
+    },
+    {
+      id: "ccEm002",
+      title: "Scooter Accident",
+      level: 2,
+      turns: [
+        { speaker: "local", idn: "Pak, tidak apa-apa?", eng: "Sir, are you okay?" },
+        { speaker: "user", idn: "Kaki saya sakit", eng: "My leg hurts" },
+        { speaker: "local", idn: "Saya panggil ambulans?", eng: "Shall I call an ambulance?" },
+        { speaker: "user", idn: "Ya, tolong", eng: "Yes, please" }
+      ]
+    }
+  ],
+  money_payments: [
+    {
+      id: "ccMon001",
+      title: "No Small Change",
+      level: 2,
+      turns: [
+        { speaker: "seller", idn: "Lima belas ribu", eng: "Fifteen thousand" },
+        { speaker: "user", idn: "Ada kembalian?", eng: "Do you have change?" },
+        { speaker: "seller", idn: "Tidak ada uang kecil", eng: "I don't have small change" },
+        { speaker: "user", idn: "Bisa pakai QRIS?", eng: "Can I pay with QRIS?" }
+      ]
+    }
+  ],
+  ride_apps: [
+    {
+      id: "ccRide001",
+      title: "Gojek Pickup",
+      level: 2,
+      turns: [
+        { speaker: "driver", idn: "Posisi di mana, Pak?", eng: "Where are you, sir?" },
+        { speaker: "user", idn: "Saya tunggu di depan", eng: "I will wait out the front" },
+        { speaker: "driver", idn: "Atas nama siapa?", eng: "What name is it under?" },
+        { speaker: "user", idn: "Atas nama Tony", eng: "Under the name Tony" },
+        { speaker: "driver", idn: "Oke, saya sudah dekat", eng: "Okay, I am close" },
+        { speaker: "user", idn: "Saya pakai baju merah", eng: "I am wearing a red shirt" }
+      ]
+    },
+    {
+      id: "ccRide002",
+      title: "Narrow Lane",
+      level: 2,
+      turns: [
+        { speaker: "driver", idn: "Mobilnya tidak bisa masuk gang", eng: "The car can't get into the lane" },
+        { speaker: "user", idn: "Saya tunggu di depan", eng: "I will wait out the front" },
+        { speaker: "driver", idn: "Oke, terima kasih", eng: "Okay, thank you" }
+      ]
+    }
+  ],
+  slang_texting: [
+    {
+      id: "ccSlang001",
+      title: "Casual Chat with a Friend",
+      level: 2,
+      turns: [
+        { speaker: "friend", idn: "Lagi di mana?", eng: "Where are you right now?" },
+        { speaker: "user", idn: "Lagi otw", eng: "I'm on my way" },
+        { speaker: "friend", idn: "Oke, santai aja", eng: "Okay, no rush" },
+        { speaker: "user", idn: "Makasih ya", eng: "Thanks" }
+      ]
+    }
+  ],
+  swearing: [
+    {
+      id: "ccSwear001",
+      title: "Calming a Traffic Argument",
+      level: 2,
+      turns: [
+        { speaker: "rider", idn: "Woi, kurang ajar!", eng: "Hey, how rude!" },
+        { speaker: "user", idn: "Maaf, saya tidak sengaja", eng: "Sorry, I didn't mean to" },
+        { speaker: "rider", idn: "Hati-hati dong!", eng: "Be careful, come on!" },
+        { speaker: "user", idn: "Saya minta maaf", eng: "I apologise" }
+      ]
+    }
+  ]
+};
 
-  const startVoice = () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return updateUser({ feedback: { ok: false, text: "Voice unavailable", explanation: "Type your answer manually." } });
-    const rec = new SR();
-    rec.lang = "id-ID";
-    rec.onresult = (event) => setDraftInput(event.results?.[0]?.[0]?.transcript || "");
-    rec.onerror = () => updateUser({ feedback: { ok: false, text: "Voice unavailable", explanation: "Try Chrome with microphone permission." } });
-    recognitionRef.current = rec;
-    rec.start();
-  };
+/* ------------------------------------------------------------------ */
+/* Topics                                                              */
+/* ------------------------------------------------------------------ */
 
-  const addPhrase = () => {
-    const idn = draftPhrase.idn.trim();
-    const eng = draftPhrase.eng.trim();
-    if (!idn || !eng) return updateUser({ feedback: { ok: false, text: "Missing phrase", explanation: "Add both Bahasa and English." } });
-    updateUser({ phrasebook: [{ id: Date.now(), idn, eng, note: draftPhrase.note || "" }, ...user.phrasebook], feedback: { ok: true, text: "Added", explanation: "This phrase is now in your training." } });
-    setDraftPhrase({ idn: "", eng: "", note: "" });
-  };
+const topic = (id, label, priority, description, phrases, extra = {}) => ({
+  id,
+  label,
+  priority,
+  description,
+  coreWords: topicCoreWords[id] || [],
+  phrases,
+  conversationChains: conversations[id] || [],
+  ...extra
+});
 
-  const TrainingCard = () => {
-    if (!current) return <div style={styles.card}>No drill available.</div>;
-    const isTyping = ["word-id-en", "word-en-id", "typing"].includes(current.type);
-    const isBuilder = current.type === "builder";
-    const audioText = current.type === "listening" || current.type === "word-id-en" || current.type === "word-choice" ? current.prompt : current.type === "conversation" ? current.theySay : current.answers?.[0];
-    const inputPlaceholder = current.type === "word-id-en" ? "Type English meaning" : "Type Bahasa Indonesia";
+const topics = [
+  topic("core_basics", "Core Basics", 1, "Pronouns, glue words, question words, common verbs, and survival patterns.", [
+    ...coreBasicsPhrases,
+    ...buildPatternPhrases("coreCan", "Bisa ___?", "Can you ___?", verbs.slice(0, 12), 1, ["core", "pattern:bisa"], "base"),
+    ...buildPatternPhrases("coreWant", "Saya mau ___", "I want to ___", verbs.slice(0, 12), 1, ["core", "pattern:saya_mau"], "base"),
+    ...buildPatternPhrases("coreAlready", "Saya sudah ___", "I have already ___", verbs.slice(0, 10), 2, ["core", "pattern:sudah"], "past"),
+    ...buildPatternPhrases("coreNotYet", "Saya belum ___", "I have not ___ yet", verbs.slice(0, 10), 2, ["core", "pattern:belum"], "past"),
+    ...buildPatternPhrases("coreNeed", "Saya perlu ___", "I need ___", needs, 2, ["core", "pattern:perlu"])
+  ]),
+  topic("address_politeness", "Greetings & Politeness", 2, "Pak, Bu, Bli, Mbak — greetings, polite requests, and Balinese basics.", addressPhrases),
+  topic("emergency_health", "Emergency & Health", 3, "Police, hospitals, symptoms, bites, theft, and getting help fast.", emergencyPhrases),
+  topic("warung_food", "Warung & Food", 4, "Ordering food, drinks, spice level, preferences, bills, and recommendations.", warungPhrases),
+  topic("money_payments", "Money & Payments", 5, "Cash, change, QRIS, receipts, big rupiah numbers, and price shorthand.", moneyPhrases),
+  topic("transport_driver", "Transport & Scooters", 6, "Drivers, pickups, traffic, petrol, parking, and scooter rental.", [...transportPhrases, ...roadPhrases]),
+  topic("ride_apps", "Gojek & Grab", 7, "Pickup points, driver messages, narrow lanes, and ratings.", ridePhrases),
+  topic("road_signs", "Road Signs", 8, "Signs you'll see riding around Bali — warnings, bans, and ceremony closures.", [], { recogniseOnly: true }),
+  topic("villa_staff", "Villa & Staff", 9, "Housekeeping, guest arrivals, maintenance, AC, cleaning, and WhatsApp instructions.", villaPhrases),
+  topic("shopping_bargaining", "Shopping & Bargaining", 10, "Prices, bargaining, choosing items, polite refusal, colours, and sizes.", shoppingPhrases),
+  topic("problems_help", "Problems & Repairs", 11, "Broken things, leaks, power cuts, missing items, and calling a tradesman.", problemPhrases),
+  topic("time_numbers", "Time & Numbers", 12, "Numbers, telling time, days, delays, and scheduling.", timeNumberPhrases),
+  topic("social_smalltalk", "Social & Small Talk", 13, "Friendly local conversations, family, work, weather, and daily life.", socialPhrases),
+  topic("directions_locations", "Directions & Locations", 14, "Left, right, across, the corner, lanes, and finding places.", directionsPhrases),
+  topic("public_signs", "Public Signs", 15, "Doors, toilets, shops, beaches, temples, and property signs.", [], { recogniseOnly: true }),
+  topic("whatsapp_messages", "WhatsApp Messages", 16, "Short, natural messages for staff, drivers, services, and daily coordination.", whatsappPhrases),
+  topic("slang_texting", "Slang & Texting", 17, "How people actually talk and text — gak, udah, banget, otw, gpp.", slangPhrases),
+  topic("appointments_services", "Appointments & Services", 18, "Booking, massages, haircuts, rescheduling, and confirming.", appointmentPhrases),
+  topic("swearing", "Swearing & Insults", 19, "Recognise rude words so you know when a situation is turning — plus how to calm it down.", swearPhrases, { recogniseOnly: true, optional: true })
+];
 
-    return <div style={styles.card}>
-      <div style={styles.row}><button style={styles.button} onClick={() => updateUser({ activeTab: "learn" })}>← Exit</button><div style={styles.badge}>{user.currentFlow === "level" ? `Level ${user.currentLevel} · ${stageLabel}` : current.category}</div></div>
-      {user.currentFlow === "level" ? <div style={{ ...styles.progress, marginTop: 14 }}><div style={progressFill((levelCorrect / levelNeeded) * 100)} /></div> : null}
-      <div style={{ ...styles.muted, marginTop: 14 }}>{current.instruction}</div>
-      {current.type === "conversation" ? <div style={{ ...styles.item, marginTop: 12 }}><div style={styles.muted}>They say:</div><h2 style={{ margin: "6px 0 0", fontSize: 23 }}>{current.theySay}</h2></div> : <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>}
+export const baliBahasaDataset = {
+  meta: {
+    name: "Bali Bahasa Conversation Dataset",
+    version: DATASET_VERSION,
+    designGoal: "Fast, practical Indonesian for daily Bali life",
+    contentStyle: "Conversation-first, pattern-heavy, Bali-context focused",
+    spelling: "Australian English",
+    estimatedItems: topics.reduce((sum, t) => sum + t.phrases.length + t.coreWords.length + (t.conversationChains || []).length, 0),
+    levels: ["first_steps", "daily_basics", "real_conversations", "villa_driver_confidence", "local_flow", "confident_speaker"]
+  },
+  topics,
+  recommendedConversationTopics: [
+    { id: "ct001", label: "Introducing yourself", priority: 1, neededFor: "first conversations" },
+    { id: "ct002", label: "Greetings and polite address", priority: 2, neededFor: "every interaction" },
+    { id: "ct003", label: "Emergencies and health", priority: 3, neededFor: "real-world safety" },
+    { id: "ct004", label: "Ordering food and drinks", priority: 4, neededFor: "daily life" },
+    { id: "ct005", label: "Money and paying", priority: 5, neededFor: "daily life" },
+    { id: "ct006", label: "Drivers, scooters, and ride apps", priority: 6, neededFor: "transport in Bali" },
+    { id: "ct007", label: "Villa staff instructions", priority: 7, neededFor: "Tony's villa operations" },
+    { id: "ct008", label: "Asking prices and bargaining", priority: 8, neededFor: "markets and shopping" },
+    { id: "ct009", label: "Small talk and slang", priority: 9, neededFor: "relationship building" },
+    { id: "ct010", label: "Reading signs", priority: 10, neededFor: "moving around Bali" }
+  ],
+  drillGenerationRules: {
+    translate: "Show English, learner types Bahasa Indonesia. Skipped for recogniseOnly items.",
+    multipleChoice: "Same-topic distractors first, then other-topic. Never two options that would both be correct.",
+    listening: "Play the Indonesian phrase with the text hidden; learner chooses the English meaning.",
+    builder: "Break Indonesian phrase into word tiles and rebuild the sentence.",
+    conversation: "Show previous speaker turn (or the situation, for openers) and ask for the best reply.",
+    signs: "Items with display='sign' render as a sign; learner chooses or types the meaning.",
+    patternTraining: "Prioritise reusable patterns: Saya mau, Bisa, Tolong, Di mana, Sudah/belum, Berapa."
+  }
+};
 
-      {isTyping ? <>
-        <input style={styles.input} value={draftInput} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submitAnswer(draftInput)} placeholder={inputPlaceholder} />
-        <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => submitAnswer(draftInput)}>Check</button>
-      </> : isBuilder ? <>
-        <div style={{ ...styles.item, minHeight: 58, marginBottom: 10 }}>{user.builderAnswer.length ? user.builderAnswer.map((w, i) => <button key={`${w}-${i}`} style={{ ...styles.button, margin: 4 }} onClick={() => updateUser({ builderAnswer: user.builderAnswer.filter((_, idx) => idx !== i) })}>{w}</button>) : <div style={styles.muted}>Tap words below to build the sentence.</div>}</div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{(current.tiles || []).map((w, i) => <button key={`${w}-${i}`} style={styles.button} onClick={() => updateUser({ builderAnswer: [...user.builderAnswer, w] })}>{w}</button>)}</div>
-        <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => submitAnswer(user.builderAnswer.join(" "))}>Check Sentence</button>
-      </> : <div style={{ display: "grid", gap: 8 }}>{currentOptions.map((option) => <button key={option} style={styles.choice} onClick={() => submitAnswer(option)}>{option}</button>)}<button style={styles.button} onClick={() => speak(audioText)}>🔊 Play Audio</button></div>}
-
-      <div style={{ ...styles.grid2, marginTop: 12 }}><button style={styles.button} onClick={() => submitAnswer("", true)}>Show Answer</button><button style={styles.button} onClick={nextDrill}>Skip</button></div>
-      <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div>
-      {user.lastCorrectAnswer ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => speak(user.lastCorrectAnswer)}>🔊 Play Correct Answer</button> : null}
-      {feedback}
-      {(user.feedback || user.lastCorrectAnswer) && current.breakdown?.length ? <details style={{ marginTop: 12 }}><summary style={{ color: "#86efac", fontWeight: 800 }}>Breakdown</summary><div style={{ display: "grid", gap: 6, marginTop: 10 }}>{current.breakdown.map(([p, m]) => <div key={`${p}-${m}`}><strong style={{ color: "#86efac" }}>{p}</strong> = {m}</div>)}</div></details> : null}
-    </div>;
-  };
-
-  const Learn = () => {
-    const wordPreview = levelWords.slice(0, 16);
-    const phrasePreview = levelPhrases.slice(0, 6);
-    return <>
-      <div style={styles.hero}>
-        <div style={styles.pill}>Learning Level {user.currentLevel}</div>
-        <h1 style={styles.title}>{levelInfo.title}</h1>
-        <p style={styles.text}>{levelInfo.capability}</p>
-        <div style={{ ...styles.progress, marginTop: 14 }}><div style={progressFill((levelCorrect / levelNeeded) * 100)} /></div>
-        <div style={{ ...styles.muted, marginTop: 8 }}>{levelCorrect}/{levelNeeded} correct · {stageLabel}</div>
-        <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={() => user.learningStage === "intro" ? updateUser({ learningStage: "word-choice" }) : startFlow("level", levelDrills.length ? levelDrills : levelWordDrills)}>Continue Learning</button>
-      </div>
-
-      <div style={styles.card}>
-        <div style={styles.pill}>{microLesson.title}</div>
-        <p style={{ ...styles.text, marginTop: 10 }}>{microLesson.body}</p>
-        {user.learningStage === "intro" ? <>
-          <h3>Words You'll Learn First</h3>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 8 }}>{wordPreview.map((w) => <div key={w.id} style={styles.item}><strong style={{ color: "#86efac" }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
-          <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => { updateUser({ learningStage: "word-choice" }); startFlow("level", levelWordDrills.filter((d) => d.type === "word-choice")); }}>Start Words</button>
-        </> : user.learningStage === "phrases" ? <>
-          <h3>Unlocked Phrases</h3>
-          <div style={{ display: "grid", gap: 8 }}>{phrasePreview.map((p) => <div key={p.id} style={styles.item}><strong style={{ color: "#86efac" }}>{p.idn}</strong><div style={styles.muted}>{p.eng}</div></div>)}</div>
-          <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow("level", levelDrills)}>Practise Phrases</button>
-        </> : <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow("level", levelDrills.length ? levelDrills : levelWordDrills)}>Continue {stageLabel}</button>}
-      </div>
-
-      <div style={styles.grid3}><div style={styles.stat}>🔥<br/><strong>{user.streak}</strong><div style={styles.muted}>Streak</div></div><div style={styles.stat}>🔁<br/><strong>{dueItems.length}</strong><div style={styles.muted}>Due</div></div><div style={styles.stat}>🪙<br/><strong>{user.coins}</strong><div style={styles.muted}>Coins</div></div></div>
-      {feedback}
-    </>;
-  };
-
-  const LevelComplete = () => {
-    const completed = levelRoadmap.find((l) => l.level === user.lastUnlocked?.completedLevel) || levelRoadmap[Math.max(0, user.currentLevel - 2)];
-    const next = levelRoadmap.find((l) => l.level === user.currentLevel);
-    return <div style={styles.card}><div style={{ fontSize: 58, textAlign: "center" }}>🎉</div><h1 style={{ textAlign: "center" }}>Level {completed?.level} Complete</h1><p style={{ ...styles.text, textAlign: "center" }}>{completed?.capability}</p><div style={{ ...styles.item, marginTop: 14 }}><strong>Words learned:</strong><div style={{ ...styles.muted, marginTop: 6 }}>{levelWords.slice(0, 8).map((w) => w.idn).join(" · ")}</div></div>{next ? <><div style={{ ...styles.item, marginTop: 14 }}><strong>Unlocked: Level {next.level} — {next.title}</strong><div style={styles.muted}>{next.capability}</div></div><button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => updateUser({ activeTab: "learn", learningStage: "intro", feedback: null })}>Start Next Level</button></> : <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => updateUser({ activeTab: "learn" })}>Continue Practice</button>}</div>;
-  };
-
-  const Topics = () => <>
-    <div style={styles.card}><h2 style={{ marginTop: 0 }}>Practice Topic</h2><p style={styles.text}>Optional practice when you need a specific situation.</p><div style={{ display: "grid", gap: 8, marginTop: 12 }}>{allTopics.map((topic) => <button key={topic.id} style={{ ...styles.choice, ...(user.selectedTopicId === topic.id ? styles.active : {}) }} onClick={() => updateUser({ selectedTopicId: topic.id })}><strong>{topic.label}</strong><div style={styles.muted}>{topic.description}</div></button>)}</div></div>
-    <div style={styles.card}><h3>Training Style</h3><div style={styles.grid2}><button style={styles.primary} onClick={() => startFlow("topic-words")}>Words First</button><button style={styles.button} onClick={() => startFlow("topic")}>Phrases</button><button style={styles.button} onClick={() => startFlow("topic-builder")}>Builder</button><button style={styles.button} onClick={() => startFlow("topic-listening")}>Listening</button><button style={styles.button} onClick={() => startFlow("topic-choice")}>Multiple Choice</button></div></div>
-    <div style={styles.card}><h3>Survival Packs</h3><div style={{ display: "grid", gap: 8 }}>{survivalPacks.map((pack) => <button key={pack.id} style={{ ...styles.choice, ...(user.selectedPackId === pack.id ? styles.active : {}) }} onClick={() => updateUser({ selectedPackId: pack.id })}><strong>{pack.label}</strong><div style={styles.muted}>{pack.description}</div></button>)}</div><button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => startFlow("pack")}>Start Selected Pack</button></div>
-  </>;
-
-  const Phrasebook = () => <>
-    <div style={styles.card}><h2>My Phrasebook</h2><p style={styles.text}>Add real phrases you hear, then train them.</p><div style={{ display: "grid", gap: 10 }}><input style={styles.input} value={draftPhrase.idn} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, idn: e.target.value })} placeholder="Bahasa: Bisa datang sekarang?" /><input style={styles.input} value={draftPhrase.eng} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, eng: e.target.value })} placeholder="English: Can you come now?" /><textarea style={styles.textarea} value={draftPhrase.note} onChange={(e) => setDraftPhrase({ ...draftPhrase, note: e.target.value })} placeholder="Note or context" /><button style={styles.primary} onClick={addPhrase}>Add to Training</button><button style={styles.button} onClick={() => startFlow("phrasebook")}>Train My Phrases</button></div>{feedback}</div>
-    <div style={styles.card}><h3>Saved</h3>{user.phrasebook.length ? user.phrasebook.map((p) => <div key={p.id} style={{ ...styles.item, marginTop: 8 }}><strong style={{ color: "#86efac" }}>{p.idn}</strong><div>{p.eng}</div><div style={styles.row}><button style={styles.button} onClick={() => speak(p.idn)}>🔊</button><button style={styles.button} onClick={() => updateUser({ phrasebook: user.phrasebook.filter((x) => x.id !== p.id) })}>Delete</button></div></div>) : <div style={styles.muted}>No saved phrases yet.</div>}</div>
-  </>;
-
-  const Profile = () => <>
-    <div style={styles.card}><h2>{activeProfile}</h2><div style={styles.grid3}><div style={styles.stat}><strong>{user.currentLevel}</strong><div style={styles.muted}>Learning Level</div></div><div style={styles.stat}><strong>{xpRank.level}</strong><div style={styles.muted}>XP Rank</div></div><div style={styles.stat}><strong>{user.bestStreak}</strong><div style={styles.muted}>Best</div></div></div><div style={{ ...styles.progress, marginTop: 14 }}><div style={progressFill((user.score / xpRank.next) * 100)} /></div><div style={{ display: "grid", gap: 8, marginTop: 14 }}><button style={styles.button} onClick={() => setShowProfileManager(true)}>Switch Profile</button><button style={styles.button} onClick={() => updateUser({ muted: !user.muted })}>{user.muted ? "Unmute Sounds" : "Mute Sounds"}</button><button style={styles.button} onClick={() => updateUser({ autoPlayAnswer: !user.autoPlayAnswer })}>{user.autoPlayAnswer ? "Auto-play Answer: On" : "Auto-play Answer: Off"}</button><button style={{ ...styles.button, ...styles.warn }} onClick={() => { setProfiles((prev) => ({ ...prev, [activeProfile]: blankUser() })); setShowProfileManager(true); }}>Reset Profile</button></div></div>
-    <div style={styles.card}><h3>Best Daily Plan</h3><p style={styles.text}>1. Continue level path. 2. Words first. 3. Phrases. 4. Optional topic practice for real situations.</p></div>
-  </>;
-
-  const BottomNav = () => <div style={styles.bottomNav}><div style={styles.navInner}>{[["learn", "🏠", "Learn"], ["topics", "📚", "Topics"], ["phrasebook", "⭐", "Phrases"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => <button key={tab} style={{ ...styles.navBtn, ...(user.activeTab === tab ? styles.navActive : {}) }} onClick={() => updateUser({ activeTab: tab })}><div style={{ fontSize: 20 }}>{icon}</div>{label}</button>)}</div></div>;
-
-  if (showProfileManager) return <div style={styles.page}><div style={styles.wrap}><div style={styles.hero}><div style={styles.pill}>Bali Bahasa</div><h1 style={styles.title}>Choose learner</h1><p style={styles.text}>Each profile keeps separate levels, progress, and phrasebook items.</p></div><div style={styles.card}>{Object.keys(profiles).map((name) => <button key={name} style={{ ...styles.choice, width: "100%", marginBottom: 8 }} onClick={() => { setActiveProfile(name); setShowProfileManager(false); }}>{name}<div style={styles.muted}>Learning Level {profiles[name]?.currentLevel || 1}</div></button>)}<div style={{ display: "flex", gap: 8 }}><input style={styles.input} value={newProfileName} onChange={(e) => setNewProfileName(e.target.value)} placeholder="New profile" /><button style={styles.primary} onClick={() => { const n = newProfileName.trim(); if (!n) return; setProfiles((prev) => ({ ...prev, [n]: blankUser() })); setActiveProfile(n); setNewProfileName(""); setShowProfileManager(false); }}>Add</button></div></div>{footer}</div></div>;
-
-  if (!user.started) return <div style={styles.page}><div style={styles.wrap}><div style={styles.hero}><div style={styles.pill}>Words → Phrases → Conversation</div><h1 style={styles.title}>Speak useful Bahasa faster</h1><p style={styles.text}>A simple guided path: recognise words, recall words, use phrases, then practise conversation.</p><button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={() => updateUser({ started: true })}>Start</button></div>{footer}</div></div>;
-
-  const screen = user.activeTab === "train" ? TrainingCard() : user.activeTab === "level-complete" ? <LevelComplete /> : user.activeTab === "topics" ? <Topics /> : user.activeTab === "phrasebook" ? <Phrasebook /> : user.activeTab === "profile" ? <Profile /> : <Learn />;
-  const focus = user.activeTab === "train";
-
-  return <div style={focus ? styles.focusPage : styles.page}><div style={styles.wrap}>{screen}{!focus ? footer : null}</div>{!focus ? <BottomNav /> : null}</div>;
-}
+export default baliBahasaDataset;
