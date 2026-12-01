@@ -701,7 +701,7 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: APP_VERSION, profiles, activeProfile, showProfileManager }));
-    } catch (e) {
+    } catch {
       /* storage unavailable (private mode) — progress lives in memory only */
     }
   }, [profiles, activeProfile, showProfileManager]);
@@ -732,7 +732,6 @@ export default function App() {
   useEffect(() => {
     if (showProfileManager) return;
     updateUser((u) => rolloverPatch(u, today));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [today, activeProfile, showProfileManager]);
 
   useEffect(() => {
@@ -893,9 +892,9 @@ export default function App() {
   const current = pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? allDrills.find((d) => d.id === user.currentDrillId) : null) || pool[0] || null;
 
   // Options/tiles are built when a drill is shown, not at load — fresh distractors every time.
-  const currentOptions = useMemo(() => (current && current.type !== "builder" && current.optionSource ? buildOptions(current) : []), // eslint-disable-next-line react-hooks/exhaustive-deps
+  const currentOptions = useMemo(() => (current && current.type !== "builder" && current.optionSource ? buildOptions(current) : []),
     [current?.id, drillNonce]);
-  const currentTiles = useMemo(() => (current?.type === "builder" ? shuffle(current.tiles || []) : []), // eslint-disable-next-line react-hooks/exhaustive-deps
+  const currentTiles = useMemo(() => (current?.type === "builder" ? shuffle(current.tiles || []) : []),
     [current?.id, drillNonce]);
 
   /* ---------- audio ---------- */
@@ -906,10 +905,10 @@ export default function App() {
       const audio = new Audio(`/sounds/${type}.mp3`);
       audio.volume = 0.45;
       audio.play().catch(() => {});
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   };
   const buzz = (pattern) => {
-    try { if (!user.muted && navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* ignore */ }
+    try { if (!user.muted && navigator.vibrate) navigator.vibrate(pattern); } catch { /* ignore */ }
   };
   const speak = (text) => {
     if (!("speechSynthesis" in window) || !text) return;
@@ -923,7 +922,6 @@ export default function App() {
 
   useEffect(() => {
     if (user.activeTab === "train" && current?.type === "listening") speak(current.prompt);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, drillNonce, user.activeTab]);
 
   /* ---------- flow control ---------- */
@@ -1167,7 +1165,7 @@ export default function App() {
       setVoiceMessage("");
       setRecording(true);
       rec.start();
-    } catch (e) {
+    } catch {
       setRecording(false);
     }
   };
