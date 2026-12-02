@@ -1,6 +1,6 @@
 // Bali Bahasa Dataset v3.0 Expanded
 // Replace your existing src/dataset.js with this file.
-// Compatible with Bali Bahasa App v2.6.0+
+// Compatible with Bali Bahasa App v2.7.0+
 //
 // Item fields (all optional except id/idn/eng):
 //   level          1–3 difficulty (lower is taught first)
@@ -14,7 +14,7 @@
 //
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path).
 
-export const DATASET_VERSION = "3.0.0";
+export const DATASET_VERSION = "3.1.0";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -708,23 +708,23 @@ const slangWords = [
   slang("sl028", "siap", "ready / will do", 1, "Very common reply to an instruction: 'Siap, Pak!'"),
   slang("sl029", "capek", "tired", 1),
   slang("sl030", "ayo", "come on / let's go", 1),
-  texting("tx001", "yg", "which / that (text)", "yang"),
-  texting("tx002", "sdh", "already (text)", "sudah"),
-  texting("tx003", "blm", "not yet (text)", "belum"),
-  texting("tx004", "tdk", "no / not (text)", "tidak"),
-  texting("tx005", "gpp", "no problem (text)", "gak apa-apa"),
-  texting("tx006", "otw", "on the way (text)", "on the way"),
-  texting("tx007", "bsk", "tomorrow (text)", "besok"),
-  texting("tx008", "mksh", "thanks (text)", "makasih"),
-  texting("tx009", "wkwk", "haha (text)", "laughter"),
-  texting("tx010", "sy", "I / me (text)", "saya"),
-  texting("tx011", "dmn", "where (text)", "di mana"),
-  texting("tx012", "jg", "also (text)", "juga"),
-  texting("tx013", "tp", "but (text)", "tapi"),
-  texting("tx014", "utk", "for (text)", "untuk"),
-  texting("tx015", "bgt", "very (text)", "banget"),
-  texting("tx016", "skrg", "now (text)", "sekarang"),
-  texting("tx017", "kalo", "if / when (text)", "kalau")
+  texting("tx001", "yg", "which / that", "yang"),
+  texting("tx002", "sdh", "already", "sudah"),
+  texting("tx003", "blm", "not yet", "belum"),
+  texting("tx004", "tdk", "no / not", "tidak"),
+  texting("tx005", "gpp", "no problem", "gak apa-apa"),
+  texting("tx006", "otw", "on the way", "on the way"),
+  texting("tx007", "bsk", "tomorrow", "besok"),
+  texting("tx008", "mksh", "thanks", "makasih"),
+  texting("tx009", "wkwk", "haha", "laughter"),
+  texting("tx010", "sy", "I / me", "saya"),
+  texting("tx011", "dmn", "where", "di mana"),
+  texting("tx012", "jg", "also", "juga"),
+  texting("tx013", "tp", "but", "tapi"),
+  texting("tx014", "utk", "for", "untuk"),
+  texting("tx015", "bgt", "very", "banget"),
+  texting("tx016", "skrg", "now", "sekarang"),
+  texting("tx017", "kalo", "if / when", "kalau")
 ];
 
 const slangPhrases = [
@@ -1463,6 +1463,35 @@ const topics = [
   topic("swearing", "Swearing & Insults", 19, "Recognise rude words so you know when a situation is turning — plus how to calm it down.", swearPhrases, { recogniseOnly: true, optional: true })
 ];
 
+
+/* ------------------------------------------------------------------ */
+/* Daily real-world missions (one shown per day)                       */
+/* ------------------------------------------------------------------ */
+
+const missions = [
+  { id: "m01", title: "Order your coffee in Bahasa", idn: "Saya mau kopi susu satu", eng: "I'd like one coffee with milk", tip: "Add 'ya' at the end to sound friendly: '…satu, ya.'" },
+  { id: "m02", title: "Greet a shopkeeper first", idn: "Selamat pagi, Bu", eng: "Good morning, ma'am", tip: "Switch to 'siang' after about 11am and 'sore' after 3pm." },
+  { id: "m03", title: "Ask a price at a shop or market", idn: "Ini berapa?", eng: "How much is this?", tip: "Point at the item as you ask." },
+  { id: "m04", title: "Thank someone in Balinese", idn: "Suksma, Bli", eng: "Thank you (Balinese), brother", tip: "Use 'Mbok' instead of 'Bli' for a woman." },
+  { id: "m05", title: "Ask your driver how long it will take", idn: "Berapa lama ke sana?", eng: "How long to get there?", tip: "Listen for 'menit' (minutes) and 'jam' (hours) in the reply." },
+  { id: "m06", title: "Ask for the bill in Bahasa", idn: "Minta bon, ya", eng: "The bill, please", tip: "A small hand-signal of writing helps too." },
+  { id: "m07", title: "Order something not too spicy", idn: "Jangan terlalu pedas, ya", eng: "Not too spicy, please", tip: "'Tidak pedas' if you want no chilli at all." },
+  { id: "m08", title: "Ask someone how they are", idn: "Apa kabar?", eng: "How are you?", tip: "Expect 'Baik' (good) — then ask back: 'Kamu?'" },
+  { id: "m09", title: "Pay with QRIS and ask first", idn: "Bisa pakai QRIS?", eng: "Can I pay with QRIS?", tip: "Most warungs have a QRIS sign by the till." },
+  { id: "m10", title: "Send one WhatsApp message in Bahasa", idn: "Terima kasih banyak, ya", eng: "Thank you very much", tip: "Staff and drivers love it when you try." },
+  { id: "m11", title: "Ask where the toilet is", idn: "Permisi, toilet di mana?", eng: "Excuse me, where is the toilet?", tip: "You may hear 'di belakang' (at the back)." },
+  { id: "m12", title: "Politely decline a hawker", idn: "Tidak, terima kasih", eng: "No, thank you", tip: "Smile and keep walking — no need to explain." },
+  { id: "m13", title: "Tell your Gojek driver where you are", idn: "Saya tunggu di depan", eng: "I'll wait out the front", tip: "Add what you're wearing: 'Saya pakai baju biru.'" },
+  { id: "m14", title: "Ask a friend or staff member if they've eaten", idn: "Sudah makan?", eng: "Have you eaten yet?", tip: "It's a friendly greeting, not an invitation." },
+  { id: "m15", title: "Ask someone to slow down", idn: "Pelan-pelan, ya", eng: "Slowly, please", tip: "Perfect when someone answers you in rapid Bahasa." },
+  { id: "m16", title: "Ask what a word means", idn: "Apa artinya?", eng: "What does it mean?", tip: "Save the answer to My words afterwards." },
+  { id: "m17", title: "Fill up your scooter in Bahasa", idn: "Isi penuh, ya", eng: "Fill it up, please", tip: "Or give an amount: 'Dua puluh ribu.'" },
+  { id: "m18", title: "Ask for takeaway", idn: "Bungkus, ya", eng: "Takeaway, please", tip: "'Makan di sini' if you're eating in." },
+  { id: "m19", title: "Say goodbye until tomorrow", idn: "Sampai besok", eng: "See you tomorrow", tip: "Add a name or 'Pak/Bu' to make it warmer." },
+  { id: "m20", title: "Ask if they have change", idn: "Ada kembalian?", eng: "Do you have change?", tip: "Big notes are often a problem at small warungs." },
+  { id: "m21", title: "Learn one new word from a local", idn: "Bahasa Indonesianya apa?", eng: "What is it in Indonesian?", tip: "Point at something and ask — then add it to My words." }
+];
+
 export const baliBahasaDataset = {
   meta: {
     name: "Bali Bahasa Conversation Dataset",
@@ -1474,6 +1503,7 @@ export const baliBahasaDataset = {
     levels: ["first_steps", "daily_basics", "real_conversations", "villa_driver_confidence", "local_flow", "confident_speaker"]
   },
   topics,
+  missions,
   recommendedConversationTopics: [
     { id: "ct001", label: "Introducing yourself", priority: 1, neededFor: "first conversations" },
     { id: "ct002", label: "Greetings and polite address", priority: 2, neededFor: "every interaction" },
