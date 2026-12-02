@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "2.9.3";
+const APP_VERSION = "2.9.4";
 const APP_VERSION_LABEL = "Version 2.9 — Role-play, Backup & Reminders";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -863,6 +863,32 @@ function downloadBlob(blob, filename) {
   a.remove();
 }
 
+// Where speech recognition can work. iPhone: only Safari itself, and (on older iOS) not the Home Screen app.
+export function voiceEnvironment() {
+  if (typeof window === "undefined") return { supported: false, ios: false, standalone: false, reason: "none" };
+  const ua = navigator.userAgent || "";
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true || Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Chrome/Firefox/Edge on iPhone expose the API but it never starts (WebKit bug 239816).
+  if (ios && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua)) return { supported: false, ios, standalone, reason: "ios-other-browser" };
+  if (!SR) return { supported: false, ios, standalone, reason: ios ? "ios-no-api" : "none" };
+  return { supported: true, ios, standalone, reason: "" };
+}
+
+const VOICE_HELP = {
+  "ios-other-browser": "On iPhone the mic only works in Safari. Open the app's link in Safari to use 🎤 — or tap \"I said it out loud\".",
+  "ios-no-api": "This iPhone's Safari can't do speech recognition (it needs iOS 14.5 or later). Tap \"I said it out loud\" instead.",
+  "ios-standalone": "The mic didn't start. On iPhone, speech recognition often doesn't work in the Home Screen app — open the app's link in Safari instead (bring your progress across with Profile › Backup & restore).",
+  "not-allowed": "Microphone access is blocked. iPhone: Settings › Safari › Microphone › Allow. Android: tap the lock icon by the address › Permissions › Microphone.",
+  "service-not-allowed-ios": "Turn on Siri or Dictation — Safari needs it for speech: Settings › General › Keyboard › Enable Dictation (or Settings › Siri).",
+  "service-not-allowed": "Speech recognition isn't available in this browser. Try Chrome or Safari.",
+  "no-speech": "Didn't hear anything — tap the mic and start speaking straight away.",
+  "audio-capture": "No microphone found. Check nothing else is using the mic.",
+  network: "Speech recognition needs an internet connection.",
+  "no-start": "The mic didn't start. Close other apps using the mic and try again."
+};
+
 export function testNeeded(fails = 0) {
   return Math.max(TEST_MIN_PASS, Math.ceil(TEST_LENGTH * TEST_PASS_RATE) - fails);
 }
@@ -1008,6 +1034,8 @@ export default function App() {
   const lockRef = useRef(false); // blocks double-submits while feedback is showing
   const timerRef = useRef(null);
   const voiceRef = useRef(null);
+  const voiceEnvRef = useRef({ supported: false, ios: false, standalone: false, reason: "" });
+  const voiceWatchdogRef = useRef(null);
   const latest = useRef({}); // always-fresh handlers for delayed callbacks
 
   const user = { ...blankUser(), ...(profiles[activeProfile] || {}) };
@@ -1038,7 +1066,9 @@ export default function App() {
 
   useEffect(() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    setVoiceSupported(Boolean(SR));
+    const env = voiceEnvironment();
+    voiceEnvRef.current = env;
+    setVoiceSupported(Boolean(SR) && env.supported);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     if ("speechSynthesis" in window) {
       const pickVoice = () => {
@@ -1858,25 +1888,67 @@ export default function App() {
   };
 
   const startVoice = (onText) => {
+    const env = voiceEnvRef.current || voiceEnvironment();
+    // Tap again while listening = stop.
+    if (recording && recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch { /* already stopped */ }
+      return;
+    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) return setVoiceMessage("Voice input isn't available here — type your answer instead.");
+    if (!SR || !env.supported) return setVoiceMessage(VOICE_HELP[env.reason] || "Voice input isn't available here — type your answer instead.");
+    const fail = (reason) => {
+      clearTimeout(voiceWatchdogRef.current);
+      setRecording(false);
+      setVoiceMessage(VOICE_HELP[reason] || "Couldn't use the mic. Try again, or tap \"I said it out loud\".");
+    };
     try {
+      // iPhone: speech playing at the same time can stop the mic from starting.
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       const rec = new SR();
       rec.lang = "id-ID";
       rec.interimResults = false;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      let started = false;
+      let gotResult = false;
+      const markStarted = () => {
+        started = true;
+        clearTimeout(voiceWatchdogRef.current);
+      };
+      rec.onstart = markStarted;
+      rec.onaudiostart = markStarted;
       rec.onresult = (event) => {
+        markStarted();
+        gotResult = true;
         const heard = event.results?.[0]?.[0]?.transcript || "";
         if (typeof onText === "function") onText(heard);
         else setDraftInput(heard);
       };
-      rec.onerror = () => setVoiceMessage("Couldn't hear you. Try Chrome and allow microphone access.");
-      rec.onend = () => setRecording(false);
+      rec.onerror = (event) => {
+        const code = event?.error || "";
+        if (code === "aborted") return;
+        if (code === "service-not-allowed" && env.ios) return fail(env.standalone ? "ios-standalone" : "service-not-allowed-ios");
+        if (code === "not-allowed" && env.ios && env.standalone) return fail("ios-standalone");
+        fail(code || "no-start");
+      };
+      rec.onend = () => {
+        clearTimeout(voiceWatchdogRef.current);
+        setRecording(false);
+        if (started && !gotResult && typeof onText === "function") setVoiceMessage(VOICE_HELP["no-speech"]);
+      };
       recognitionRef.current = rec;
       setVoiceMessage("");
       setRecording(true);
       rec.start();
-    } catch {
-      setRecording(false);
+      // Some iPhones never fire any event when the mic can't start — don't leave the button stuck.
+      clearTimeout(voiceWatchdogRef.current);
+      voiceWatchdogRef.current = setTimeout(() => {
+        if (started) return;
+        try { rec.abort(); } catch { /* ignore */ }
+        fail(env.ios && env.standalone ? "ios-standalone" : "no-start");
+      }, 4000);
+    } catch (e) {
+      fail(env.ios && env.standalone ? "ios-standalone" : e?.name === "NotAllowedError" ? "not-allowed" : "no-start");
     }
   };
 
@@ -2183,9 +2255,10 @@ export default function App() {
             {!answered ? (
               <>
                 {voiceSupported ? (
-                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening…" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
+                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening… tap to stop" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
                 ) : null}
                 <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
+                {!voiceSupported && voiceEnvRef.current.reason && VOICE_HELP[voiceEnvRef.current.reason] && !voiceMessage ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>🎤 {VOICE_HELP[voiceEnvRef.current.reason]}</div> : null}
                 {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
               </>
             ) : null}
@@ -2562,10 +2635,11 @@ export default function App() {
             </div>
             {voiceSupported ? (
               <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerRoleplay(heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
-                {recording ? "🎙️ Listening…" : "🎤 Or say your reply"}
+                {recording ? "🎙️ Listening… tap to stop" : "🎤 Or say your reply"}
               </button>
             ) : null}
             {rp.heardMsg ? <div style={{ ...styles.muted, marginTop: 6 }}>{rp.heardMsg}</div> : null}
+            {voiceMessage ? <div style={{ ...styles.muted, marginTop: 6 }}>{voiceMessage}</div> : null}
             {rp.lastScore ? (
               <div style={{ ...styles.bad, marginTop: 10 }}>
                 <strong>{rp.lastScore.score}/5 — say it again (4 or 5 needed), or tap a reply</strong>
