@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "2.9.2";
+const APP_VERSION = "2.9.3";
 const APP_VERSION_LABEL = "Version 2.9 — Role-play, Backup & Reminders";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -1816,7 +1816,8 @@ export default function App() {
       buzz(daily.goalHit ? [40, 30, 40, 30, 80] : 25);
       if (user.autoPlayAnswer) speak(current.answers[0]);
       setDraftInput("");
-      timerRef.current = setTimeout(() => latest.current.advance(), CORRECT_DELAY_MS);
+      // Speaking results (score bar + coloured words) stay up until Next is tapped; everything else moves on automatically.
+      if (!isSpeak) timerRef.current = setTimeout(() => latest.current.advance(), CORRECT_DELAY_MS);
     } else {
       if (!showOnly) {
         playSound("wrong");
