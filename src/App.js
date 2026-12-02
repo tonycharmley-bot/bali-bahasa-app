@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "2.9.0";
+const APP_VERSION = "2.9.2";
 const APP_VERSION_LABEL = "Version 2.9 — Role-play, Backup & Reminders";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -53,6 +53,8 @@ const PLACEMENT_LEVELS = 3; // the placement test can skip up to Level 3
 const PLACEMENT_PER_LEVEL = 5;
 const PLACEMENT_PASS = 4; // 4 of 5 per level to skip it
 const ROLEPLAY_XP_PER_TURN = 8;
+const SECOND_TRY_XP = 4;
+const ONE_PASS_FLOWS = new Set(["focus", "flashcards"]); // each item once, then a summary
 
 // Background themes, bought with coins.
 const THEMES = {
@@ -324,18 +326,54 @@ function makePhraseDrills(phrases) {
 // Lenient match for speech recognition: most of the words heard, in roughly the right form.
 // Small words that don't change the meaning much if dropped or misheard.
 const FUNCTION_WORDS = new Set(["saya", "aku", "mau", "ke", "di", "ya", "yang", "ini", "itu", "ada", "bisa", "tolong", "dan", "pak", "bu", "kamu", "sudah", "dulu", "saja", "aja", "dong", "deh", "sih"]);
+// Speech recognition often writes numbers as digits ("2 anak"); turn them back into Indonesian words.
+const ID_ONES = ["nol", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan"];
+function idNumber(n) {
+  if (n < 10) return ID_ONES[n];
+  if (n === 10) return "sepuluh";
+  if (n === 11) return "sebelas";
+  if (n < 20) return `${ID_ONES[n - 10]} belas`;
+  if (n < 100) return `${ID_ONES[Math.floor(n / 10)]} puluh${n % 10 ? ` ${ID_ONES[n % 10]}` : ""}`;
+  if (n < 1000) return `${n < 200 ? "seratus" : `${ID_ONES[Math.floor(n / 100)]} ratus`}${n % 100 ? ` ${idNumber(n % 100)}` : ""}`;
+  if (n < 1000000) return `${n < 2000 ? "seribu" : `${idNumber(Math.floor(n / 1000))} ribu`}${n % 1000 ? ` ${idNumber(n % 1000)}` : ""}`;
+  return String(n);
+}
+const speechTokens = (text) => normalize(String(text).replace(/\d+(?:[.,]\d{3})*/g, (m) => ` ${idNumber(Number(m.replace(/[.,]/g, "")))} `)).split(" ").filter(Boolean);
+
+export const SPEECH_SCORE_LABELS = { 1: "Try again", 2: "Getting there", 3: "Almost", 4: "Good", 5: "Perfect" };
+export const SPEECH_SCORE_COLORS = { 1: "#ef4444", 2: "#f97316", 3: "#eab308", 4: "#84cc16", 5: "#22c55e" };
+export const SPEECH_PASS_SCORE = 4; // 3 or less = try again
+
+// Pronunciation score 1–5 from the recogniser's transcript.
+// Key words count double small words (saya, ya, mau…); saying a DIFFERENT key word costs extra.
+export function speechScore(heard, target) {
+  const h = speechTokens(heard);
+  const t = speechTokens(target);
+  const words = t.map((w) => ({ word: w, hit: "miss" }));
+  if (!h.length || !t.length) return { score: 1, words };
+  const close = (a, b) => (b.length >= 8 ? levenshtein(a, b) <= 2 : b.length >= 4 && levenshtein(a, b) <= 1);
+  const weight = (w) => (FUNCTION_WORDS.has(w) ? 0.5 : 1);
+  let total = 0;
+  let got = 0;
+  t.forEach((w, i) => {
+    total += weight(w);
+    if (h.includes(w)) {
+      got += weight(w);
+      words[i].hit = "exact";
+    } else if (h.some((x) => close(x, w))) {
+      got += weight(w) * 0.7;
+      words[i].hit = "close";
+    }
+  });
+  const extras = h.filter((x) => !FUNCTION_WORDS.has(x) && !t.some((w) => w === x || close(x, w))).length;
+  const ratio = Math.max(0, Math.min(1, (got - extras * 0.5) / total));
+  const exact = checkAnswer(heard, [target]);
+  const score = exact.ok && !exact.typo ? 5 : ratio >= 0.95 ? 5 : ratio >= 0.8 ? 4 : ratio >= 0.6 ? 3 : ratio >= 0.35 ? 2 : 1;
+  return { score, words, ratio };
+}
+
 export function speechMatches(heard, target) {
-  if (checkAnswer(heard, [target]).ok) return true;
-  const h = normalize(heard).split(" ").filter(Boolean);
-  const t = normalize(target).split(" ").filter(Boolean);
-  if (!h.length || !t.length) return false;
-  const close = (a, b) => a === b || (b.length >= 5 && levenshtein(a, b) <= 1);
-  const hits = t.filter((w) => h.some((x) => close(x, w))).length;
-  // Saying a DIFFERENT key word (bandara instead of pantai, mie instead of nasi) is wrong, not a slip.
-  const missingKey = t.some((w) => !FUNCTION_WORDS.has(w) && !h.some((x) => close(x, w)));
-  const extraKey = h.some((x) => !FUNCTION_WORDS.has(x) && !t.some((w) => close(x, w)));
-  if (missingKey && extraKey) return false;
-  return hits / t.length >= 0.66;
+  return speechScore(heard, target).score >= SPEECH_PASS_SCORE;
 }
 
 // Flip-card drill. Stats are recorded against the word's "type the meaning" drill so flashcards feed the same progress.
@@ -650,7 +688,11 @@ function blankUser() {
     notifyInApp: false,
     notifiedDate: "",
     placement: null,
-    hintUsedId: ""
+    hintUsedId: "",
+    firstMiss: null, // { id, chosen: [] } — a wrong first tap on a multiple-choice question
+    speakTry: null, // { id, score, words, heard, attempts } — a speaking attempt that scored 3 or less
+    passDone: [], // items already done in a one-pass round
+    wotdSkip: { date: "", keys: [] }
   };
 }
 
@@ -676,6 +718,8 @@ export function migrateUser(saved, { legacy = false } = {}) {
     activeTab: TRANSIENT_TABS.has(u.activeTab) ? "learn" : u.activeTab === "phrasebook" ? "words" : u.activeTab,
     celebrations: [],
     injected: null,
+    firstMiss: null,
+    speakTry: null,
     feedback: null,
     builderAnswer: [],
     lastCorrectAnswer: "",
@@ -1097,12 +1141,15 @@ export default function App() {
   const wotd = useMemo(() => {
     const stats = user.drillStats || {};
     const levelKeys = new Set(levelContent[Math.max(0, Math.min(levelContent.length, user.currentLevel) - 1)].words.map((w) => itemKey(w)));
-    let pool = wordBankEntries.filter((e) => levelKeys.has(e.key) && !e.recogniseOnly && wordStatus(e, stats) !== "mastered" && wordStatus(e, stats) !== "known");
-    if (!pool.length) pool = wordBankEntries.filter((e) => !e.recogniseOnly && !e.ageGate && !OPTIONAL_TOPIC_IDS.has(e.topicId) && wordStatus(e, stats) !== "mastered");
+    const skipped = new Set(user.wotdSkip?.date === today ? user.wotdSkip.keys : []);
+    const fresh = (e) => !skipped.has(e.key) && !e.recogniseOnly && !e.ageGate && wordStatus(e, stats) !== "mastered" && wordStatus(e, stats) !== "known";
+    // A word from your level you don't know yet; otherwise any word you don't know yet.
+    let pool = wordBankEntries.filter((e) => levelKeys.has(e.key) && fresh(e));
+    if (!pool.length) pool = wordBankEntries.filter((e) => !OPTIONAL_TOPIC_IDS.has(e.topicId) && fresh(e));
     if (!pool.length) return null;
-    return pool[hashString(`${today}|${activeProfile}`) % pool.length];
-    // Only re-pick when the day, profile or level changes — not after every answer.
-  }, [today, activeProfile, user.currentLevel]);
+    return pool[hashString(`${today}|${activeProfile}|${skipped.size}`) % pool.length];
+    // Re-pick only when the day, profile, level or skip list changes — not after every answer.
+  }, [today, activeProfile, user.currentLevel, user.wotdSkip]);
 
   const mission = MISSIONS.length ? MISSIONS[hashString(`${today}|mission|${activeProfile}`) % MISSIONS.length] : null;
   const doubleXpActive = (user.doubleXpUntil || 0) > nowMs;
@@ -1206,6 +1253,12 @@ export default function App() {
     return lc.wordDrills;
   };
 
+  // One-pass rounds hide items already done (the item on screen stays visible while its feedback shows).
+  const onePass = (list) => {
+    const done = new Set(user.passDone || []);
+    return list.filter((d) => !done.has(d.id) || d.id === user.currentDrillId);
+  };
+
   const getPool = (flow, stage = user.learningStage) => {
     const topic = user.selectedTopicId;
     switch (flow) {
@@ -1231,11 +1284,11 @@ export default function App() {
       }
       case "topic-speak": return content.speak.filter((d) => d.topicId === topic);
       case "topic-flash": return bankEntries.filter((e) => e.topicId === topic).map(makeFlashcard);
-      case "flashcards": return (user.flashDeck || []).map((k) => entryByKey.get(k)).filter(Boolean).map(makeFlashcard);
+      case "flashcards": return onePass((user.flashDeck || []).map((k) => entryByKey.get(k)).filter(Boolean).map(makeFlashcard));
       case "focus": {
-        // Starred words, word of the day, or one word from the word bank.
+        // Starred words, word of the day, or one word from the word bank — one pass, no endless repeats.
         const keys = new Set(user.focusKeys || []);
-        return allDrills.filter((d) => keys.has(d.sourceKey) && (d.id.startsWith("word-") || d.id.startsWith("pb-")));
+        return onePass(allDrills.filter((d) => keys.has(d.sourceKey) && (d.id.startsWith("word-") || d.id.startsWith("pb-"))));
       }
       default: return content.typing;
     }
@@ -1293,8 +1346,8 @@ export default function App() {
     clearTimer();
     lockRef.current = false;
     const st = stage || user.learningStage;
-    const saved = { focusKeys: user.focusKeys, flashDeck: user.flashDeck };
-    Object.assign(user, extra);
+    const saved = { focusKeys: user.focusKeys, flashDeck: user.flashDeck, passDone: user.passDone, currentDrillId: user.currentDrillId };
+    Object.assign(user, { passDone: [], currentDrillId: "" }, extra);
     const p = getPool(flow, st);
     Object.assign(user, saved);
     if (!p.length) {
@@ -1307,7 +1360,7 @@ export default function App() {
     if (flow === "level" && st === "test" && !user.levelProgress?.[user.currentLevel]?.test) {
       levelPatch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...(user.levelProgress?.[user.currentLevel] || {}), test: { asked: 0, correct: 0 } } };
     }
-    updateUser({ ...levelPatch, ...extra, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(), combo: 0, injected: null, lastInjectAt: -1 });
+    updateUser({ ...levelPatch, passDone: [], ...extra, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(), combo: 0, injected: null, lastInjectAt: -1 });
     setDrillNonce((n) => n + 1);
     setDraftInput("");
   };
@@ -1347,11 +1400,21 @@ export default function App() {
   const nextDrill = () => {
     clearTimer();
     lockRef.current = false;
-    const freshPool = getPool(user.currentFlow);
+    const onePassFlow = ONE_PASS_FLOWS.has(user.currentFlow);
+    const passDone = onePassFlow && current ? Array.from(new Set([...(user.passDone || []), current.id])) : user.passDone || [];
+    let freshPool = getPool(user.currentFlow);
+    if (onePassFlow) {
+      freshPool = freshPool.filter((d) => !passDone.includes(d.id));
+      if (!freshPool.length) {
+        // Round finished — show the summary instead of starting over.
+        showSessionSummary({ passDone });
+        return;
+      }
+    }
     const recentIds = [current?.id, ...(user.recentIds || [])].filter(Boolean).slice(0, Math.max(0, Math.min(8, freshPool.length - 2)));
     const inj = pickInjection(recentIds);
     if (inj) {
-      updateUser({ activeTab: "train", currentDrillId: inj.drill.id, injected: { id: inj.drill.id, kind: inj.kind }, lastInjectAt: user.session?.answered || 0, builderAnswer: [], feedback: null, lastCorrectAnswer: "", recentIds });
+      updateUser({ activeTab: "train", currentDrillId: inj.drill.id, injected: { id: inj.drill.id, kind: inj.kind }, lastInjectAt: user.session?.answered || 0, builderAnswer: [], feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", recentIds });
       setDrillNonce((x) => x + 1);
       setDraftInput("");
       return;
@@ -1362,7 +1425,7 @@ export default function App() {
       updateUser({ activeTab: "learn", feedback: { ok: true, text: done, explanation: "Continue your level path or pick a topic." } });
       return;
     }
-    updateUser({ activeTab: "train", currentDrillId: next.id, injected: null, builderAnswer: [], feedback: null, lastCorrectAnswer: "", recentIds });
+    updateUser({ activeTab: "train", currentDrillId: next.id, injected: null, builderAnswer: [], feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", recentIds, passDone });
     setDrillNonce((n) => n + 1);
     setDraftInput("");
   };
@@ -1390,13 +1453,13 @@ export default function App() {
     buzz([60, 40, 60, 40, 120]);
   };
 
-  const showSessionSummary = () => {
+  const showSessionSummary = (patch = {}) => {
     clearTimer();
     lockRef.current = false;
     const s = user.session || blankSession();
     const accuracy = s.answered ? s.correct / s.answered : 0;
     const bonus = accuracy >= 0.8 ? SESSION_BONUS_COINS : 0;
-    updateUser({ activeTab: "session-summary", lastSession: { ...s, accuracy, bonus, flow: user.currentFlow }, coins: user.coins + bonus, session: blankSession(), feedback: null });
+    updateUser({ ...patch, activeTab: "session-summary", lastSession: { ...s, accuracy, bonus, flow: user.currentFlow }, coins: user.coins + bonus, session: blankSession(), feedback: null, firstMiss: null });
     playSound("level-up");
   };
 
@@ -1441,7 +1504,7 @@ export default function App() {
       return;
     }
     if ((user.session?.answered || 0) >= SESSION_LENGTH) {
-      showSessionSummary();
+      showSessionSummary(ONE_PASS_FLOWS.has(user.currentFlow) && current ? { passDone: Array.from(new Set([...(user.passDone || []), current.id])) } : {});
       return;
     }
     nextDrill();
@@ -1547,7 +1610,7 @@ export default function App() {
     if (step >= turns.length) return { ...state, log, step, awaiting: null, finished: true };
     const drill = drillById.get(`conversation-${state.chain.id}-${step}`);
     const options = drill ? buildOptions(drill) : [turns[step].idn];
-    return { ...state, log, step, awaiting: step, options, showIntent: false, heardMsg: "" };
+    return { ...state, log, step, awaiting: step, options, showIntent: false, heardMsg: "", lastScore: null };
   };
   const startRoleplay = (chain) => {
     clearTimer();
@@ -1557,11 +1620,21 @@ export default function App() {
   const answerRoleplay = (said, spoken = false) => {
     if (!rp || rp.awaiting === null) return;
     const turn = rp.chain.turns[rp.awaiting];
-    const ok = spoken ? speechMatches(said, turn.idn) : normalize(said) === normalize(turn.idn);
+    let score = null;
+    if (spoken) {
+      const sc = speechScore(said, turn.idn);
+      if (sc.score < SPEECH_PASS_SCORE) {
+        buzz([30, 40, 30]);
+        setRp({ ...rp, heardMsg: "", lastScore: { ...sc, heard: said } });
+        return;
+      }
+      score = sc.score;
+    }
+    const ok = spoken ? true : normalize(said) === normalize(turn.idn);
     const drillId = `conversation-${rp.chain.id}-${rp.awaiting}`;
     if (drillById.has(drillId)) updateUser(updateStats(drillId, ok ? "correct" : "wrong"));
     ok ? buzz(25) : buzz([30, 40, 30]);
-    const next = rpProgress({ ...rp, log: [...rp.log, { speaker: "user", idn: turn.idn, eng: turn.eng, you: true, ok, said }], correct: rp.correct + (ok ? 1 : 0), total: rp.total + 1, step: rp.awaiting + 1 });
+    const next = rpProgress({ ...rp, log: [...rp.log, { speaker: "user", idn: turn.idn, eng: turn.eng, you: true, ok, said, score }], correct: rp.correct + (ok ? 1 : 0), total: rp.total + 1, step: rp.awaiting + 1 });
     if (next.finished && !next.rewarded) {
       const xp = next.correct * ROLEPLAY_XP_PER_TURN * (doubleXpActive ? 2 : 1);
       const daily = dailyPatch(user, today, { xp, answered: next.total, correct: next.correct });
@@ -1611,6 +1684,7 @@ export default function App() {
         nextSched = { interval, nextReview: addDays(interval), lastResult: "correct" };
       } else nextSched = sched;
     } else {
+      // wrong, shown, or right only on the second try: back for review tomorrow
       nextSched = { interval: 1, nextReview: addDays(1), lastResult: result };
     }
     return {
@@ -1619,7 +1693,7 @@ export default function App() {
         [id]: {
           seen: old.seen + 1,
           correct: old.correct + (result === "correct" ? 1 : 0),
-          wrong: old.wrong + (result === "wrong" ? 1 : 0),
+          wrong: old.wrong + (result === "wrong" || result === "retry" ? 1 : 0),
           shown: (old.shown || 0) + (result === "shown" ? 1 : 0),
           streak: result === "correct" ? old.streak + 1 : 0
         }
@@ -1636,14 +1710,37 @@ export default function App() {
     lockRef.current = true;
     const isSpeak = current.type === "speak";
     const isFlash = current.type === "flashcard";
-    const result = showOnly ? { ok: false } : opts.selfReport || isFlash ? { ok: true } : isSpeak ? { ok: speechMatches(answer, current.answers[0]) } : checkAnswer(answer, current.answers);
+    const speech = isSpeak && !opts.selfReport && !showOnly ? speechScore(answer, current.answers[0]) : null;
+    const result = showOnly ? { ok: false } : opts.selfReport || isFlash ? { ok: true } : speech ? { ok: speech.score >= SPEECH_PASS_SCORE } : checkAnswer(answer, current.answers);
+    const speakAttempts = user.speakTry?.id === current.id ? user.speakTry.attempts : 0;
+    // Speaking scored 3/5 or less: show the score and let them try again (nothing recorded yet).
+    if (speech && !result.ok) {
+      lockRef.current = false;
+      playSound("wrong");
+      buzz([30, 40, 30]);
+      updateUser({ speakTry: { id: current.id, score: speech.score, words: speech.words, heard: answer, attempts: speakAttempts + 1 } });
+      return;
+    }
     const ok = result.ok;
     const statsId = current.statsId || current.id;
-    const statsPatch = updateStats(statsId, ok ? "correct" : showOnly ? "shown" : "wrong");
     const lvl = user.currentLevel;
     const inLevel = user.currentFlow === "level";
     const isTest = inLevel && user.learningStage === "test";
     const isCheckpoint = inLevel && injectedKind === "checkpoint";
+    const isGraded = isTest || isCheckpoint || user.currentFlow === "placement";
+    const retrying = user.firstMiss?.id === current.id;
+
+    // Multiple choice & listening: a wrong first tap gets a second chance — the answer isn't revealed yet.
+    if (!ok && !showOnly && !retrying && !isGraded && current.optionSource) {
+      lockRef.current = false;
+      playSound("wrong");
+      buzz([30, 40, 30]);
+      updateUser({ firstMiss: { id: current.id, chosen: [answer] } });
+      if (current.type === "listening") setTimeout(() => speak(current.prompt), 350);
+      return;
+    }
+
+    const statsPatch = updateStats(statsId, ok ? (retrying || (speech && speakAttempts > 0) ? "retry" : "correct") : showOnly ? "shown" : "wrong");
     const prevProgress = user.levelProgress?.[lvl] || {};
     const prevTest = prevProgress.test || { asked: 0, correct: 0 };
     const countsForTest = isTest || isCheckpoint;
@@ -1654,10 +1751,10 @@ export default function App() {
     const chosen = answer;
 
     if (ok) {
-      const combo = user.combo + 1;
+      const combo = retrying ? 0 : user.combo + 1;
       // 10 XP per correct answer, up to +5 for a combo, -3 for a forgiven typo. Flashcards/self-reports earn less.
       const usedHint = hintShown && user.hintUsedId === current.id;
-      let gained = isFlash ? FLASHCARD_XP : opts.selfReport ? SELF_REPORT_XP : isSpeak ? SPEAK_XP : Math.max(5, 10 + Math.min(combo, 5) - (result.typo ? 3 : 0) - (usedHint ? 3 : 0));
+      let gained = retrying ? SECOND_TRY_XP : isFlash ? FLASHCARD_XP : opts.selfReport ? SELF_REPORT_XP : speech ? (speech.score === 5 ? SPEAK_XP : SPEAK_XP - 3) : Math.max(5, 10 + Math.min(combo, 5) - (result.typo ? 3 : 0) - (usedHint ? 3 : 0));
       const wotdBonus = wotd && current.sourceKey === wotd.key && user.wotdDoneDate !== today ? WOTD_XP : 0;
       gained += wotdBonus;
       if (doubleXpActive) gained *= 2;
@@ -1686,8 +1783,9 @@ export default function App() {
       }
 
       const notes = [
+        retrying ? "🔁 It'll come back tomorrow so it sticks." : "",
         result.typo ? `You wrote: ${answer}` : "",
-        isSpeak && !opts.selfReport ? `We heard: "${answer}"` : "",
+        speech ? `We heard: "${answer}"${speakAttempts ? ` (attempt ${speakAttempts + 1})` : ""}` : "",
         current.explanation,
         wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
         isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
@@ -1706,11 +1804,11 @@ export default function App() {
         recentResults: [...(user.recentResults || []), true].slice(-SUPPORT_WINDOW),
         knownHistory: after > before ? { ...(user.knownHistory || {}), [today]: ((user.knownHistory || {})[today] || 0) + (after - before) } : user.knownHistory,
         ...(user.currentFlow === "placement" ? { placement: { ...user.placement, results: { ...(user.placement?.results || {}), [current.id]: true } } } : {}),
-        wrongIds: user.wrongIds.filter((id) => id !== statsId),
+        wrongIds: retrying ? user.wrongIds : user.wrongIds.filter((id) => id !== statsId),
         celebrations,
         milestonesShown: [...(user.milestonesShown || []), ...newMilestones],
         ...(wotdBonus ? { wotdDoneDate: today } : {}),
-        feedback: { ok: true, chosen, text: `${isFlash ? "Nice" : isSpeak ? "Great pronunciation" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " ⚡" : ""}${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
+        feedback: { ok: true, chosen, speech: speech ? { score: speech.score, words: speech.words } : null, text: `${retrying ? "Got it on the second try" : isFlash ? "Nice" : speech ? `${SPEECH_SCORE_LABELS[speech.score]} — ${speech.score}/5` : isSpeak ? "Said it — nice" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " ⚡" : ""}${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
         lastCorrectAnswer: current.answers[0],
         learningStage: nextStage || user.learningStage
       });
@@ -1817,6 +1915,12 @@ export default function App() {
     buzz([40, 30, 40, 30, 80]);
   };
 
+  const skipWotd = () => {
+    if (!wotd) return;
+    const keys = user.wotdSkip?.date === today ? user.wotdSkip.keys : [];
+    updateUser({ wotdSkip: { date: today, keys: [...keys, wotd.key] } });
+  };
+
   const toggleStar = (key) => {
     const starred = user.starredWords || [];
     updateUser({ starredWords: starred.includes(key) ? starred.filter((k) => k !== key) : [...starred, key] });
@@ -1883,10 +1987,38 @@ export default function App() {
 
   const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: "linear-gradient(90deg,#34d399,#10b981)", transition: "width .4s" });
   const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL}</div>;
+  // Colour-coded 1–5 pronunciation score, with each word marked heard / nearly / missed.
+  const renderSpeechScore = (score, words = [], compact = false) => {
+    const color = SPEECH_SCORE_COLORS[score];
+    const wordColor = { exact: "#86efac", close: "#fde047", miss: "#fca5a5" };
+    return (
+      <div style={{ marginTop: compact ? 6 : 10 }} aria-label={`Pronunciation score ${score} out of 5`}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 4, flex: 1 }}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <div key={n} style={{ height: compact ? 8 : 12, borderRadius: 999, background: n <= score ? color : "rgba(255,255,255,.12)" }} />
+            ))}
+          </div>
+          <strong style={{ color, minWidth: compact ? 34 : 120, textAlign: "right", fontSize: compact ? 13 : 15 }}>{score}/5{compact ? "" : ` · ${SPEECH_SCORE_LABELS[score]}`}</strong>
+        </div>
+        {!compact && words.length ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center", marginTop: 10 }}>
+            {words.map((w, i) => (
+              <span key={`${w.word}-${i}`} style={{ padding: "3px 8px", borderRadius: 8, fontWeight: 800, color: "#0f172a", background: wordColor[w.hit] }}>
+                {w.word}{w.hit === "miss" ? " ✗" : w.hit === "close" ? " ~" : ""}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
   const renderFeedback = (fb = user.feedback) =>
     fb ? (
       <div style={{ marginTop: 14, ...(fb.ok ? styles.good : styles.bad) }}>
         <strong>{fb.text}</strong>
+        {fb.speech ? renderSpeechScore(fb.speech.score, fb.speech.words) : null}
         {fb.explanation ? <div style={{ marginTop: 6, color: "#d6deea", lineHeight: 1.45 }}>{fb.explanation}</div> : null}
       </div>
     ) : null;
@@ -1973,8 +2105,9 @@ export default function App() {
       else submitAnswer(draftInput);
     };
 
+    const missed = user.firstMiss?.id === current.id ? user.firstMiss.chosen : [];
     const optionStyle = (option) => {
-      if (!answered) return styles.choice;
+      if (!answered) return missed.includes(option) ? { ...styles.choice, ...styles.choiceWrong, opacity: 0.5, textDecoration: "line-through" } : styles.choice;
       if (normalize(option) === normalize(current.answers[0])) return { ...styles.choice, ...styles.choiceRight };
       if (option === fb.chosen && !fb.ok) return { ...styles.choice, ...styles.choiceWrong };
       return { ...styles.choice, opacity: 0.6 };
@@ -2036,10 +2169,20 @@ export default function App() {
               <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(current.prompt)}>{audioPlayed ? "🔊 Listen again" : "🔊 Listen"}</button>
               <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">🐢 Slow</button>
             </div>
+            {!answered && user.speakTry?.id === current.id ? (
+              <div style={{ ...styles.bad, marginTop: 12, textAlign: "left" }}>
+                <strong>{user.speakTry.score}/5 — say it again to pass (4 or 5 needed)</strong>
+                {renderSpeechScore(user.speakTry.score, user.speakTry.words)}
+                <div style={{ color: "#d6deea", marginTop: 8, fontSize: 14 }}>We heard: "{user.speakTry.heard}"</div>
+                <div style={{ color: "#d6deea", marginTop: 4, fontSize: 13 }}>
+                  {user.speakTry.attempts >= 3 ? "Tip: tap 🐢 Slow and copy the rhythm word by word — or Skip and come back to it later." : "Red words weren't heard. Listen again and say them clearly."}
+                </div>
+              </div>
+            ) : null}
             {!answered ? (
               <>
                 {voiceSupported ? (
-                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening…" : "🎤 Tap and say it"}</button>
+                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening…" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
                 ) : null}
                 <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
                 {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
@@ -2113,7 +2256,13 @@ export default function App() {
           </>
         ) : isSpeak || isFlash ? null : (
           <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
-            {currentOptions.map((option) => <button key={option} style={optionStyle(option)} disabled={answered} onClick={() => submitAnswer(option)}>{option}</button>)}
+            {missed.length && !answered ? (
+              <div style={{ ...styles.bad, padding: "10px 12px" }}>
+                <strong>Not quite — try once more.</strong>
+                <div style={{ color: "#d6deea", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try 🐢 Slow) and pick another answer." : "Have another look and pick again."}</div>
+              </div>
+            ) : null}
+            {currentOptions.map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option)}>{option}</button>)}
             {audioText && !isListening ? (
               <div style={{ display: "flex", gap: 8 }}>
                 <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(audioText)}>🔊 Play Audio</button>
@@ -2219,7 +2368,10 @@ export default function App() {
               <button style={{ ...styles.button, minWidth: 52 }} onClick={() => speak(wotd.idn)} aria-label="Hear it">🔊</button>
             </div>
             {wotd.note ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 13 }}>{wotd.note}</div> : null}
-            <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
+            <div style={{ ...styles.grid2, marginTop: 12 }}>
+              <button style={{ ...styles.button, ...styles.active }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
+              <button style={styles.button} onClick={skipWotd}>{user.wotdDoneDate === today ? "↻ Another word" : "I know it — next"}</button>
+            </div>
           </div>
         ) : null}
 
@@ -2290,7 +2442,20 @@ export default function App() {
         </div>
         {s.bonus ? <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>Accuracy bonus: +{s.bonus} 🪙</div> : null}
         {!goalMetToday ? <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>{Math.max(0, dailyGoal - dailyXp)} XP to today's goal — one more round?</p> : <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>Daily goal done. Anything more is a bonus 💪</p>}
-        <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow(s.flow || user.currentFlow)}>Keep Going</button>
+        {(() => {
+          const flow = s.flow || user.currentFlow;
+          if (!ONE_PASS_FLOWS.has(flow)) return <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow(flow)}>Keep Going</button>;
+          const done = new Set(user.passDone || []);
+          const left = getPool(flow).filter((d) => !done.has(d.id)).length;
+          return left ? (
+            <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow(flow, null, { passDone: user.passDone })}>Keep Going ({left} left)</button>
+          ) : (
+            <>
+              <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>Round complete — you've practised every item ✓</div>
+              <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => startFlow(flow)}>Practise these again</button>
+            </>
+          );
+        })()}
         <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => updateUser({ activeTab: "learn" })}>Done for now</button>
       </div>
     );
@@ -2364,6 +2529,7 @@ export default function App() {
             <div style={{ ...styles.muted, fontSize: 11, textTransform: "capitalize" }}>{mine ? "You" : m.speaker}</div>
             <div style={{ fontWeight: 800 }}>{m.idn}</div>
             <div style={{ ...styles.muted, fontSize: 12 }}>{m.eng}</div>
+            {mine && m.score ? renderSpeechScore(m.score, [], true) : null}
             {mine && !m.ok ? <div style={{ fontSize: 12, color: "#fda4af", marginTop: 4 }}>You {m.said && rp.chain ? "said" : "chose"}: {m.said || "—"}</div> : null}
             {!mine ? (
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
@@ -2399,6 +2565,13 @@ export default function App() {
               </button>
             ) : null}
             {rp.heardMsg ? <div style={{ ...styles.muted, marginTop: 6 }}>{rp.heardMsg}</div> : null}
+            {rp.lastScore ? (
+              <div style={{ ...styles.bad, marginTop: 10 }}>
+                <strong>{rp.lastScore.score}/5 — say it again (4 or 5 needed), or tap a reply</strong>
+                {renderSpeechScore(rp.lastScore.score, rp.lastScore.words)}
+                <div style={{ color: "#d6deea", marginTop: 6, fontSize: 13 }}>We heard: "{rp.lastScore.heard}"</div>
+              </div>
+            ) : null}
           </div>
         ) : null}
         {rp.finished ? (
