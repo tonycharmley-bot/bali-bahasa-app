@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "2.6.0";
-const APP_VERSION_LABEL = "Version 2.6 — Streaks & Daily Goals";
+const APP_VERSION = "2.7.0";
+const APP_VERSION_LABEL = "Version 2.7 — Words, Speaking & Missions";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v24", "bali-bahasa-profiles-v23", "bali-bahasa-profiles-v22", "bali-bahasa-profiles-v21", "bali-bahasa-profiles-v2"];
@@ -14,14 +14,38 @@ const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v
 const CORRECT_DELAY_MS = 1400;
 const SESSION_LENGTH = 12;
 const TEST_LENGTH = 12;
-const TEST_PASS_RATE = 0.8;
-const STREAK_FREEZE_COST = 50;
+const TEST_PASS_RATE = 0.75;
+const STREAK_FREEZE_COST = 60;
 const MAX_STREAK_FREEZES = 2;
-const DAILY_GOAL_OPTIONS = [30, 50, 100, 150];
-const DEFAULT_DAILY_GOAL = 50;
+const DAILY_GOAL_OPTIONS = [100, 200, 300, 500];
+const DEFAULT_DAILY_GOAL = 200;
+const GOAL_LABELS = { 100: "Casual", 200: "Regular", 300: "Serious", 500: "Intense" };
+const AVG_XP_PER_ANSWER = 12;
 const DAILY_GOAL_BONUS_COINS = 10;
 const SESSION_BONUS_COINS = 5;
 const LEVEL_COMPLETE_COINS = 25;
+// Mixed into level sessions so tests, speaking, and reviews are spread out instead of piling up.
+const CHECKPOINT_EVERY = 5; // a level-test question every 5th answer during Phrases/Conversation
+const MAX_CHECKPOINTS = 6; // up to half the level test can be done early
+const SPEAK_EVERY = 6; // a "repeat after me" drill every 6th answer
+const REVIEW_EVERY = 4; // a due review every 4th answer
+const WORD_MILESTONES = [25, 50, 100, 150, 250, 400, 500];
+const FLASHCARD_XP = 5;
+const SPEAK_XP = 12;
+const SELF_REPORT_XP = 6;
+const WOTD_XP = 20;
+const MISSION_XP = 30;
+const MISSION_COINS = 10;
+const DOUBLE_XP_COST = 40;
+const DOUBLE_XP_MINUTES = 15;
+const COMBO_SHIELD_COST = 25;
+const MAX_COMBO_SHIELDS = 3;
+const WORD_STATUS = {
+  new: { label: "New", color: "#94a3b8" },
+  learning: { label: "Learning", color: "#fbbf24" },
+  known: { label: "Known", color: "#34d399" },
+  mastered: { label: "Mastered", color: "#facc15" }
+};
 
 const STAGES = ["word-choice", "word-typing", "phrases", "conversation", "test"];
 const STAGE_LABELS = {
@@ -244,15 +268,83 @@ function makePhraseDrills(phrases) {
   const builder = producible
     .filter((p) => {
       const n = p.idn.split(" ").length;
-      return n >= 2 && n <= 8 && !/[/()]/.test(p.idn);
+      return n >= 3 && n <= 8 && !/[/()]/.test(p.idn);
     })
-    .map((p) => ({ ...base(p), id: `builder-${itemKey(p)}`, type: "builder", instruction: "Build the sentence", prompt: p.eng, answers: [p.idn], tiles: p.idn.split(" ") }));
+    .map((p) => ({ ...base(p), id: `builder-${itemKey(p)}`, type: "builder", instruction: "Build the sentence", prompt: p.eng, answers: [p.idn], tiles: p.idn.split(" ").map((w) => w.replace(/[?.!,;:]+$/g, "")) }));
 
   const listening = phrases.map((p) => ({ ...base(p), id: `listen-${itemKey(p)}`, type: "listening", instruction: "Listen, then choose the meaning", prompt: p.idn, answers: [p.eng], optionSource: "phrase-eng" }));
 
   const choice = producible.map((p) => ({ ...base(p), id: `choice-${itemKey(p)}`, type: "choice", instruction: "Choose the Bahasa phrase", prompt: p.eng, answers: [p.idn], optionSource: "phrase-idn" }));
 
-  return { typing, builder, listening, choice };
+  // "Repeat after me": hear it, say it. Short phrases only.
+  const speak = producible
+    .filter((p) => p.idn.split(" ").length <= 8 && !/[/()]/.test(p.idn))
+    .map((p) => ({ ...base(p), id: `speak-${itemKey(p)}`, type: "speak", instruction: "Repeat after me", prompt: p.idn, promptEng: p.eng, answers: [p.idn] }));
+
+  return { typing, builder, listening, choice, speak };
+}
+
+// Lenient match for speech recognition: most of the words heard, in roughly the right form.
+export function speechMatches(heard, target) {
+  if (checkAnswer(heard, [target]).ok) return true;
+  const h = normalize(heard).split(" ").filter(Boolean);
+  const t = normalize(target).split(" ").filter(Boolean);
+  if (!h.length || !t.length) return false;
+  const hits = t.filter((w) => h.some((x) => x === w || (w.length >= 5 && levenshtein(x, w) <= 1))).length;
+  return hits / t.length >= 0.7;
+}
+
+// Flip-card drill. Stats are recorded against the word's "type the meaning" drill so flashcards feed the same progress.
+function makeFlashcard(entry) {
+  return {
+    id: `flash-${entry.key}`,
+    statsId: entry.statsId,
+    sourceKey: entry.key,
+    type: "flashcard",
+    category: entry.category || "Flashcards",
+    topicId: entry.topicId,
+    scenario: "Flashcards",
+    instruction: "Do you know this word?",
+    prompt: entry.idn,
+    answers: [entry.eng],
+    explanation: withNote(`${entry.idn} = ${entry.eng}`, entry.note),
+    note: entry.note,
+    display: entry.display,
+    signColor: entry.signColor,
+    breakdown: [],
+    level: 1
+  };
+}
+
+// Status of one word, from its drill stats.
+export function wordStatus(entry, stats = {}) {
+  const get = (id) => stats[id] || {};
+  if (entry.custom) {
+    const prod = get(`pb-${entry.id}`);
+    const rec = get(`pb-en-${entry.id}`);
+    if ((prod.streak || 0) >= 3 || (prod.correct || 0) >= 4) return "mastered";
+    if ((prod.correct || 0) + (rec.correct || 0) >= 1) return "known";
+    if ((prod.seen || 0) + (rec.seen || 0) > 0) return "learning";
+    return "new";
+  }
+  const k = entry.key;
+  const enId = get(`word-en-id-${k}`);
+  const idEn = get(`word-id-en-${k}`);
+  const choice = get(`word-choice-${k}`);
+  const prod = entry.recogniseOnly ? idEn : enId;
+  if ((prod.streak || 0) >= 3 || (prod.correct || 0) >= 4) return "mastered";
+  if ((enId.correct || 0) >= 1 || (idEn.correct || 0) >= 1) return "known";
+  if ((choice.seen || 0) + (enId.seen || 0) + (idEn.seen || 0) > 0) return "learning";
+  return "new";
+}
+
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
 }
 
 function makeConversationDrills(chains) {
@@ -336,8 +428,28 @@ const baseContent = {
   builder: phraseDrills.builder,
   listening: phraseDrills.listening,
   choice: phraseDrills.choice,
+  speak: phraseDrills.speak,
   conversation: makeConversationDrills(allChains)
 };
+
+// One entry per unique Indonesian word, for the word bank.
+const wordBankEntries = uniqueBy(allWords.filter((w) => !sameInBothLanguages(w)), (w) => normalize(w.idn)).map((w) => ({
+  key: itemKey(w),
+  statsId: `word-id-en-${itemKey(w)}`,
+  idn: w.idn,
+  eng: w.eng,
+  note: w.note,
+  topicId: w.topicId,
+  category: w.category,
+  recogniseOnly: w.recogniseOnly,
+  ageGate: w.ageGate,
+  display: w.display,
+  signColor: w.signColor,
+  register: w.register,
+  level: w.level || 1
+}));
+
+const MISSIONS = baliBahasaDataset?.missions || [];
 
 /* ------------------------------------------------------------------ */
 /* Level roadmap — each level gets NEW words/phrases, easiest first    */
@@ -459,14 +571,35 @@ function blankUser() {
     muted: false,
     autoPlayAnswer: false,
     showMature: false,
-    lastCorrectAnswer: ""
+    lastCorrectAnswer: "",
+    // Words tab, missions, shop, celebrations
+    starredWords: [],
+    focusKeys: [],
+    flashDeck: [],
+    milestonesShown: [],
+    celebrations: [],
+    celebrateReturn: "train",
+    injected: null,
+    lastInjectAt: -1,
+    wotdDoneDate: "",
+    missionDoneDate: "",
+    doubleXpUntil: 0,
+    comboShields: 0
   };
 }
 
-const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary"]);
+const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary", "celebrate"]);
 
-export function migrateUser(saved) {
+const LEGACY_GOALS = { 30: 100, 50: 100, 100: 200, 150: 300 };
+
+export function migrateUser(saved, { legacy = false } = {}) {
   const u = { ...blankUser(), ...(saved || {}) };
+  // Level content changed in v2.6, so legacy users restart their current level's stages (XP, coins, history are kept).
+  if (legacy && u.learningStage !== "mastered") {
+    u.learningStage = "intro";
+    u.levelProgress = {};
+  }
+  if (!DAILY_GOAL_OPTIONS.includes(u.dailyGoal)) u.dailyGoal = LEGACY_GOALS[u.dailyGoal] || DEFAULT_DAILY_GOAL;
   // v2.5 used "streak" for the in-a-row answer combo and had an unused hearts system.
   delete u.streak;
   delete u.hearts;
@@ -474,7 +607,9 @@ export function migrateUser(saved) {
   delete u.completedToday;
   return {
     ...u,
-    activeTab: TRANSIENT_TABS.has(u.activeTab) ? "learn" : u.activeTab,
+    activeTab: TRANSIENT_TABS.has(u.activeTab) ? "learn" : u.activeTab === "phrasebook" ? "words" : u.activeTab,
+    celebrations: [],
+    injected: null,
     feedback: null,
     builderAnswer: [],
     lastCorrectAnswer: "",
@@ -494,7 +629,8 @@ function loadSaved() {
       if (!raw) continue;
       const data = JSON.parse(raw);
       if (data?.profiles && Object.keys(data.profiles).length) {
-        const profiles = Object.fromEntries(Object.entries(data.profiles).map(([name, u]) => [name, migrateUser(u)]));
+        const legacy = key !== STORAGE_KEY;
+        const profiles = Object.fromEntries(Object.entries(data.profiles).map(([name, u]) => [name, migrateUser(u, { legacy })]));
         const activeProfile = profiles[data.activeProfile] ? data.activeProfile : Object.keys(profiles)[0];
         return { profiles, activeProfile, showProfileManager: typeof data.showProfileManager === "boolean" ? data.showProfileManager : true };
       }
@@ -545,6 +681,7 @@ export function dailyPatch(u, today, { xp = 0, answered = 0, correct = 0 }) {
     patch.dayStreak = dayStreak;
     patch.bestDayStreak = Math.max(u.bestDayStreak || 0, dayStreak);
     patch.lastGoalDate = today;
+    patch.streakNotice = null;
     goalHit = true;
   }
   return { patch, goalHit, bonusCoins: goalHit ? DAILY_GOAL_BONUS_COINS : 0 };
@@ -599,6 +736,7 @@ function safeHint(drill) {
   if (drill.type === "builder") return "Start with the subject or request word.";
   if (drill.type === "listening") return "Listen first — only reveal the text if you're stuck.";
   if (drill.type === "conversation") return "Choose the reply that fits the situation.";
+  if (drill.type === "speak") return "Listen first, then say it at a relaxed pace — clear beats fast.";
   return "Use context, not guessing.";
 }
 
@@ -615,7 +753,7 @@ const SIGN_COLORS = {
 };
 
 const styles = {
-  page: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 92px", boxSizing: "border-box" },
+  page: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 128px", boxSizing: "border-box" },
   focusPage: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 28px", boxSizing: "border-box" },
   wrap: { maxWidth: 540, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 },
   card: { background: "rgba(255,255,255,.06)", border: "1px solid rgba(255,255,255,.10)", borderRadius: 24, padding: 16, boxShadow: "0 18px 50px rgba(0,0,0,.24)", backdropFilter: "blur(12px)" },
@@ -673,6 +811,14 @@ export default function App() {
   const [drillNonce, setDrillNonce] = useState(0);
   const [textRevealed, setTextRevealed] = useState(false);
   const [today, setToday] = useState(todayKey);
+  const [audioPlayed, setAudioPlayed] = useState(false);
+  const [wordQuery, setWordQuery] = useState("");
+  const [wordTopic, setWordTopic] = useState("all");
+  const [wordFilter, setWordFilter] = useState("all");
+  const [wordLimit, setWordLimit] = useState(40);
+  const [openWord, setOpenWord] = useState("");
+  const [showAddWord, setShowAddWord] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const recognitionRef = useRef(null);
   const lockRef = useRef(false); // blocks double-submits while feedback is showing
@@ -718,7 +864,10 @@ export default function App() {
       pickVoice();
       window.speechSynthesis.onvoiceschanged = pickVoice;
     }
-    const tick = () => setToday(todayKey());
+    const tick = () => {
+      setToday(todayKey());
+      setNowMs(Date.now());
+    };
     const interval = setInterval(tick, 60000);
     document.addEventListener("visibilitychange", tick);
     return () => {
@@ -738,28 +887,29 @@ export default function App() {
     setDraftInput("");
     setTextRevealed(false);
     setVoiceMessage("");
+    setAudioPlayed(false);
   }, [user.currentDrillId, drillNonce, activeProfile]);
 
   /* ---------- content ---------- */
 
-  const phrasebookDrills = useMemo(
+  // Your own words: practised both ways, with spaced repetition like everything else.
+  const customEntries = useMemo(
     () =>
       (user.phrasebook || [])
         .filter((x) => x.idn && x.eng)
-        .map((p) => ({
-          id: `pb-${p.id}`,
-          type: "typing",
-          category: "My Phrasebook",
-          topicId: "phrasebook",
-          scenario: "Personal phrasebook",
-          instruction: "Say this in Bahasa Indonesia",
-          prompt: p.eng,
-          answers: [p.idn],
-          explanation: withNote(`${p.idn} = ${p.eng}`, p.note),
-          breakdown: [[p.idn, p.eng]],
-          level: 1
-        })),
+        .map((p) => ({ key: `pb:${p.id}`, id: p.id, custom: true, statsId: `pb-en-${p.id}`, idn: p.idn, eng: p.eng, note: p.note, topicId: "phrasebook", category: "My Words", level: 1 })),
     [user.phrasebook]
+  );
+  const phrasebookDrills = useMemo(
+    () =>
+      customEntries.flatMap((p) => {
+        const common = { sourceKey: p.key, category: "My Words", topicId: "phrasebook", scenario: "My words", explanation: withNote(`${p.idn} = ${p.eng}`, p.note), breakdown: [[p.idn, p.eng]], level: 1 };
+        return [
+          { ...common, id: `pb-${p.id}`, type: "typing", instruction: "Say this in Bahasa Indonesia", prompt: p.eng, answers: [p.idn] },
+          { ...common, id: `pb-en-${p.id}`, type: "word-id-en", instruction: "Type the English meaning", prompt: p.idn, answers: [p.eng] }
+        ];
+      }),
+    [customEntries]
   );
 
   const content = useMemo(() => {
@@ -770,18 +920,21 @@ export default function App() {
       builder: baseContent.builder.filter(visible),
       listening: baseContent.listening.filter(visible),
       choice: baseContent.choice.filter(visible),
+      speak: baseContent.speak.filter(visible),
       conversation: baseContent.conversation,
       phrasebook: phrasebookDrills
     };
   }, [user.showMature, phrasebookDrills]);
 
   const allDrills = useMemo(
-    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.conversation], (d) => d.id),
-    [content]
+    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...phrasebookDrills], (d) => d.id),
+    [content, phrasebookDrills]
   );
+  const drillById = useMemo(() => new Map(allDrills.map((d) => [d.id, d])), [allDrills]);
 
+  // Speaking drills are practice, not graded reviews.
   const dueItems = useMemo(
-    () => allDrills.filter((d) => { const s = user.reviewSchedule?.[d.id]; return s?.nextReview && s.nextReview <= today; }),
+    () => allDrills.filter((d) => { const s = user.reviewSchedule?.[d.id]; return d.type !== "speak" && s?.nextReview && s.nextReview <= today; }),
     [allDrills, user.reviewSchedule, today]
   );
   const weakItems = useMemo(() => {
@@ -789,14 +942,29 @@ export default function App() {
     return allDrills.filter((d) => wrong.has(d.id));
   }, [allDrills, user.wrongIds]);
 
-  const wordsKnown = useMemo(() => {
-    const s = user.drillStats || {};
-    const known = allWords.filter((w) => {
-      const k = itemKey(w);
-      return (s[`word-en-id-${k}`]?.correct || 0) >= 1 || (s[`word-id-en-${k}`]?.correct || 0) >= 1;
-    });
-    return uniqueBy(known, (w) => normalize(w.idn)).length;
-  }, [user.drillStats]);
+  // Word bank: every word plus your own, each with a status.
+  const bankEntries = useMemo(
+    () => [...customEntries, ...wordBankEntries.filter((w) => user.showMature || !w.ageGate)],
+    [customEntries, user.showMature]
+  );
+  const countKnown = (stats) => bankEntries.filter((e) => { const st = wordStatus(e, stats); return st === "known" || st === "mastered"; }).length;
+  const wordsKnown = useMemo(() => countKnown(user.drillStats || {}),
+    [user.drillStats, bankEntries]);
+  const entryByKey = useMemo(() => new Map(bankEntries.map((e) => [e.key, e])), [bankEntries]);
+
+  // Word of the day: a word from your level you don't know yet (stable for the whole day).
+  const wotd = useMemo(() => {
+    const stats = user.drillStats || {};
+    const levelKeys = new Set(levelContent[Math.max(0, Math.min(levelContent.length, user.currentLevel) - 1)].words.map((w) => itemKey(w)));
+    let pool = wordBankEntries.filter((e) => levelKeys.has(e.key) && !e.recogniseOnly && wordStatus(e, stats) !== "mastered" && wordStatus(e, stats) !== "known");
+    if (!pool.length) pool = wordBankEntries.filter((e) => !e.recogniseOnly && !e.ageGate && !OPTIONAL_TOPIC_IDS.has(e.topicId) && wordStatus(e, stats) !== "mastered");
+    if (!pool.length) return null;
+    return pool[hashString(`${today}|${activeProfile}`) % pool.length];
+    // Only re-pick when the day, profile or level changes — not after every answer.
+  }, [today, activeProfile, user.currentLevel]);
+
+  const mission = MISSIONS.length ? MISSIONS[hashString(`${today}|mission|${activeProfile}`) % MISSIONS.length] : null;
+  const doubleXpActive = (user.doubleXpUntil || 0) > nowMs;
 
   const selectedPack = survivalPacks.find((p) => p.id === user.selectedPackId) || survivalPacks[0];
 
@@ -850,7 +1018,13 @@ export default function App() {
 
   const drillsForStage = (stage) => {
     const pd = lc.phraseDrills;
-    if (stage === "word-choice" || stage === "intro") return lc.wordDrills.filter((d) => d.type === "word-choice");
+    if (stage === "word-choice" || stage === "intro") {
+      // Once you've recognised a word, switch it to typing the meaning — less tapping, faster recall.
+      const stats = user.drillStats || {};
+      return lc.wordDrills
+        .filter((d) => d.type === "word-choice")
+        .map((d) => ((stats[d.id]?.correct || 0) >= 1 ? lc.wordDrills.find((x) => x.id === `word-id-en-${d.sourceKey}`) || d : d));
+    }
     if (stage === "word-typing") return lc.wordDrills.filter((d) => d.type !== "word-choice");
     if (stage === "phrases") return [...pd.choice, ...pd.builder, ...pd.typing];
     if (stage === "conversation") return lc.conversation.length ? lc.conversation : [...pd.listening, ...pd.typing];
@@ -883,13 +1057,23 @@ export default function App() {
       case "topic-choice": return content.choice.filter((d) => d.topicId === topic);
       case "pack": return content.typing.filter((d) => selectedPack.topics.includes(d.topicId));
       case "phrasebook": return content.phrasebook;
+      case "topic-speak": return content.speak.filter((d) => d.topicId === topic);
+      case "topic-flash": return bankEntries.filter((e) => e.topicId === topic).map(makeFlashcard);
+      case "flashcards": return (user.flashDeck || []).map((k) => entryByKey.get(k)).filter(Boolean).map(makeFlashcard);
+      case "focus": {
+        // Starred words, word of the day, or one word from the word bank.
+        const keys = new Set(user.focusKeys || []);
+        return allDrills.filter((d) => keys.has(d.sourceKey) && (d.id.startsWith("word-") || d.id.startsWith("pb-")));
+      }
       default: return content.typing;
     }
   };
 
   const pool = getPool(user.currentFlow);
   // Keep showing the answered drill during feedback even if it just left the pool (e.g. a review item answered correctly).
-  const current = pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? allDrills.find((d) => d.id === user.currentDrillId) : null) || pool[0] || null;
+  const injectedDrill = user.injected && user.injected.id === user.currentDrillId ? drillById.get(user.injected.id) : null;
+  const current = injectedDrill || pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? drillById.get(user.currentDrillId) : null) || pool[0] || null;
+  const injectedKind = injectedDrill ? user.injected.kind : null;
 
   // Options/tiles are built when a drill is shown, not at load — fresh distractors every time.
   const currentOptions = useMemo(() => (current && current.type !== "builder" && current.optionSource ? buildOptions(current) : []),
@@ -912,6 +1096,7 @@ export default function App() {
   };
   const speak = (text) => {
     if (!("speechSynthesis" in window) || !text) return;
+    setAudioPlayed(true);
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "id-ID";
     if (voiceRef.current) utterance.voice = voiceRef.current;
@@ -921,7 +1106,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (user.activeTab === "train" && current?.type === "listening") speak(current.prompt);
+    if (user.activeTab === "train" && (current?.type === "listening" || current?.type === "speak")) speak(current.prompt);
   }, [current?.id, drillNonce, user.activeTab]);
 
   /* ---------- flow control ---------- */
@@ -931,11 +1116,15 @@ export default function App() {
     timerRef.current = null;
   };
 
-  const startFlow = (flow, stage) => {
+  // extra: state needed by the flow (e.g. focusKeys, flashDeck) — applied before the pool is read.
+  const startFlow = (flow, stage, extra = {}) => {
     clearTimer();
     lockRef.current = false;
     const st = stage || user.learningStage;
+    const saved = { focusKeys: user.focusKeys, flashDeck: user.flashDeck };
+    Object.assign(user, extra);
     const p = getPool(flow, st);
+    Object.assign(user, saved);
     if (!p.length) {
       const explanation = flow === "review" ? "No reviews due — come back tomorrow." : flow === "weak" ? "No weak items right now. Nice work." : "Try another topic or mode.";
       updateUser({ feedback: { ok: flow === "review" || flow === "weak", text: "Nothing to practise here", explanation } });
@@ -946,7 +1135,7 @@ export default function App() {
     if (flow === "level" && st === "test" && !user.levelProgress?.[user.currentLevel]?.test) {
       levelPatch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...(user.levelProgress?.[user.currentLevel] || {}), test: { asked: 0, correct: 0 } } };
     }
-    updateUser({ ...levelPatch, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(), combo: 0 });
+    updateUser({ ...levelPatch, ...extra, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(), combo: 0, injected: null, lastInjectAt: -1 });
     setDrillNonce((n) => n + 1);
     setDraftInput("");
   };
@@ -959,18 +1148,49 @@ export default function App() {
     updateUser({ activeTab: "learn", feedback: null, builderAnswer: [] });
   };
 
+  // In level sessions, mix in a level-test checkpoint, a speaking drill, or a due review now and then.
+  const pickInjection = (recentIds) => {
+    if (user.currentFlow !== "level") return null;
+    const n = user.session?.answered || 0;
+    if (!n || user.lastInjectAt === n) return null;
+    const st = user.learningStage;
+    const avoid = new Set([current?.id, ...recentIds]);
+    const pickFrom = (list) => { const l = list.filter((d) => !avoid.has(d.id)); return l.length ? l[Math.floor(Math.random() * l.length)] : null; };
+    const checkpoints = user.levelProgress?.[user.currentLevel]?.checkpoints || 0;
+    if ((st === "phrases" || st === "conversation") && checkpoints < MAX_CHECKPOINTS && n % CHECKPOINT_EVERY === 0) {
+      const d = pickFrom(drillsForStage("test"));
+      if (d) return { drill: d, kind: "checkpoint" };
+    }
+    if ((st === "phrases" || st === "conversation" || st === "mastered") && n % SPEAK_EVERY === 0) {
+      const d = pickFrom(st === "mastered" ? content.speak.filter((x) => !OPTIONAL_TOPIC_IDS.has(x.topicId)) : lc.phraseDrills.speak);
+      if (d) return { drill: d, kind: "speak" };
+    }
+    if (st !== "test" && n % REVIEW_EVERY === 0) {
+      const d = pickFrom(dueItems.filter((x) => x.topicId !== "phrasebook"));
+      if (d) return { drill: d, kind: "review" };
+    }
+    return null;
+  };
+
   const nextDrill = () => {
     clearTimer();
     lockRef.current = false;
     const freshPool = getPool(user.currentFlow);
     const recentIds = [current?.id, ...(user.recentIds || [])].filter(Boolean).slice(0, Math.max(0, Math.min(8, freshPool.length - 2)));
+    const inj = pickInjection(recentIds);
+    if (inj) {
+      updateUser({ activeTab: "train", currentDrillId: inj.drill.id, injected: { id: inj.drill.id, kind: inj.kind }, lastInjectAt: user.session?.answered || 0, builderAnswer: [], feedback: null, lastCorrectAnswer: "", recentIds });
+      setDrillNonce((x) => x + 1);
+      setDraftInput("");
+      return;
+    }
     const next = chooseNext(freshPool, user.drillStats, current?.id, user.reviewSchedule, user.currentFlow === "review", recentIds);
     if (!next) {
       const done = user.currentFlow === "review" ? "Reviews done for today 🎉" : user.currentFlow === "weak" ? "No weak items left 💪" : "Nothing left here";
       updateUser({ activeTab: "learn", feedback: { ok: true, text: done, explanation: "Continue your level path or pick a topic." } });
       return;
     }
-    updateUser({ currentDrillId: next.id, builderAnswer: [], feedback: null, lastCorrectAnswer: "", recentIds });
+    updateUser({ activeTab: "train", currentDrillId: next.id, injected: null, builderAnswer: [], feedback: null, lastCorrectAnswer: "", recentIds });
     setDrillNonce((n) => n + 1);
     setDraftInput("");
   };
@@ -1010,6 +1230,12 @@ export default function App() {
   // Called after feedback: decides between test result, session summary, or next drill.
   const advance = () => {
     clearTimer();
+    if (user.celebrations?.length) {
+      lockRef.current = false;
+      updateUser({ activeTab: "celebrate", celebrateReturn: "train" });
+      playSound("level-up");
+      return;
+    }
     if (user.currentFlow === "level" && user.learningStage === "test") {
       const t = user.levelProgress?.[user.currentLevel]?.test;
       if (t && t.asked >= TEST_LENGTH) {
@@ -1035,6 +1261,20 @@ export default function App() {
       return;
     }
     nextDrill();
+  };
+
+  const dismissCelebration = () => {
+    const rest = (user.celebrations || []).slice(1);
+    if (rest.length) {
+      updateUser({ celebrations: rest });
+      return;
+    }
+    if (user.celebrateReturn === "learn") {
+      updateUser({ celebrations: [], activeTab: "learn" });
+      return;
+    }
+    updateUser({ celebrations: [], activeTab: "train" });
+    setTimeout(() => latest.current.advance(), 0);
   };
 
   latest.current = { advance };
@@ -1068,25 +1308,49 @@ export default function App() {
     };
   };
 
-  const submitAnswer = (answer, showOnly = false) => {
+  // opts.selfReport: "I said it" on a speaking drill when the mic isn't available.
+  const submitAnswer = (answer, showOnly = false, opts = {}) => {
     if (!current || lockRef.current) return;
+    // A blank submit is never an answer (stops Enter-mashing from marking the next question wrong).
+    if (!showOnly && !normalize(answer)) return;
     lockRef.current = true;
-    const result = showOnly ? { ok: false } : checkAnswer(answer, current.answers);
+    const isSpeak = current.type === "speak";
+    const isFlash = current.type === "flashcard";
+    const result = showOnly ? { ok: false } : opts.selfReport || isFlash ? { ok: true } : isSpeak ? { ok: speechMatches(answer, current.answers[0]) } : checkAnswer(answer, current.answers);
     const ok = result.ok;
-    const statsPatch = updateStats(current.id, ok ? "correct" : showOnly ? "shown" : "wrong");
+    const statsId = current.statsId || current.id;
+    const statsPatch = updateStats(statsId, ok ? "correct" : showOnly ? "shown" : "wrong");
     const lvl = user.currentLevel;
     const inLevel = user.currentFlow === "level";
     const isTest = inLevel && user.learningStage === "test";
+    const isCheckpoint = inLevel && injectedKind === "checkpoint";
     const prevProgress = user.levelProgress?.[lvl] || {};
     const prevTest = prevProgress.test || { asked: 0, correct: 0 };
-    const testPatch = isTest ? { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, test: { asked: prevTest.asked + 1, correct: prevTest.correct + (ok ? 1 : 0) } } } } : {};
+    const countsForTest = isTest || isCheckpoint;
+    const testPatch = countsForTest
+      ? { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, checkpoints: (prevProgress.checkpoints || 0) + (isCheckpoint ? 1 : 0), test: { asked: prevTest.asked + 1, correct: prevTest.correct + (ok ? 1 : 0) } } } }
+      : {};
     const session = user.session || blankSession();
     const chosen = answer;
 
     if (ok) {
       const combo = user.combo + 1;
-      const gained = Math.max(5, 10 + Math.min(combo * 2, 20) - (result.typo ? 4 : 0));
+      // 10 XP per correct answer, up to +5 for a combo, -3 for a forgiven typo. Flashcards/self-reports earn less.
+      let gained = isFlash ? FLASHCARD_XP : opts.selfReport ? SELF_REPORT_XP : isSpeak ? SPEAK_XP : Math.max(5, 10 + Math.min(combo, 5) - (result.typo ? 3 : 0));
+      const wotdBonus = wotd && current.sourceKey === wotd.key && user.wotdDoneDate !== today ? WOTD_XP : 0;
+      gained += wotdBonus;
+      if (doubleXpActive) gained *= 2;
       const daily = dailyPatch(user, today, { xp: gained, answered: 1, correct: 1 });
+
+      // Word-count milestones
+      const before = countKnown(user.drillStats || {});
+      const after = countKnown(statsPatch.drillStats);
+      const newMilestones = WORD_MILESTONES.filter((m) => before < m && after >= m && !(user.milestonesShown || []).includes(m));
+      const celebrations = [
+        ...(user.celebrations || []),
+        ...(daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : []),
+        ...newMilestones.map((m) => ({ type: "words", count: m }))
+      ];
 
       let nextStage = null;
       let levelPatch = testPatch;
@@ -1094,16 +1358,19 @@ export default function App() {
         if (stageComplete(stageStats(user.learningStage, statsPatch.drillStats))) {
           nextStage = nextStageAfter(user.learningStage, statsPatch.drillStats);
           if (nextStage === "test") {
-            levelPatch = { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, test: { asked: 0, correct: 0 } } } };
+            // Keep any checkpoint answers already banked.
+            levelPatch = { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, test: prevProgress.test || { asked: 0, correct: 0 } } } };
           }
         }
       }
 
       const notes = [
         result.typo ? `You wrote: ${answer}` : "",
+        isSpeak && !opts.selfReport ? `We heard: "${answer}"` : "",
         current.explanation,
-        nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
-        daily.goalHit ? `🎯 Daily goal reached! 🔥 ${daily.patch.dayStreak}-day streak · +${daily.bonusCoins} coins` : ""
+        wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
+        isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
+        nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : ""
       ].filter(Boolean);
 
       updateUser({
@@ -1111,12 +1378,15 @@ export default function App() {
         ...levelPatch,
         ...daily.patch,
         score: user.score + gained,
-        coins: user.coins + Math.max(1, Math.round(gained / 5)) + daily.bonusCoins,
+        coins: user.coins + 1 + daily.bonusCoins,
         combo,
         bestCombo: Math.max(user.bestCombo || 0, combo),
         session: { answered: session.answered + 1, correct: session.correct + 1, xp: session.xp + gained, bestCombo: Math.max(session.bestCombo, combo) },
-        wrongIds: user.wrongIds.filter((id) => id !== current.id),
-        feedback: { ok: true, chosen, text: `${result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
+        wrongIds: user.wrongIds.filter((id) => id !== statsId),
+        celebrations,
+        milestonesShown: [...(user.milestonesShown || []), ...newMilestones],
+        ...(wotdBonus ? { wotdDoneDate: today } : {}),
+        feedback: { ok: true, chosen, text: `${isFlash ? "Nice" : isSpeak ? "Great pronunciation" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " ⚡" : ""}${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
         lastCorrectAnswer: current.answers[0],
         learningStage: nextStage || user.learningStage
       });
@@ -1132,33 +1402,47 @@ export default function App() {
       }
       const daily = dailyPatch(user, today, { answered: 1 });
       const recentIds = [current.id, ...(user.recentIds || [])].filter(Boolean).slice(0, 8);
+      // A combo shield keeps a combo of 3+ alive through one mistake.
+      const shieldUsed = !showOnly && !isFlash && (user.comboShields || 0) > 0 && user.combo >= 3;
       updateUser({
         ...statsPatch,
         ...testPatch,
         daily: daily.patch.daily,
-        combo: 0,
+        combo: shieldUsed ? user.combo : 0,
+        comboShields: shieldUsed ? user.comboShields - 1 : user.comboShields,
         session: { ...session, answered: session.answered + 1 },
-        wrongIds: user.wrongIds.includes(current.id) ? user.wrongIds : [...user.wrongIds, current.id],
+        // Speaking misses aren't "weak words" — the mic often mishears.
+        wrongIds: isSpeak || user.wrongIds.includes(statsId) ? user.wrongIds : [...user.wrongIds, statsId],
         recentIds,
         feedback: {
           ok: false,
           chosen,
-          text: showOnly ? "Answer shown" : "Not quite",
-          explanation: `${showOnly ? "" : `You wrote: ${answer || "—"}\n`}Correct: ${current.answers[0]}\n${showOnly ? "Added to your weak items for extra practice." : diffHint(answer, current.answers[0])}`
+          text: isFlash ? "No worries — it'll come back soon" : isSpeak ? "Not quite — try once more" : showOnly ? "Answer shown" : "Not quite",
+          explanation: [
+            shieldUsed ? `🛡️ Combo shield used — your x${user.combo} combo is safe` : "",
+            isFlash ? "" : isSpeak ? (answer ? `We heard: "${answer}"` : "") : showOnly ? "" : `You ${current.optionSource ? "chose" : "wrote"}: ${answer || "—"}`,
+            `Correct: ${current.answers[0]}`,
+            isSpeak ? "Listen again, then say it slowly. Or tap Next to move on." : showOnly ? "Added to your weak items for extra practice." : current.optionSource || isFlash ? "" : diffHint(answer, current.answers[0]),
+            current.explanation && current.explanation.includes("\n") ? current.explanation.split("\n").slice(1).join("\n") : ""
+          ].filter(Boolean).join("\n")
         },
         lastCorrectAnswer: current.answers[0]
       });
     }
   };
 
-  const startVoice = () => {
+  const startVoice = (onText) => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return setVoiceMessage("Voice input isn't available here — type your answer instead.");
     try {
       const rec = new SR();
       rec.lang = "id-ID";
       rec.interimResults = false;
-      rec.onresult = (event) => setDraftInput(event.results?.[0]?.[0]?.transcript || "");
+      rec.onresult = (event) => {
+        const heard = event.results?.[0]?.[0]?.transcript || "";
+        if (typeof onText === "function") onText(heard);
+        else setDraftInput(heard);
+      };
       rec.onerror = () => setVoiceMessage("Couldn't hear you. Try Chrome and allow microphone access.");
       rec.onend = () => setRecording(false);
       recognitionRef.current = rec;
@@ -1173,8 +1457,9 @@ export default function App() {
   const addPhrase = () => {
     const idn = draftPhrase.idn.trim();
     const eng = draftPhrase.eng.trim();
-    if (!idn || !eng) return updateUser({ feedback: { ok: false, text: "Missing phrase", explanation: "Add both Bahasa and English." } });
-    updateUser({ phrasebook: [{ id: Date.now(), idn, eng, note: draftPhrase.note || "" }, ...user.phrasebook], feedback: { ok: true, text: "Added", explanation: "This phrase is now in your training." } });
+    if (!idn || !eng) return updateUser({ feedback: { ok: false, text: "Missing word", explanation: "Add both the Bahasa and the English." } });
+    if (user.phrasebook.some((x) => normalize(x.idn) === normalize(idn))) return updateUser({ feedback: { ok: false, text: "Already in your words", explanation: `"${idn}" is already saved.` } });
+    updateUser({ phrasebook: [{ id: Date.now(), idn, eng, note: draftPhrase.note || "" }, ...user.phrasebook], feedback: { ok: true, text: "Added to your words ✓", explanation: "It'll appear in your reviews and flashcards." } });
     setDraftPhrase({ idn: "", eng: "", note: "" });
   };
 
@@ -1182,6 +1467,89 @@ export default function App() {
     if ((user.streakFreezes || 0) >= MAX_STREAK_FREEZES || user.coins < STREAK_FREEZE_COST) return;
     updateUser({ coins: user.coins - STREAK_FREEZE_COST, streakFreezes: (user.streakFreezes || 0) + 1 });
     playSound("correct");
+  };
+  const buyDoubleXp = () => {
+    if (user.coins < DOUBLE_XP_COST) return;
+    const start = Math.max(Date.now(), user.doubleXpUntil || 0);
+    updateUser({ coins: user.coins - DOUBLE_XP_COST, doubleXpUntil: start + DOUBLE_XP_MINUTES * 60000 });
+    setNowMs(Date.now());
+    playSound("correct");
+  };
+  const buyShield = () => {
+    if (user.coins < COMBO_SHIELD_COST || (user.comboShields || 0) >= MAX_COMBO_SHIELDS) return;
+    updateUser({ coins: user.coins - COMBO_SHIELD_COST, comboShields: (user.comboShields || 0) + 1 });
+    playSound("correct");
+  };
+
+  const completeMission = () => {
+    if (!mission || user.missionDoneDate === today) return;
+    const daily = dailyPatch(user, today, { xp: MISSION_XP });
+    const celebrations = [{ type: "mission", title: mission.title }, ...(daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : [])];
+    updateUser({ ...daily.patch, missionDoneDate: today, score: user.score + MISSION_XP, coins: user.coins + MISSION_COINS + daily.bonusCoins, celebrations, celebrateReturn: "learn", activeTab: "celebrate" });
+    playSound("level-up");
+    buzz([40, 30, 40, 30, 80]);
+  };
+
+  const toggleStar = (key) => {
+    const starred = user.starredWords || [];
+    updateUser({ starredWords: starred.includes(key) ? starred.filter((k) => k !== key) : [...starred, key] });
+  };
+  const practiseWords = (keys) => {
+    if (!keys.length) return;
+    startFlow("focus", null, { focusKeys: keys });
+  };
+  const startFlashcards = (entries) => {
+    const stats = user.drillStats || {};
+    // Unknown and learning words first, then a few known ones to keep them fresh.
+    const order = { new: 0, learning: 1, known: 2, mastered: 3 };
+    const deck = shuffle(entries).sort((a, b) => order[wordStatus(a, stats)] - order[wordStatus(b, stats)]).slice(0, SESSION_LENGTH).map((e) => e.key);
+    if (!deck.length) return;
+    startFlow("flashcards", null, { flashDeck: deck });
+  };
+  const deleteCustom = (id) => {
+    updateUser({ phrasebook: user.phrasebook.filter((x) => x.id !== id), starredWords: (user.starredWords || []).filter((k) => k !== `pb:${id}`) });
+  };
+
+  // Shareable milestone image (Web Share on phones, download elsewhere).
+  const shareMilestone = async (count) => {
+    try {
+      const c = document.createElement("canvas");
+      c.width = 1080;
+      c.height = 1080;
+      const g = c.getContext("2d");
+      const grad = g.createLinearGradient(0, 0, 1080, 1080);
+      grad.addColorStop(0, "#06111f");
+      grad.addColorStop(1, "#065f46");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 1080, 1080);
+      g.textAlign = "center";
+      g.fillStyle = "#a7f3d0";
+      g.font = "bold 54px Arial";
+      g.fillText("BALI BAHASA", 540, 200);
+      g.fillStyle = "#ffffff";
+      g.font = "bold 260px Arial";
+      g.fillText(String(count), 540, 560);
+      g.font = "bold 72px Arial";
+      g.fillText("words of Bahasa Indonesia", 540, 680);
+      g.fillStyle = "#fde68a";
+      g.font = "bold 56px Arial";
+      g.fillText(`🔥 ${user.dayStreak || 0}-day streak`, 540, 820);
+      g.fillStyle = "#94a3b8";
+      g.font = "40px Arial";
+      g.fillText(activeProfile, 540, 940);
+      const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
+      const file = new File([blob], "bali-bahasa-milestone.png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], text: `I know ${count} words of Bahasa Indonesia! 🇮🇩` });
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "bali-bahasa-milestone.png";
+        a.click();
+      }
+    } catch {
+      /* share cancelled */
+    }
   };
 
   /* ---------- small render helpers ---------- */
@@ -1255,10 +1623,12 @@ export default function App() {
     const isTyping = ["word-id-en", "word-en-id", "typing"].includes(current.type);
     const isBuilder = current.type === "builder";
     const isListening = current.type === "listening";
+    const isSpeak = current.type === "speak";
+    const isFlash = current.type === "flashcard";
     const answerIsBahasa = current.type === "typing" || current.type === "word-en-id";
     const audioText = isListening || current.type === "word-id-en" || current.type === "word-choice" ? current.prompt : current.type === "conversation" ? current.theySay : null;
     const showText = !isListening || textRevealed || answered;
-    const isSign = current.display === "sign" && (current.type === "word-choice" || current.type === "word-id-en");
+    const isSign = current.display === "sign" && (current.type === "word-choice" || current.type === "word-id-en" || isFlash);
     const inputPlaceholder = current.type === "word-id-en" ? "Type English meaning" : "Type Bahasa Indonesia";
     const builderIdx = user.builderAnswer.filter((i) => Number.isInteger(i) && i < currentTiles.length);
     const builderText = builderIdx.map((i) => currentTiles[i]).join(" ");
@@ -1288,7 +1658,8 @@ export default function App() {
         <div style={styles.row}>
           <button style={styles.button} onClick={exitTraining}>← Exit</button>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            {user.combo >= 3 ? <span style={styles.combo}>🔥 x{user.combo}</span> : null}
+            {doubleXpActive ? <span style={styles.combo}>⚡ 2x</span> : null}
+            {user.combo >= 3 ? <span style={styles.combo}>🔥 x{user.combo}{user.comboShields ? " 🛡️" : ""}</span> : null}
             <span style={styles.badge}>{inLevel ? `Level ${user.currentLevel}` : current.category}</span>
           </div>
         </div>
@@ -1298,6 +1669,15 @@ export default function App() {
           <span style={{ ...styles.muted, fontSize: 12 }}>{barLabel}</span>
           <span style={{ ...styles.muted, fontSize: 12 }}>🎯 {Math.min(dailyXp, dailyGoal)}/{dailyGoal} XP</span>
         </div>
+
+        {injectedKind ? (
+          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
+            {injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : "🔁 Quick review — this one was due today"}
+          </div>
+        ) : null}
+        {current.id === `word-choice-${wotd?.key}` || current.id === `word-id-en-${wotd?.key}` || current.id === `word-en-id-${wotd?.key}` ? (
+          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>⭐ Word of the day{user.wotdDoneDate === today ? " — bonus collected" : ` — +${WOTD_XP} XP bonus`}</div>
+        ) : null}
 
         <div style={{ ...styles.muted, marginTop: 14 }}>
           {current.instruction}
@@ -1318,9 +1698,43 @@ export default function App() {
               <h2 style={{ margin: "6px 0 0", fontSize: 21 }}>{current.prompt}</h2>
             )}
           </div>
+        ) : isSpeak ? (
+          <div style={{ ...styles.item, marginTop: 12, textAlign: "center" }}>
+            <h2 style={{ fontSize: 27, lineHeight: 1.15, margin: "6px 0 4px" }}>{current.prompt}</h2>
+            <div style={styles.muted}>{current.promptEng}</div>
+            <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => speak(current.prompt)}>{audioPlayed ? "🔊 Listen again" : "🔊 Listen"}</button>
+            {!answered ? (
+              <>
+                {voiceSupported ? (
+                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => submitAnswer(heard || " "))}>{recording ? "🎙️ Listening…" : "🎤 Tap and say it"}</button>
+                ) : null}
+                <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
+                {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
+              </>
+            ) : null}
+          </div>
+        ) : isFlash ? (
+          <div style={{ ...styles.item, marginTop: 12, textAlign: "center", minHeight: 170 }}>
+            {isSign ? <div style={{ ...styles.sign, ...(SIGN_COLORS[current.signColor] || SIGN_COLORS.white) }}>{current.prompt}</div> : <h2 style={{ fontSize: 34, margin: "18px 0 6px" }}>{current.prompt}</h2>}
+            <button style={{ ...styles.button, marginTop: 4 }} onClick={() => speak(current.prompt)}>🔊</button>
+            {textRevealed || answered ? (
+              <>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "#86efac", marginTop: 12 }}>{current.answers[0]}</div>
+                {current.note ? <div style={{ ...styles.muted, marginTop: 6 }}>{current.note}</div> : null}
+                {!answered ? (
+                  <div style={{ ...styles.grid2, marginTop: 14 }}>
+                    <button style={{ ...styles.button, ...styles.warn }} onClick={() => submitAnswer("", true)}>😅 Not yet</button>
+                    <button style={styles.primary} onClick={() => submitAnswer(current.answers[0])}>✅ Know it</button>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => setTextRevealed(true)}>Flip card</button>
+            )}
+          </div>
         ) : isListening ? (
           <div style={{ ...styles.item, marginTop: 12, textAlign: "center" }}>
-            <button style={{ ...styles.primary, width: "100%" }} onClick={() => speak(current.prompt)}>🔊 Play again</button>
+            <button style={{ ...styles.primary, width: "100%" }} onClick={() => speak(current.prompt)}>{audioPlayed ? "🔊 Play again" : "🔊 Play"}</button>
             {showText ? <h2 style={{ fontSize: 25, lineHeight: 1.15, margin: "14px 0 4px" }}>{current.prompt}</h2> : <button style={{ ...styles.button, marginTop: 10 }} onClick={() => setTextRevealed(true)}>Show text</button>}
           </div>
         ) : isSign ? (
@@ -1353,19 +1767,19 @@ export default function App() {
             </div>
             {!answered ? <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} disabled={!builderIdx.length} onClick={() => submitAnswer(builderText)}>Check Sentence</button> : null}
           </>
-        ) : (
+        ) : isSpeak || isFlash ? null : (
           <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
             {currentOptions.map((option) => <button key={option} style={optionStyle(option)} disabled={answered} onClick={() => submitAnswer(option)}>{option}</button>)}
             {audioText && !isListening ? <button style={styles.button} onClick={() => speak(audioText)}>🔊 Play Audio</button> : null}
           </div>
         )}
 
-        <div style={{ ...styles.grid2, marginTop: 12 }}>
-          <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>
+        <div style={{ ...(isSpeak || isFlash ? {} : styles.grid2), display: "grid", marginTop: 12, gap: 8 }}>
+          {isSpeak || isFlash ? null : <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>}
           <button style={answered ? { ...styles.button, ...styles.active } : styles.button} onClick={answered ? advance : nextDrill}>{answered ? "Next →" : "Skip"}</button>
         </div>
-        {!answered ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
-        {user.lastCorrectAnswer ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => speak(user.lastCorrectAnswer)}>🔊 Play Correct Answer</button> : null}
+        {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
+        {user.lastCorrectAnswer && !isSpeak && !isFlash ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => speak(user.lastCorrectAnswer)}>🔊 Play Correct Answer</button> : null}
         {renderFeedback()}
         {answered && current.breakdown?.length ? (
           <details style={{ marginTop: 12 }}>
@@ -1403,7 +1817,7 @@ export default function App() {
             <div style={{ marginTop: 4, color: "#d6deea" }}>{user.streakNotice.explanation}</div>
           </div>
         ) : null}
-        {atRisk ? <div style={styles.banner}><strong>🔥 Your {user.dayStreak}-day streak is at risk!</strong><div style={{ marginTop: 4 }}>{xpLeft} XP to go — about {Math.ceil(xpLeft / 14)} correct answers.</div></div> : null}
+        {atRisk ? <div style={styles.banner}><strong>🔥 Your {user.dayStreak}-day streak is at risk!</strong><div style={{ marginTop: 4 }}>{xpLeft} XP to go — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers.</div></div> : null}
 
         <div style={styles.hero}>
           <div style={{ ...styles.row, alignItems: "center" }}>
@@ -1435,6 +1849,44 @@ export default function App() {
           </button>
         </div>
 
+        {wotd ? (
+          <div style={styles.card}>
+            <div style={styles.row}>
+              <div style={styles.pill}>⭐ Word of the day</div>
+              {user.wotdDoneDate === today ? <span style={{ ...styles.muted, fontSize: 12 }}>Bonus collected ✓</span> : <span style={{ ...styles.muted, fontSize: 12 }}>+{WOTD_XP} XP bonus</span>}
+            </div>
+            <div style={{ ...styles.row, marginTop: 10 }}>
+              <div>
+                <div style={{ fontSize: 26, fontWeight: 900, color: "#86efac" }}>{wotd.idn}</div>
+                <div style={styles.muted}>{wotd.eng}</div>
+              </div>
+              <button style={{ ...styles.button, minWidth: 52 }} onClick={() => speak(wotd.idn)} aria-label="Hear it">🔊</button>
+            </div>
+            {wotd.note ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 13 }}>{wotd.note}</div> : null}
+            <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
+          </div>
+        ) : null}
+
+        {mission ? (
+          <div style={{ ...styles.card, ...(user.missionDoneDate === today ? { opacity: 0.75 } : {}) }}>
+            <div style={styles.row}>
+              <div style={styles.pill}>🌴 Today's real-world mission</div>
+              <span style={{ ...styles.muted, fontSize: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS}🪙</span>
+            </div>
+            <h3 style={{ margin: "10px 0 6px" }}>{mission.title}</h3>
+            <div style={styles.item}>
+              <div style={styles.row}>
+                <div><strong style={{ color: "#86efac" }}>{mission.idn}</strong><div style={styles.muted}>{mission.eng}</div></div>
+                <button style={{ ...styles.button, minWidth: 52 }} onClick={() => speak(mission.idn)} aria-label="Hear it">🔊</button>
+              </div>
+            </div>
+            {mission.tip ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>💡 {mission.tip}</div> : null}
+            {user.missionDoneDate === today
+              ? <div style={{ ...styles.good, marginTop: 12, textAlign: "center" }}>Done today — bagus! 🎉</div>
+              : <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={completeMission}>I did it ✅</button>}
+          </div>
+        ) : null}
+
         <div style={styles.card}>
           <div style={styles.pill}>{microLesson.title}</div>
           <p style={{ ...styles.text, marginTop: 10 }}>{microLesson.body}</p>
@@ -1453,11 +1905,11 @@ export default function App() {
         </div>
 
         <div style={styles.grid3}>
-          <div style={styles.stat}>📖<br /><strong>{wordsKnown}</strong><div style={styles.muted}>Words known</div></div>
+          <button style={{ ...styles.stat, color: "#fff", cursor: "pointer" }} onClick={() => updateUser({ activeTab: "words" })}>📖<br /><strong>{wordsKnown}</strong><div style={styles.muted}>Words known</div></button>
           <div style={styles.stat}>🪙<br /><strong>{user.coins}</strong><div style={styles.muted}>Coins</div></div>
-          <button style={{ ...styles.stat, color: "#fff", cursor: "pointer" }} onClick={buyFreeze} title={`Buy a streak freeze for ${STREAK_FREEZE_COST} coins`}>
-            🧊<br /><strong>{user.streakFreezes || 0}/{MAX_STREAK_FREEZES}</strong>
-            <div style={styles.muted}>{(user.streakFreezes || 0) >= MAX_STREAK_FREEZES ? "Freezes" : `Buy · ${STREAK_FREEZE_COST}🪙`}</div>
+          <button style={{ ...styles.stat, color: "#fff", cursor: "pointer" }} onClick={() => updateUser({ activeTab: "profile" })} title="Open the coin shop">
+            🛍️<br /><strong>Shop</strong>
+            <div style={styles.muted}>🧊 {user.streakFreezes || 0} · 🛡️ {user.comboShields || 0}</div>
           </button>
         </div>
       </>
@@ -1538,6 +1990,8 @@ export default function App() {
           <button style={styles.button} onClick={() => startFlow("topic-builder")}>Builder</button>
           <button style={styles.button} onClick={() => startFlow("topic-listening")}>Listening</button>
           <button style={styles.button} onClick={() => startFlow("topic-choice")}>Multiple Choice</button>
+          <button style={styles.button} onClick={() => startFlow("topic-flash")}>🃏 Flashcards</button>
+          <button style={styles.button} onClick={() => startFlow("topic-speak")}>🗣️ Speaking</button>
         </div>
         {renderFeedback()}
       </div>
@@ -1555,36 +2009,201 @@ export default function App() {
     </>
   );
 
-  const renderPhrasebook = () => (
-    <>
-      <div style={styles.card}>
-        <h2>My Phrasebook</h2>
-        <p style={styles.text}>Add real phrases you hear, then train them.</p>
-        <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
-          <input style={styles.input} value={draftPhrase.idn} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, idn: e.target.value })} placeholder="Bahasa: Bisa datang sekarang?" />
-          <input style={styles.input} value={draftPhrase.eng} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, eng: e.target.value })} placeholder="English: Can you come now?" />
-          <textarea style={styles.textarea} value={draftPhrase.note} onChange={(e) => setDraftPhrase({ ...draftPhrase, note: e.target.value })} placeholder="Note or context" />
-          <button style={styles.primary} onClick={addPhrase}>Add to Training</button>
-          <button style={styles.button} onClick={() => startFlow("phrasebook")}>Train My Phrases</button>
-        </div>
-        {renderFeedback()}
-      </div>
-      <div style={styles.card}>
-        <h3>Saved</h3>
-        {user.phrasebook.length ? user.phrasebook.map((p) => (
-          <div key={p.id} style={{ ...styles.item, marginTop: 8 }}>
-            <strong style={{ color: "#86efac" }}>{p.idn}</strong>
-            <div>{p.eng}</div>
-            {p.note ? <div style={styles.muted}>{p.note}</div> : null}
-            <div style={{ ...styles.row, marginTop: 8 }}>
-              <button style={styles.button} onClick={() => speak(p.idn)}>🔊</button>
-              <button style={styles.button} onClick={() => updateUser({ phrasebook: user.phrasebook.filter((x) => x.id !== p.id) })}>Delete</button>
+  // Example phrases that use a word (whole-word match).
+  const examplesFor = (idn) => {
+    const target = normalize(idn);
+    if (!target) return [];
+    const re = new RegExp(`(^| )${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`);
+    return allPhrases.filter((p) => !p.ageGate && normalize(p.idn) !== target && re.test(normalize(p.idn))).slice(0, 3);
+  };
+
+  const renderWords = () => {
+    const stats = user.drillStats || {};
+    const starred = new Set(user.starredWords || []);
+    const q = normalize(wordQuery);
+    const withStatus = bankEntries.map((e) => ({ ...e, status: wordStatus(e, stats) }));
+    // Topic + search narrow the list first; the status chips then count and filter within that.
+    const scoped = withStatus.filter((e) => {
+      if (wordTopic === "mine" && !e.custom) return false;
+      if (wordTopic !== "all" && wordTopic !== "mine" && e.topicId !== wordTopic) return false;
+      if (q && !normalize(e.idn).includes(q) && !normalize(e.eng).includes(q)) return false;
+      return true;
+    });
+    const filtered = scoped.filter((e) => {
+      if (wordFilter === "starred" && !starred.has(e.key)) return false;
+      if (["new", "learning", "known", "mastered"].includes(wordFilter) && e.status !== wordFilter) return false;
+      return true;
+    });
+    const counts = scoped.reduce((acc, e) => ({ ...acc, [e.status]: (acc[e.status] || 0) + 1 }), {});
+    const allCounts = withStatus.reduce((acc, e) => ({ ...acc, [e.status]: (acc[e.status] || 0) + 1 }), {});
+    const nextMilestone = WORD_MILESTONES.find((m) => m > wordsKnown) || null;
+    const prevMilestone = [...WORD_MILESTONES].reverse().find((m) => m <= wordsKnown) || 0;
+    const chip = (id, label) => (
+      <button key={id} style={{ ...styles.button, minHeight: 34, padding: "0 10px", fontSize: 12, ...(wordFilter === id ? styles.active : {}) }} onClick={() => { setWordFilter(id); setWordLimit(40); }}>{label}</button>
+    );
+    return (
+      <>
+        <div style={styles.hero}>
+          <div style={styles.row}>
+            <div>
+              <div style={styles.pill}>📖 Your word bank</div>
+              <h1 style={{ ...styles.title, fontSize: 40, margin: "10px 0 0" }}>{wordsKnown}</h1>
+              <div style={styles.muted}>words known · {allCounts.mastered || 0} mastered</div>
+            </div>
+            <div style={{ textAlign: "right", ...styles.muted, fontSize: 13 }}>
+              {nextMilestone ? <>Next milestone<br /><strong style={{ color: "#fff", fontSize: 20 }}>{nextMilestone}</strong></> : "All milestones done 🏆"}
             </div>
           </div>
-        )) : <div style={styles.muted}>No saved phrases yet.</div>}
-      </div>
-    </>
+          {nextMilestone ? <div style={{ ...styles.progress, marginTop: 12 }}><div style={progressFill(((wordsKnown - prevMilestone) / (nextMilestone - prevMilestone)) * 100)} /></div> : null}
+          <div style={{ ...styles.grid2, marginTop: 14 }}>
+            <button style={{ ...styles.button, opacity: starred.size ? 1 : 0.5 }} disabled={!starred.size} onClick={() => practiseWords([...starred])}>⭐ Practise starred ({starred.size})</button>
+            <button style={styles.primary} onClick={() => startFlashcards(filtered.filter((e) => !e.recogniseOnly || e.display === "sign"))}>🃏 Flashcards</button>
+          </div>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>Flashcards use the words in your current filter, unknown words first.</div>
+        </div>
+
+        <div style={styles.card}>
+          <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
+            <h3 style={{ margin: 0 }}>➕ Add a word you heard</h3>
+            <span style={styles.muted}>{showAddWord ? "▲" : customEntries.length ? `${customEntries.length} saved ▼` : "▼"}</span>
+          </button>
+          {showAddWord ? (
+          <>
+          <p style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>Words from real conversations stick best. They're practised both ways and come back for review.</p>
+          <div style={{ display: "grid", gap: 8 }}>
+            <input style={styles.input} value={draftPhrase.idn} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, idn: e.target.value })} placeholder="Bahasa: Bisa antar anak ke sekolah?" />
+            <input style={styles.input} value={draftPhrase.eng} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, eng: e.target.value })} placeholder="English: Can you take the kids to school?" />
+            <input style={styles.input} value={draftPhrase.note} onChange={(e) => setDraftPhrase({ ...draftPhrase, note: e.target.value })} placeholder="Note (optional): who said it, where" />
+            <button style={styles.primary} onClick={addPhrase}>Add to my words</button>
+          </div>
+          </>
+          ) : null}
+          {customEntries.length ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => practiseWords(customEntries.map((e) => e.key))}>Practise my words ({customEntries.length})</button> : null}
+          {user.activeTab === "words" ? renderFeedback() : null}
+        </div>
+
+        <div style={styles.card}>
+          <input style={styles.input} value={wordQuery} onChange={(e) => { setWordQuery(e.target.value); setWordLimit(40); }} placeholder="🔍 Search Bahasa or English" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          <select style={{ ...styles.input, marginTop: 8 }} value={wordTopic} onChange={(e) => { setWordTopic(e.target.value); setWordLimit(40); }} aria-label="Topic">
+            <option value="all">All topics</option>
+            <option value="mine">My words ({customEntries.length})</option>
+            {allTopics.filter((t) => (t.coreWords || []).length).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+            {chip("all", `All ${scoped.length}`)}
+            {chip("starred", `⭐ ${scoped.filter((e) => starred.has(e.key)).length}`)}
+            {chip("new", `New ${counts.new || 0}`)}
+            {chip("learning", `Learning ${counts.learning || 0}`)}
+            {chip("known", `Known ${counts.known || 0}`)}
+            {chip("mastered", `Mastered ${counts.mastered || 0}`)}
+          </div>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 10 }}>{filtered.length} word{filtered.length === 1 ? "" : "s"}</div>
+          <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+            {filtered.slice(0, wordLimit).map((e) => {
+              const open = openWord === e.key;
+              const st = WORD_STATUS[e.status];
+              return (
+                <div key={e.key} style={{ ...styles.item, padding: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 12 }}>
+                    <button style={{ flex: 1, textAlign: "left", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setOpenWord(open ? "" : e.key)} aria-expanded={open}>
+                      <strong style={{ color: "#86efac", fontSize: 16 }}>{e.idn}</strong>
+                      {e.custom ? <span style={styles.smallBadge}>mine</span> : null}
+                      <div style={{ ...styles.muted, fontSize: 14 }}>{e.eng}</div>
+                    </button>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: st.color, border: `1px solid ${st.color}55`, borderRadius: 999, padding: "3px 8px" }}>{st.label}</span>
+                    <button style={{ ...styles.button, minHeight: 38, minWidth: 40, padding: 0, ...(starred.has(e.key) ? styles.warn : {}) }} onClick={() => toggleStar(e.key)} aria-label={starred.has(e.key) ? "Unstar" : "Star"}>{starred.has(e.key) ? "★" : "☆"}</button>
+                  </div>
+                  {open ? (
+                    <div style={{ padding: "0 12px 12px", borderTop: "1px solid rgba(255,255,255,.08)" }}>
+                      {e.note ? <div style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>{e.note}</div> : null}
+                      <div style={{ ...styles.muted, marginTop: 8, fontSize: 12 }}>{e.custom ? "Added by you" : e.category}</div>
+                      {(() => {
+                        const ex = e.custom ? [] : examplesFor(e.idn);
+                        return ex.length ? (
+                          <div style={{ marginTop: 10 }}>
+                            <div style={{ ...styles.muted, fontSize: 12 }}>Used in:</div>
+                            {ex.map((p) => <div key={itemKey(p)} style={{ marginTop: 4, fontSize: 14 }}><strong>{p.idn}</strong> <span style={styles.muted}>— {p.eng}</span></div>)}
+                          </div>
+                        ) : null;
+                      })()}
+                      <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                        <button style={styles.button} onClick={() => speak(e.idn)}>🔊 Hear it</button>
+                        <button style={{ ...styles.button, flex: 1, ...styles.active }} onClick={() => practiseWords([e.key])}>Practise this word</button>
+                        {e.custom ? <button style={{ ...styles.button, ...styles.warn }} onClick={() => deleteCustom(e.id)}>Delete</button> : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {filtered.length > wordLimit ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => setWordLimit(wordLimit + 60)}>Show more ({filtered.length - wordLimit} left)</button> : null}
+          {!filtered.length ? <div style={{ ...styles.muted, marginTop: 10 }}>No words match. Try another filter.</div> : null}
+        </div>
+      </>
+    );
+  };
+
+  const confetti = (
+    <div aria-hidden="true" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 30 }}>
+      <style>{"@keyframes bbFall{0%{transform:translateY(-12vh) rotate(0deg);opacity:1}100%{transform:translateY(112vh) rotate(600deg);opacity:.9}}"}</style>
+      {Array.from({ length: 36 }, (_, i) => (
+        <span key={i} style={{ position: "absolute", top: 0, left: `${(i * 37) % 100}%`, fontSize: 18 + ((i * 7) % 14), animation: `bbFall ${2.4 + ((i * 13) % 20) / 10}s linear ${((i * 11) % 15) / 10}s 2 both` }}>
+          {["🎉", "✨", "🌺", "🔥", "⭐", "🥥"][i % 6]}
+        </span>
+      ))}
+    </div>
   );
+
+  const renderCelebrate = () => {
+    const c = (user.celebrations || [])[0];
+    if (!c) return renderLearn();
+    return (
+      <div style={{ ...styles.card, textAlign: "center", padding: 24 }}>
+        {confetti}
+        {c.type === "goal" ? (
+          <>
+            <div style={{ fontSize: 64 }}>🎯</div>
+            <h1 style={{ margin: "8px 0" }}>Daily goal reached!</h1>
+            <div style={{ display: "flex", justifyContent: "center", gap: 24, margin: "16px 0" }}>
+              {renderRing(dailyXp, dailyGoal, 96)}
+              <div style={{ textAlign: "center" }}><div style={{ fontSize: 44 }}>🔥</div><div style={{ fontWeight: 900, fontSize: 28 }}>{c.streak}</div><div style={styles.muted}>day streak</div></div>
+            </div>
+            <div style={styles.good}>+{c.coins} 🪙 goal bonus</div>
+            <p style={{ ...styles.text, marginTop: 12 }}>{c.streak >= 7 ? "A whole week or more — luar biasa (amazing)!" : c.streak >= 3 ? "You're building a real habit. Keep it going tomorrow!" : "Come back tomorrow to grow your streak."}</p>
+          </>
+        ) : c.type === "words" ? (
+          <>
+            <div style={{ fontSize: 64 }}>📖</div>
+            <h1 style={{ margin: "8px 0" }}>{c.count} words!</h1>
+            <p style={styles.text}>You now know {c.count} words of Bahasa Indonesia. That's a real milestone.</p>
+            <button style={{ ...styles.button, width: "100%", marginTop: 14 }} onClick={() => shareMilestone(c.count)}>📤 Share your milestone</button>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: 64 }}>🌴</div>
+            <h1 style={{ margin: "8px 0" }}>Mission complete!</h1>
+            <p style={styles.text}>{c.title}</p>
+            <div style={{ ...styles.good, marginTop: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS} 🪙</div>
+            <p style={{ ...styles.text, marginTop: 12 }}>Real conversations are where Bahasa sticks. Bagus!</p>
+          </>
+        )}
+        <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={dismissCelebration}>{(user.celebrations || []).length > 1 ? "Next" : "Continue"}</button>
+      </div>
+    );
+  };
+
+  const weeklyRace = () => {
+    const d = parseKey(today);
+    const monday = addDays(-((d.getDay() + 6) % 7), today);
+    return Object.entries(profiles)
+      .map(([name, p]) => ({
+        name,
+        streak: p?.dayStreak || 0,
+        xp: Object.entries(p?.history || {}).filter(([k]) => k >= monday && k <= today).reduce((sum, [, v]) => sum + (v || 0), 0)
+      }))
+      .sort((a, b) => b.xp - a.xp);
+  };
 
   const renderProfile = () => {
     const rankLevel = user.completedLevels?.length || 0;
@@ -1608,14 +2227,47 @@ export default function App() {
           <h3>Daily goal</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8 }}>
             {DAILY_GOAL_OPTIONS.map((g) => (
-              <button key={g} style={{ ...styles.button, ...(dailyGoal === g ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: g })}>{g} XP</button>
+              <button key={g} style={{ ...styles.button, ...(dailyGoal === g ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: g })}>{GOAL_LABELS[g]}<div style={{ fontSize: 11, opacity: 0.7 }}>{g} XP</div></button>
             ))}
           </div>
-          <p style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>About {Math.ceil(dailyGoal / 14)} correct answers a day. Hitting it keeps your streak alive.</p>
-          <button style={{ ...styles.button, width: "100%", marginTop: 6 }} disabled={(user.streakFreezes || 0) >= MAX_STREAK_FREEZES || user.coins < STREAK_FREEZE_COST} onClick={buyFreeze}>
-            🧊 Buy streak freeze ({STREAK_FREEZE_COST} 🪙) · own {user.streakFreezes || 0}/{MAX_STREAK_FREEZES}
-          </button>
+          <p style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>{GOAL_LABELS[dailyGoal] || "Custom"}: about {Math.ceil(dailyGoal / AVG_XP_PER_ANSWER)} correct answers a day (≈{Math.round(dailyGoal / AVG_XP_PER_ANSWER / 2)} min). Hitting it keeps your streak alive.</p>
         </div>
+
+        <div style={styles.card}>
+          <div style={styles.row}><h3 style={{ margin: 0 }}>🛍️ Coin shop</h3><span style={styles.pill}>🪙 {user.coins}</span></div>
+          <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+            {[
+              { icon: "🧊", name: "Streak freeze", desc: `Protects your streak for one missed day. Own ${user.streakFreezes || 0}/${MAX_STREAK_FREEZES}.`, cost: STREAK_FREEZE_COST, disabled: (user.streakFreezes || 0) >= MAX_STREAK_FREEZES, onBuy: buyFreeze },
+              { icon: "⚡", name: `Double XP · ${DOUBLE_XP_MINUTES} min`, desc: doubleXpActive ? `Active — ${Math.max(1, Math.ceil((user.doubleXpUntil - nowMs) / 60000))} min left. Buying adds more time.` : "Every answer earns twice the XP. Great before a long session.", cost: DOUBLE_XP_COST, disabled: false, onBuy: buyDoubleXp },
+              { icon: "🛡️", name: "Combo shield", desc: `Saves a combo of 3+ from one mistake. Own ${user.comboShields || 0}/${MAX_COMBO_SHIELDS}.`, cost: COMBO_SHIELD_COST, disabled: (user.comboShields || 0) >= MAX_COMBO_SHIELDS, onBuy: buyShield }
+            ].map((item) => (
+              <div key={item.name} style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
+                <div style={{ fontSize: 26 }}>{item.icon}</div>
+                <div style={{ flex: 1 }}><strong>{item.name}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{item.desc}</div></div>
+                <button style={{ ...styles.button, minWidth: 74, opacity: item.disabled || user.coins < item.cost ? 0.45 : 1 }} disabled={item.disabled || user.coins < item.cost} onClick={item.onBuy}>{item.cost} 🪙</button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {Object.keys(profiles).length > 1 ? (
+          <div style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>🏁 This week's race</h3>
+            <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>XP earned since Monday. Resets every week.</p>
+            {weeklyRace().map((r, i) => (
+              <div key={r.name} style={{ ...styles.item, marginTop: 8, display: "flex", alignItems: "center", gap: 10, ...(r.name === activeProfile ? styles.active : {}) }}>
+                <div style={{ fontSize: 22, width: 30 }}>{["🥇", "🥈", "🥉"][i] || `${i + 1}.`}</div>
+                <div style={{ flex: 1 }}><strong>{r.name}</strong><div style={{ ...styles.muted, fontSize: 12 }}>🔥 {r.streak}-day streak</div></div>
+                <strong>{r.xp} XP</strong>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>🏁 Weekly race</h3>
+            <p style={{ ...styles.muted, margin: 0, fontSize: 13 }}>Add a second learner under Switch Profile to race each other on XP every week.</p>
+          </div>
+        )}
 
         <div style={styles.card}>
           <h3 style={{ marginTop: 0 }}>Settings</h3>
@@ -1638,7 +2290,7 @@ export default function App() {
   const renderBottomNav = () => (
     <div style={styles.bottomNav}>
       <div style={styles.navInner}>
-        {[["learn", "🏠", "Learn"], ["topics", "📚", "Topics"], ["phrasebook", "⭐", "Phrases"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => (
+        {[["learn", "🏠", "Learn"], ["words", "📖", "Words"], ["topics", "📚", "Topics"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => (
           <button key={tab} style={{ ...styles.navBtn, ...(user.activeTab === tab ? styles.navActive : {}) }} onClick={() => updateUser({ activeTab: tab, feedback: null })}>
             <div style={{ fontSize: 20 }}>{icon}</div>{label}
           </button>
@@ -1702,7 +2354,7 @@ export default function App() {
             <h3>Pick a daily goal</h3>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8 }}>
               {DAILY_GOAL_OPTIONS.map((g) => (
-                <button key={g} style={{ ...styles.button, ...(dailyGoal === g ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: g })}>{g} XP</button>
+                <button key={g} style={{ ...styles.button, ...(dailyGoal === g ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: g })}>{GOAL_LABELS[g]}<div style={{ fontSize: 11, opacity: 0.7 }}>{g} XP</div></button>
               ))}
             </div>
             <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={() => updateUser({ started: true })}>Start</button>
@@ -1719,10 +2371,11 @@ export default function App() {
       : tab === "level-complete" ? renderLevelComplete()
         : tab === "session-summary" ? renderSessionSummary()
           : tab === "topics" ? renderTopics()
-            : tab === "phrasebook" ? renderPhrasebook()
+            : tab === "words" || tab === "phrasebook" ? renderWords()
+            : tab === "celebrate" ? renderCelebrate()
               : tab === "profile" ? renderProfile()
                 : renderLearn();
-  const focus = tab === "train" || tab === "level-complete" || tab === "session-summary";
+  const focus = tab === "train" || tab === "level-complete" || tab === "session-summary" || tab === "celebrate";
 
   return (
     <div style={focus ? styles.focusPage : styles.page}>
