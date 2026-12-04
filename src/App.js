@@ -5,13 +5,13 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "2.9.4";
-const APP_VERSION_LABEL = "Version 2.9 — Role-play, Backup & Reminders";
+const APP_VERSION = "3.0.0";
+const APP_VERSION_LABEL = "Version 3.0 — Simpler Home";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v24", "bali-bahasa-profiles-v23", "bali-bahasa-profiles-v22", "bali-bahasa-profiles-v21", "bali-bahasa-profiles-v2"];
 
-const CORRECT_DELAY_MS = 1400;
+const CORRECT_DELAY_MS = 2500; // time to read the answer card; tap anywhere to move on sooner
 const SESSION_LENGTH = 12;
 const TEST_LENGTH = 12;
 const TEST_PASS_RATE = 0.75;
@@ -48,7 +48,7 @@ const SLOW_RATE = 0.65;
 const NORMAL_RATE = 0.92;
 const SUPPORT_WINDOW = 10; // look at the last 10 answers…
 const SUPPORT_THRESHOLD = 0.6; // …and switch on free hints below 60% correct
-const SECONDS_PER_ANSWER = 9; // for the "minutes practised" estimate
+const SECONDS_PER_ANSWER = 15; // realistic time per question, incl. reading the answer
 const PLACEMENT_LEVELS = 3; // the placement test can skip up to Level 3
 const PLACEMENT_PER_LEVEL = 5;
 const PLACEMENT_PASS = 4; // 4 of 5 per level to skip it
@@ -889,6 +889,14 @@ const VOICE_HELP = {
   "no-start": "The mic didn't start. Close other apps using the mic and try again."
 };
 
+// The Bahasa and English for any drill, from its "idn = eng" explanation line.
+export function answerPair(drill) {
+  const first = String(drill?.explanation || "").split("\n")[0];
+  const i = first.indexOf(" = ");
+  if (i < 0) return { idn: drill?.answers?.[0] || "", eng: "", line: "" };
+  return { idn: first.slice(0, i), eng: first.slice(i + 3), line: first };
+}
+
 export function testNeeded(fails = 0) {
   return Math.max(TEST_MIN_PASS, Math.ceil(TEST_LENGTH * TEST_PASS_RATE) - fails);
 }
@@ -1006,7 +1014,8 @@ export default function App() {
   const [initial] = useState(loadSaved);
   const [profiles, setProfiles] = useState(() => initial?.profiles || { Tony: blankUser() });
   const [activeProfile, setActiveProfile] = useState(() => initial?.activeProfile || "Tony");
-  const [showProfileManager, setShowProfileManager] = useState(() => initial?.showProfileManager ?? true);
+  // Open straight into the last learner; "Switch learner" is on Home (and in Profile).
+  const [showProfileManager, setShowProfileManager] = useState(false);
   const [newProfileName, setNewProfileName] = useState("");
   const [profileMessage, setProfileMessage] = useState("");
   const [draftInput, setDraftInput] = useState("");
@@ -1027,6 +1036,10 @@ export default function App() {
   const [hintShown, setHintShown] = useState(false);
   const [rp, setRp] = useState(null); // role-play session (local, not saved)
   const [backupMessage, setBackupMessage] = useState("");
+  const [welcomeName, setWelcomeName] = useState("");
+  const [practiceOpen, setPracticeOpen] = useState(false);
+  const [practiceInput, setPracticeInput] = useState("");
+  const [practiceResult, setPracticeResult] = useState(null);
   const importRef = useRef(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -1036,6 +1049,7 @@ export default function App() {
   const voiceRef = useRef(null);
   const voiceEnvRef = useRef({ supported: false, ios: false, standalone: false, reason: "" });
   const voiceWatchdogRef = useRef(null);
+  const enVoiceRef = useRef(null);
   const latest = useRef({}); // always-fresh handlers for delayed callbacks
 
   const user = { ...blankUser(), ...(profiles[activeProfile] || {}) };
@@ -1074,6 +1088,9 @@ export default function App() {
       const pickVoice = () => {
         const voices = window.speechSynthesis.getVoices();
         voiceRef.current = voices.find((v) => v.lang === "id-ID") || voices.find((v) => v.lang?.toLowerCase().startsWith("id")) || null;
+        // English words get an English voice — Australian first.
+        const en = (code) => voices.find((v) => v.lang?.replace("_", "-").toLowerCase() === code);
+        enVoiceRef.current = en("en-au") || en("en-gb") || en("en-us") || voices.find((v) => v.lang?.toLowerCase().startsWith("en")) || null;
       };
       pickVoice();
       window.speechSynthesis.onvoiceschanged = pickVoice;
@@ -1103,6 +1120,9 @@ export default function App() {
     setVoiceMessage("");
     setAudioPlayed(false);
     setHintShown(false);
+    setPracticeOpen(false);
+    setPracticeInput("");
+    setPracticeResult(null);
   }, [user.currentDrillId, drillNonce, activeProfile]);
 
   /* ---------- content ---------- */
@@ -1187,6 +1207,13 @@ export default function App() {
   const recent = (user.recentResults || []).slice(-SUPPORT_WINDOW);
   const supportMode = recent.length >= 8 && recent.filter(Boolean).length / recent.length < SUPPORT_THRESHOLD;
   const themeBg = (THEMES[user.theme] || THEMES.night).bg;
+
+  // Streak notices show as a small banner that clears itself.
+  useEffect(() => {
+    if (!user.streakNotice) return undefined;
+    const t = setTimeout(() => updateUser({ streakNotice: null }), 7000);
+    return () => clearTimeout(t);
+  }, [user.streakNotice?.text, activeProfile]);
 
   // In-app reminder: if the app is open (even in a background tab) at reminder time and today's goal isn't done.
   useEffect(() => {
@@ -1349,12 +1376,18 @@ export default function App() {
   const buzz = (pattern) => {
     try { if (!user.muted && navigator.vibrate) navigator.vibrate(pattern); } catch { /* ignore */ }
   };
-  const speak = (text, rate = NORMAL_RATE) => {
+  // lang: "id" (default) or "en" — English is read with an English voice and accent.
+  const speak = (text, rate = NORMAL_RATE, lang = "id") => {
     if (!("speechSynthesis" in window) || !text) return;
-    setAudioPlayed(true);
+    if (lang === "id") setAudioPlayed(true);
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "id-ID";
-    if (voiceRef.current) utterance.voice = voiceRef.current;
+    const voice = lang === "en" ? enVoiceRef.current : voiceRef.current;
+    utterance.lang = lang === "en" ? voice?.lang || "en-AU" : "id-ID";
+    try {
+      if (voice) utterance.voice = voice;
+    } catch {
+      /* fall back to the lang setting */
+    }
     utterance.rate = rate;
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
@@ -1421,8 +1454,12 @@ export default function App() {
       if (d) return { drill: d, kind: "speak" };
     }
     if (st !== "test" && n % REVIEW_EVERY === 0) {
-      const d = pickFrom(dueItems.filter((x) => x.topicId !== "phrasebook"));
+      const d = pickFrom(dueItems.filter((x) => x.topicId !== "phrasebook" && x.type !== "speak"));
       if (d) return { drill: d, kind: "review" };
+    }
+    if (st !== "test" && n % 7 === 0) {
+      const d = pickFrom(weakItems.filter((x) => x.type !== "speak"));
+      if (d) return { drill: d, kind: "weak" };
     }
     return null;
   };
@@ -1682,6 +1719,26 @@ export default function App() {
     updateUser(pending ? { activeTab: "celebrate", celebrateReturn: "learn" } : { activeTab: "topics" });
   };
 
+  // First run: use the name typed on the welcome screen for this profile.
+  const applyWelcomeName = () => {
+    const n = welcomeName.trim();
+    if (!n || n === activeProfile || profiles[n]) return;
+    const old = activeProfile;
+    setProfiles((prev) => {
+      const { [old]: moving, ...rest } = prev;
+      return { ...rest, [n]: moving };
+    });
+    setActiveProfile(n);
+  };
+  const startFromBeginning = () => {
+    startFlow("level", "word-choice", { started: true });
+    applyWelcomeName();
+  };
+  const startPlacementFromWelcome = () => {
+    startPlacement();
+    applyWelcomeName();
+  };
+
   const dismissingRef = useRef(false);
   const dismissCelebration = () => {
     if (dismissingRef.current) return; // a fast double-tap must not skip a question
@@ -1844,7 +1901,7 @@ export default function App() {
       });
       playSound(daily.goalHit ? "level-up" : "correct");
       buzz(daily.goalHit ? [40, 30, 40, 30, 80] : 25);
-      if (user.autoPlayAnswer) speak(current.answers[0]);
+      if (user.autoPlayAnswer) speak(answerPair(current).idn);
       setDraftInput("");
       // Speaking results (score bar + coloured words) stay up until Next is tapped; everything else moves on automatically.
       if (!isSpeak) timerRef.current = setTimeout(() => latest.current.advance(), CORRECT_DELAY_MS);
@@ -2087,12 +2144,37 @@ export default function App() {
     );
   };
 
-  const renderFeedback = (fb = user.feedback) =>
+  // Shown after every answer: the Bahasa (big) and the English, each with its own voice.
+  const renderAnswerCard = (drill) => {
+    const pair = answerPair(drill);
+    if (!pair.idn) return null;
+    return (
+      <div style={{ ...styles.item, marginTop: 14, borderColor: "rgba(134,239,172,.35)" }} aria-label="Answer">
+        <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800 }}>ANSWER</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+          <div style={{ flex: 1, fontSize: 24, fontWeight: 900, color: "#86efac", lineHeight: 1.2 }}>{pair.idn}</div>
+          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn)} aria-label="Hear the Bahasa">🔊</button>
+          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn, SLOW_RATE)} aria-label="Hear the Bahasa slowly">🐢</button>
+        </div>
+        {pair.eng ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+            <div style={{ flex: 1, fontSize: 16, color: "#e2e8f0" }}>{pair.eng}</div>
+            <button style={{ ...styles.button, minWidth: 44, minHeight: 36, padding: 0, fontSize: 12 }} onClick={() => speak(pair.eng.replace(/\s*\([^)]*\)/g, ""), NORMAL_RATE, "en")} aria-label="Hear the English">🔊 EN</button>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderFeedback = (fb = user.feedback, hideLines = []) =>
     fb ? (
       <div style={{ marginTop: 14, ...(fb.ok ? styles.good : styles.bad) }}>
         <strong>{fb.text}</strong>
         {fb.speech ? renderSpeechScore(fb.speech.score, fb.speech.words) : null}
-        {fb.explanation ? <div style={{ marginTop: 6, color: "#d6deea", lineHeight: 1.45 }}>{fb.explanation}</div> : null}
+        {(() => {
+          const text = String(fb.explanation || "").split("\n").filter((l) => l && !hideLines.includes(l) && !(hideLines.length && l.startsWith("Correct: "))).join("\n");
+          return text ? <div style={{ marginTop: 6, color: "#d6deea", lineHeight: 1.45 }}>{text}</div> : null;
+        })()}
       </div>
     ) : null;
 
@@ -2186,8 +2268,14 @@ export default function App() {
       return { ...styles.choice, opacity: 0.6 };
     };
 
+    const tapToContinue = (e) => {
+      if (!answered || !fb?.ok || isSpeak || !timerRef.current) return;
+      if (e.target.closest && e.target.closest("button,input,textarea,select,summary,details,a")) return;
+      advance();
+    };
+
     return (
-      <div style={styles.card}>
+      <div style={styles.card} onClick={tapToContinue}>
         <div style={styles.row}>
           <button style={styles.button} onClick={exitTraining}>← Exit</button>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -2205,7 +2293,7 @@ export default function App() {
 
         {injectedKind ? (
           <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
-            {injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : "🔁 Quick review — this one was due today"}
+            {injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
           </div>
         ) : null}
         {supportMode && !answered ? (
@@ -2296,7 +2384,26 @@ export default function App() {
           <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>
         )}
 
-        {isTyping ? (
+        {isTyping && answered ? renderAnswerCard(current) : null}
+        {isTyping && answered ? (
+          !fb.ok ? (
+            practiceOpen ? (
+              <div style={{ ...styles.item, marginTop: 4 }}>
+                <div style={{ ...styles.muted, fontSize: 13, marginBottom: 6 }}>✍️ Type it out once — it helps it stick (not scored)</div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input style={styles.input} value={practiceInput} autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Type the answer" aria-label="Practise typing the answer"
+                    onChange={(e) => { setPracticeInput(e.target.value); setPracticeResult(null); }}
+                    onKeyDown={(e) => { if (e.key !== "Enter") return; if (practiceResult) advance(); else setPracticeResult(checkAnswer(practiceInput, current.answers).ok); }} />
+                  <button style={{ ...styles.button, minWidth: 70 }} onClick={() => setPracticeResult(checkAnswer(practiceInput, current.answers).ok)}>Check</button>
+                </div>
+                {practiceResult === true ? <div style={{ color: "#86efac", marginTop: 8, fontWeight: 800 }}>✓ Got it — that's the one.</div> : null}
+                {practiceResult === false ? <div style={{ color: "#fda4af", marginTop: 8 }}>Not quite — {diffHint(practiceInput, current.answers[0])}</div> : null}
+              </div>
+            ) : (
+              <button style={{ ...styles.button, width: "100%", marginTop: 4 }} onClick={() => setPracticeOpen(true)}>✍️ Practise typing it</button>
+            )
+          ) : null
+        ) : isTyping ? (
           <>
             <div style={{ display: "flex", gap: 8 }}>
               <input style={styles.input} value={draftInput} readOnly={answered} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftInput(e.target.value)} onKeyDown={onEnter} placeholder={inputPlaceholder} />
@@ -2351,8 +2458,9 @@ export default function App() {
           <button style={answered ? { ...styles.button, ...styles.active } : styles.button} onClick={answered ? advance : nextDrill}>{answered ? "Next →" : "Skip"}</button>
         </div>
         {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
-        {user.lastCorrectAnswer && !isSpeak && !isFlash ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => speak(user.lastCorrectAnswer)}>🔊 Play Correct Answer</button> : null}
-        {renderFeedback()}
+        {answered && !isTyping ? renderAnswerCard(current) : null}
+        {renderFeedback(user.feedback, answered ? [answerPair(current).line] : [])}
+        {answered && fb.ok && !isSpeak ? <div style={{ ...styles.muted, textAlign: "center", fontSize: 12, marginTop: 8 }}>Tap anywhere to continue</div> : null}
         {answered && current.breakdown?.length ? (
           <details style={{ marginTop: 12 }}>
             <summary style={{ color: "#86efac", fontWeight: 800 }}>Breakdown</summary>
@@ -2363,137 +2471,94 @@ export default function App() {
     );
   };
 
-  const microLesson = (() => {
-    const st = user.learningStage;
-    if (st === "word-choice" || st === "word-typing") return { title: "Words First", body: "Recognise the words before you use them in phrases. This makes speaking feel easier." };
-    if (st === "phrases") return { title: "Pattern Practice", body: "Now use your words inside short, useful Bali phrases." };
-    if (st === "conversation") return { title: "Real Replies", body: "Now choose replies that fit a real situation." };
-    if (st === "test") return { title: "Level Test", body: `${TEST_LENGTH} mixed questions. Get ${testNeeded(user.levelProgress?.[user.currentLevel]?.testFails || 0)} right to unlock the next level.` };
-    if (st === "mastered") return { title: "All Levels Complete", body: "You've finished the path. Keep your streak going with reviews and topic practice." };
-    return { title: "Words You'll Learn", body: "Each level starts with new words, then phrases, then conversation, then a short test." };
-  })();
-
   const renderLearn = () => {
-    const wordPreview = levelWords.slice(0, 16);
-    const phrasePreview = levelPhrases.slice(0, 6);
-    const hour = new Date().getHours();
-    const atRisk = !goalMetToday && (user.dayStreak || 0) > 0 && hour >= 17;
-    const xpLeft = Math.max(0, dailyGoal - dailyXp);
     const stage = user.learningStage;
-    const s = STAGES.includes(stage) ? stageStats(stage) : null;
+    const hour = new Date().getHours();
+    const xpLeft = Math.max(0, dailyGoal - dailyXp);
+    const atRisk = !goalMetToday && (user.dayStreak || 0) > 0 && hour >= 17;
+    const stepStage = stage === "intro" ? "word-choice" : stage;
+    const stepNo = STAGES.indexOf(stepStage) + 1;
+    const fixFirst = stage === "test" && user.lastTestFailed && weakItems.length > 0;
+    const testNeed = testNeeded(user.levelProgress?.[user.currentLevel]?.testFails || 0);
+    const mainLabel = fixFirst
+      ? `🎯 Fix your mistakes first (${weakItems.length})`
+      : stage === "test" ? (user.lastTestFailed ? "▶ Retake the Level Test" : "▶ Take the Level Test")
+        : stage === "mastered" ? "▶ Start today's practice" : "▶ Start today's lesson";
+    const mainSub = fixFirst
+      ? "Then retake the test"
+      : stage === "test" ? `${TEST_LENGTH} questions · pass with ${testNeed}`
+        : `${SESSION_LENGTH} questions · about ${Math.round((SESSION_LENGTH * SECONDS_PER_ANSWER) / 60)} min`;
+    const missionDone = user.missionDoneDate === today;
     return (
       <>
-        {user.streakNotice ? (
-          <div style={user.streakNotice.ok ? styles.good : styles.bad}>
-            <div style={styles.row}><strong>{user.streakNotice.text}</strong><button style={{ ...styles.button, minHeight: 32 }} onClick={() => updateUser({ streakNotice: null })}>✕</button></div>
-            <div style={{ marginTop: 4, color: "#d6deea" }}>{user.streakNotice.explanation}</div>
-          </div>
-        ) : null}
-        {atRisk ? <div style={styles.banner}><strong>🔥 Your {user.dayStreak}-day streak is at risk!</strong><div style={{ marginTop: 4 }}>{xpLeft} XP to go — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers.</div></div> : null}
+        <div style={{ ...styles.row, padding: "0 4px" }}>
+          <span style={{ ...styles.muted, fontSize: 14 }}>{hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam"}, {activeProfile} 👋</span>
+          {Object.keys(profiles).length > 1 ? <button style={{ ...styles.button, minHeight: 32, fontSize: 12, padding: "0 10px" }} onClick={() => setShowProfileManager(true)}>Switch learner</button> : null}
+        </div>
 
         <div style={styles.hero}>
           <div style={{ ...styles.row, alignItems: "center" }}>
             {renderRing(dailyXp, dailyGoal)}
-            <div style={{ flex: 1, paddingLeft: 6 }}>
-              <div style={styles.pill}>Level {user.currentLevel} · {STAGE_LABELS[stage] || "Preview"}</div>
-              <h1 style={{ ...styles.title, fontSize: 26 }}>{levelInfo.title}</h1>
+            <div style={{ flex: 1, paddingLeft: 8 }}>
+              <div style={{ ...styles.muted, fontSize: 13 }}>Level {user.currentLevel}</div>
+              <h1 style={{ ...styles.title, fontSize: 24, margin: "2px 0 0" }}>{levelInfo.title}</h1>
             </div>
             {renderStreakBadge()}
           </div>
-          <p style={{ ...styles.text, marginTop: 10 }}>{levelInfo.capability}</p>
-          <div style={{ ...styles.progress, marginTop: 14 }}><div style={progressFill(levelFraction * 100)} /></div>
-          <div style={{ ...styles.muted, marginTop: 8 }}>
-            {stage === "mastered" ? "All levels complete" : `Level ${Math.round(levelFraction * 100)}%`}
-            {s && stage !== "test" ? ` · ${STAGE_LABELS[stage]} ${Math.min(s.done, s.target)}/${s.target}` : ""}
-            {goalMetToday ? " · 🎯 Goal done today" : ` · ${xpLeft} XP to today's goal`}
+          <div style={{ ...styles.progress, marginTop: 16 }}><div style={progressFill(levelFraction * 100)} /></div>
+          <div style={{ ...styles.muted, marginTop: 8, fontSize: 14 }}>
+            {stage === "mastered" ? "All 6 levels complete 🏆" : stage === "test" ? "Last step: the Level Test" : `Step ${stepNo} of ${STAGES.length}: ${STAGE_LABELS[stepStage]}`}
           </div>
-          {stage === "test" && user.lastTestFailed && weakItems.length ? (
-            <>
-              <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={() => startFlow("weak")}>🎯 Fix your mistakes first ({weakItems.length})</button>
-              <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={startLevel}>Retake Level Test</button>
-            </>
-          ) : (
-            <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={startLevel}>{stage === "intro" ? "Start Level" : stage === "test" ? (user.lastTestFailed ? "Retake Level Test" : "Take Level Test") : "Continue Learning"}</button>
-          )}
+          {atRisk ? <div style={{ color: "#fde68a", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
+          <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 64, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : startLevel}>
+            <div style={{ fontSize: 18 }}>{mainLabel}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.85, marginTop: 2 }}>{mainSub}</div>
+          </button>
+          {fixFirst ? <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={startLevel}>Retake Level Test</button> : null}
+          {stage === "intro" ? (
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ ...styles.muted, cursor: "pointer", fontSize: 14 }}>👀 Preview this level's words</summary>
+              <div style={{ ...styles.grid2, marginTop: 10 }}>{levelWords.slice(0, 16).map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: "#86efac" }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
+            </details>
+          ) : null}
         </div>
 
         {renderFeedback()}
 
-        <div style={styles.grid2}>
-          <button style={{ ...styles.choice, opacity: dueItems.length ? 1 : 0.55 }} onClick={() => startFlow("review")}>
-            <div style={{ fontSize: 22 }}>🔁</div><strong>{dueItems.length} due</strong><div style={styles.muted}>Spaced review</div>
-          </button>
-          <button style={{ ...styles.choice, opacity: weakItems.length ? 1 : 0.55 }} onClick={() => startFlow("weak")}>
-            <div style={{ fontSize: 22 }}>🎯</div><strong>{weakItems.length} weak</strong><div style={styles.muted}>Fix mistakes</div>
-          </button>
-        </div>
-
-        {wotd ? (
+        {wotd || mission ? (
           <div style={styles.card}>
-            <div style={styles.row}>
-              <div style={styles.pill}>⭐ Word of the day</div>
-              {user.wotdDoneDate === today ? <span style={{ ...styles.muted, fontSize: 12 }}>Bonus collected ✓</span> : <span style={{ ...styles.muted, fontSize: 12 }}>+{WOTD_XP} XP bonus</span>}
-            </div>
-            <div style={{ ...styles.row, marginTop: 10 }}>
-              <div>
-                <div style={{ fontSize: 26, fontWeight: 900, color: "#86efac" }}>{wotd.idn}</div>
-                <div style={styles.muted}>{wotd.eng}</div>
+            <div style={{ ...styles.muted, fontSize: 13, fontWeight: 800, marginBottom: 8 }}>TODAY'S BONUSES</div>
+            {wotd ? (
+              <div style={{ ...styles.item, marginBottom: mission ? 8 : 0 }}>
+                <div style={styles.row}>
+                  <div>
+                    <div style={{ ...styles.muted, fontSize: 12 }}>⭐ Word of the day {user.wotdDoneDate === today ? "· bonus collected ✓" : `· +${WOTD_XP} XP`}</div>
+                    <div style={{ fontSize: 20, fontWeight: 900, color: "#86efac" }}>{wotd.idn} <span style={{ ...styles.muted, fontSize: 14, fontWeight: 600 }}>— {wotd.eng}</span></div>
+                  </div>
+                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(wotd.idn)} aria-label="Hear the word of the day">🔊</button>
+                </div>
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <button style={{ ...styles.button, flex: 1, minHeight: 38 }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
+                  <button style={{ ...styles.button, flex: 1, minHeight: 38 }} onClick={skipWotd}>{user.wotdDoneDate === today ? "↻ Another word" : "I know it — next"}</button>
+                </div>
               </div>
-              <button style={{ ...styles.button, minWidth: 52 }} onClick={() => speak(wotd.idn)} aria-label="Hear it">🔊</button>
-            </div>
-            {wotd.note ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 13 }}>{wotd.note}</div> : null}
-            <div style={{ ...styles.grid2, marginTop: 12 }}>
-              <button style={{ ...styles.button, ...styles.active }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
-              <button style={styles.button} onClick={skipWotd}>{user.wotdDoneDate === today ? "↻ Another word" : "I know it — next"}</button>
-            </div>
+            ) : null}
+            {mission ? (
+              <div style={{ ...styles.item, opacity: missionDone ? 0.7 : 1 }}>
+                <div style={{ ...styles.muted, fontSize: 12 }}>🌴 Real-world mission · +{MISSION_XP} XP</div>
+                <div style={{ fontWeight: 800, marginTop: 2 }}>{mission.title}</div>
+                <div style={{ ...styles.row, marginTop: 6 }}>
+                  <div><strong style={{ color: "#86efac" }}>{mission.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{mission.eng}</div></div>
+                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(mission.idn)} aria-label="Hear the mission phrase">🔊</button>
+                </div>
+                {mission.tip ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 12 }}>💡 {mission.tip}</div> : null}
+                {missionDone
+                  ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>✓ Done today — bagus!</div>
+                  : <button style={{ ...styles.button, width: "100%", marginTop: 8, minHeight: 38 }} onClick={completeMission}>I did it ✅</button>}
+              </div>
+            ) : null}
           </div>
         ) : null}
-
-        {mission ? (
-          <div style={{ ...styles.card, ...(user.missionDoneDate === today ? { opacity: 0.75 } : {}) }}>
-            <div style={styles.row}>
-              <div style={styles.pill}>🌴 Today's real-world mission</div>
-              <span style={{ ...styles.muted, fontSize: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS}🪙</span>
-            </div>
-            <h3 style={{ margin: "10px 0 6px" }}>{mission.title}</h3>
-            <div style={styles.item}>
-              <div style={styles.row}>
-                <div><strong style={{ color: "#86efac" }}>{mission.idn}</strong><div style={styles.muted}>{mission.eng}</div></div>
-                <button style={{ ...styles.button, minWidth: 52 }} onClick={() => speak(mission.idn)} aria-label="Hear it">🔊</button>
-              </div>
-            </div>
-            {mission.tip ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>💡 {mission.tip}</div> : null}
-            {user.missionDoneDate === today
-              ? <div style={{ ...styles.good, marginTop: 12, textAlign: "center" }}>Done today — bagus! 🎉</div>
-              : <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={completeMission}>I did it ✅</button>}
-          </div>
-        ) : null}
-
-        <div style={styles.card}>
-          <div style={styles.pill}>{microLesson.title}</div>
-          <p style={{ ...styles.text, marginTop: 10 }}>{microLesson.body}</p>
-          {stage === "intro" ? (
-            <>
-              <h3>Words You'll Learn First</h3>
-              <div style={styles.grid2}>{wordPreview.map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: "#86efac" }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
-              <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={startLevel}>Start Words</button>
-            </>
-          ) : stage === "phrases" ? (
-            <>
-              <h3>Unlocked Phrases</h3>
-              <div style={{ display: "grid", gap: 8 }}>{phrasePreview.map((p) => <div key={itemKey(p)} style={styles.item}><strong style={{ color: "#86efac" }}>{p.idn}</strong><div style={styles.muted}>{p.eng}</div></div>)}</div>
-            </>
-          ) : null}
-        </div>
-
-        <div style={styles.grid3}>
-          <button style={{ ...styles.stat, color: "#fff", cursor: "pointer" }} onClick={() => updateUser({ activeTab: "words" })}>📖<br /><strong>{wordsKnown}</strong><div style={styles.muted}>Words known</div></button>
-          <div style={styles.stat}>🪙<br /><strong>{user.coins}</strong><div style={styles.muted}>Coins</div></div>
-          <button style={{ ...styles.stat, color: "#fff", cursor: "pointer" }} onClick={() => updateUser({ activeTab: "profile" })} title="Open the coin shop">
-            🛍️<br /><strong>Shop</strong>
-            <div style={styles.muted}>🧊 {user.streakFreezes || 0} · 🛡️ {user.comboShields || 0}</div>
-          </button>
-        </div>
       </>
     );
   };
@@ -2771,6 +2836,16 @@ export default function App() {
           </div>
           <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>Flashcards use the words in your current filter, unknown words first.</div>
         </div>
+
+        <div style={styles.grid2}>
+          <button style={{ ...styles.choice, opacity: dueItems.length ? 1 : 0.55 }} onClick={() => startFlow("review")}>
+            <div style={{ fontSize: 20 }}>🔁</div><strong>{dueItems.length} due</strong><div style={{ ...styles.muted, fontSize: 13 }}>Reviews</div>
+          </button>
+          <button style={{ ...styles.choice, opacity: weakItems.length ? 1 : 0.55 }} onClick={() => startFlow("weak")}>
+            <div style={{ fontSize: 20 }}>🎯</div><strong>{weakItems.length} weak</strong><div style={{ ...styles.muted, fontSize: 13 }}>Fix mistakes</div>
+          </button>
+        </div>
+        {user.activeTab === "words" && user.feedback && !user.feedback.chosen ? renderFeedback() : null}
 
         <div style={styles.card}>
           <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
@@ -3112,7 +3187,7 @@ export default function App() {
   const renderBottomNav = () => (
     <div style={styles.bottomNav}>
       <div style={styles.navInner}>
-        {[["learn", "🏠", "Learn"], ["words", "📖", "Words"], ["topics", "📚", "Topics"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => (
+        {[["learn", "🏠", "Home"], ["words", "📖", "Words"], ["topics", "📚", "Topics"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => (
           <button key={tab} style={{ ...styles.navBtn, ...(user.activeTab === tab ? styles.navActive : {}) }} onClick={() => updateUser({ activeTab: tab, feedback: null })}>
             <div style={{ fontSize: 20 }}>{icon}</div>{label}
           </button>
@@ -3143,7 +3218,7 @@ export default function App() {
         <div style={styles.wrap}>
           <div style={styles.hero}>
             <div style={styles.pill}>Bali Bahasa</div>
-            <h1 style={styles.title}>Choose learner</h1>
+            <h1 style={styles.title}>Who's learning?</h1>
             <p style={styles.text}>Each profile keeps separate levels, streaks, and phrasebook items.</p>
           </div>
           <div style={styles.card}>
@@ -3174,15 +3249,17 @@ export default function App() {
           <div style={styles.hero}>
             <div style={styles.pill}>Words → Phrases → Conversation</div>
             <h1 style={styles.title}>Speak useful Bahasa faster</h1>
-            <p style={styles.text}>A guided path: recognise words, recall words, use phrases, then practise conversation. A few minutes a day keeps your streak alive.</p>
-            <h3>Pick a daily goal</h3>
+            <p style={styles.text}>Short daily lessons: words, then phrases, then real conversations. A few minutes a day keeps your streak alive.</p>
+            <h3 style={{ marginBottom: 8 }}>Your name</h3>
+            <input style={styles.input} value={welcomeName} onChange={(e) => setWelcomeName(e.target.value)} placeholder={activeProfile && activeProfile !== "Tony" ? activeProfile : "e.g. Sarah"} aria-label="Your name" />
+            <h3 style={{ marginBottom: 8 }}>Daily goal</h3>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8 }}>
               {DAILY_GOAL_OPTIONS.map((g) => (
                 <button key={g} style={{ ...styles.button, padding: "6px 2px", minWidth: 0, fontSize: 13, ...(dailyGoal === g ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: g })}>{GOAL_LABELS[g]}<div style={{ fontSize: 11, opacity: 0.7 }}>{g} XP</div></button>
               ))}
             </div>
-            <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={() => updateUser({ started: true })}>Start from the beginning</button>
-            <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={startPlacement}>I know some Bahasa — placement test (3 min)</button>
+            <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 60 }} onClick={startFromBeginning}>▶ Start my first lesson</button>
+            <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={startPlacementFromWelcome}>I know some Bahasa — placement test (3 min)</button>
             <p style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>{PLACEMENT_LEVELS * PLACEMENT_PER_LEVEL} quick questions. Get {PLACEMENT_PASS} of {PLACEMENT_PER_LEVEL} right for a level to skip it.</p>
           </div>
           <div style={styles.card}>
@@ -3213,6 +3290,12 @@ export default function App() {
 
   return (
     <div style={{ ...(focus ? styles.focusPage : styles.page), background: themeBg }}>
+      {user.streakNotice && tab === "learn" ? (
+        <div role="status" style={{ position: "fixed", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 40, width: "min(92vw, 520px)", borderRadius: 16, padding: "10px 14px", background: user.streakNotice.ok ? "rgba(6,78,59,.96)" : "rgba(127,29,29,.96)", boxShadow: "0 10px 30px rgba(0,0,0,.4)", display: "flex", gap: 10, alignItems: "center" }}>
+          <div style={{ flex: 1, fontSize: 14 }}><strong>{user.streakNotice.text}</strong> <span style={{ color: "#d6deea" }}>{user.streakNotice.explanation}</span></div>
+          <button style={{ ...styles.button, minHeight: 30, padding: "0 10px" }} onClick={() => updateUser({ streakNotice: null })} aria-label="Dismiss">✕</button>
+        </div>
+      ) : null}
       <div style={styles.wrap}>
         {screen}
         {!focus ? footer : null}
