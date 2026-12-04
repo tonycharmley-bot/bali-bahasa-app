@@ -5,13 +5,12 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.0.1";
+const APP_VERSION = "3.0.2";
 const APP_VERSION_LABEL = "Version 3.0 — Simpler Home";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v24", "bali-bahasa-profiles-v23", "bali-bahasa-profiles-v22", "bali-bahasa-profiles-v21", "bali-bahasa-profiles-v2"];
 
-const CORRECT_DELAY_MS = 2500; // time to read the answer card; tap anywhere to move on sooner
 const SESSION_LENGTH = 12;
 const TEST_LENGTH = 12;
 const TEST_PASS_RATE = 0.75;
@@ -44,7 +43,8 @@ const MAX_COMBO_SHIELDS = 3;
 const HINT_TOKEN_COST = 15;
 const MAX_HINT_TOKENS = 10;
 const THEME_COST = 150;
-const SLOW_RATE = 0.65;
+const SLOW_RATE = 0.5;
+const SLOW_WORD_RATE = 0.6; // slow mode reads phrases word by word at this speed
 const NORMAL_RATE = 0.92;
 const SUPPORT_WINDOW = 10; // look at the last 10 answers…
 const SUPPORT_THRESHOLD = 0.6; // …and switch on free hints below 60% correct
@@ -1395,17 +1395,30 @@ export default function App() {
   const speak = (text, rate = NORMAL_RATE, lang = "id") => {
     if (!("speechSynthesis" in window) || !text) return;
     if (lang === "id") setAudioPlayed(true);
-    const utterance = new SpeechSynthesisUtterance(text);
+    const synth = window.speechSynthesis;
     const voice = lang === "en" ? enVoiceRef.current : voiceRef.current;
-    utterance.lang = lang === "en" ? voice?.lang || "en-AU" : "id-ID";
-    try {
-      if (voice) utterance.voice = voice;
-    } catch {
-      /* fall back to the lang setting */
-    }
-    utterance.rate = rate;
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
+    const make = (chunk, r) => {
+      const u = new SpeechSynthesisUtterance(chunk);
+      u.lang = lang === "en" ? voice?.lang || "en-AU" : "id-ID";
+      try {
+        if (voice) u.voice = voice;
+      } catch {
+        /* fall back to the lang setting */
+      }
+      u.rate = r;
+      return u;
+    };
+    // Slow mode: many phones barely change speed (some voices ignore it), so read phrases
+    // one word at a time — each word is its own utterance, which leaves a clear gap between words.
+    const slow = rate <= SLOW_RATE;
+    const words = String(text).replace(/[?.!,;:]+/g, " ").split(/\s+/).filter(Boolean);
+    const queue = slow && words.length > 1 ? words.map((w) => make(w, SLOW_WORD_RATE)) : [make(text, rate)];
+    const busy = synth.speaking || synth.pending;
+    synth.cancel();
+    const play = () => queue.forEach((u) => synth.speak(u));
+    // iPhone sometimes drops speech queued straight after cancel(); give it a moment.
+    if (busy) setTimeout(play, 80);
+    else play();
   };
 
   useEffect(() => {
@@ -1919,7 +1932,7 @@ export default function App() {
       if (user.autoPlayAnswer) speak(answerPair(current).idn);
       setDraftInput("");
       // Speaking results (score bar + coloured words) stay up until Next is tapped; everything else moves on automatically.
-      if (!isSpeak) timerRef.current = setTimeout(() => latest.current.advance(), CORRECT_DELAY_MS);
+      // Every result stays on screen until Next is tapped (or Enter on a typed answer).
     } else {
       if (!showOnly) {
         playSound("wrong");
@@ -2283,14 +2296,8 @@ export default function App() {
       return { ...styles.choice, opacity: 0.6 };
     };
 
-    const tapToContinue = (e) => {
-      if (!answered || !fb?.ok || isSpeak || !timerRef.current) return;
-      if (e.target.closest && e.target.closest("button,input,textarea,select,summary,details,a")) return;
-      advance();
-    };
-
     return (
-      <div style={styles.card} onClick={tapToContinue}>
+      <div style={styles.card}>
         <div style={styles.row}>
           <button style={styles.button} onClick={exitTraining}>← Exit</button>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -2470,12 +2477,11 @@ export default function App() {
 
         <div style={{ ...(isSpeak || isFlash ? {} : styles.grid2), display: "grid", marginTop: 12, gap: 8 }}>
           {isSpeak || isFlash ? null : <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>}
-          <button style={answered ? { ...styles.button, ...styles.active } : styles.button} onClick={answered ? advance : nextDrill}>{answered ? "Next →" : "Skip"}</button>
+          <button style={answered ? styles.primary : styles.button} onClick={answered ? advance : nextDrill}>{answered ? "Next →" : "Skip"}</button>
         </div>
         {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
         {answered && !isTyping ? renderAnswerCard(current) : null}
         {renderFeedback(user.feedback, answered ? [answerPair(current).line] : [])}
-        {answered && fb.ok && !isSpeak ? <div style={{ ...styles.muted, textAlign: "center", fontSize: 12, marginTop: 8 }}>Tap anywhere to continue</div> : null}
         {answered && current.breakdown?.length ? (
           <details style={{ marginTop: 12 }}>
             <summary style={{ color: "#86efac", fontWeight: 800 }}>Breakdown</summary>
