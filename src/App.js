@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.0.0";
+const APP_VERSION = "3.0.1";
 const APP_VERSION_LABEL = "Version 3.0 — Simpler Home";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -225,11 +225,23 @@ const ALT_BY_PROMPT = (() => {
 })();
 const withAlternatives = (prompt, answer) => [answer, ...(ALT_BY_PROMPT.get(normalize(prompt)) || []).filter((a) => normalize(a) !== normalize(answer))];
 
+const stripArticle = (p) => p.replace(/^(the|a|an|to) +/, "");
+// The alternatives in a slash answer: "he / she" -> ["he", "she"].
+const slashParts = (answers) =>
+  answers.flatMap((a) => String(a).replace(/\([^)]*\)/g, "").split("/").map(normalize).filter(Boolean));
+
 export function checkAnswer(input, answers) {
   const value = normalize(input);
   if (!value) return { ok: false };
   const accepted = uniqueBy(answers.flatMap(getAcceptedAnswers).flatMap(expandVariants), (x) => x);
   if (accepted.includes(value)) return { ok: true, typo: false };
+  // Several alternatives typed together, in any order: "he/she", "she or he", "he and she", "he, she".
+  const parts = slashParts(answers);
+  if (parts.length > 1) {
+    const allowed = new Set(parts.flatMap((p) => [p, stripArticle(p)]));
+    const typed = String(input).toLowerCase().split(/\s*(?:\/|,|&|\bor\b|\band\b)\s*/).map(normalize).filter(Boolean);
+    if (typed.length > 1 && typed.every((t) => allowed.has(t) || allowed.has(stripArticle(t)))) return { ok: true, typo: false };
+  }
   for (const target of accepted) {
     const allowed = target.length >= 14 ? 2 : target.length >= 7 ? 1 : 0;
     if (!allowed || levenshtein(value, target) > allowed) continue;
@@ -930,8 +942,11 @@ function chooseNext(items, stats, currentId, schedule = {}, onlyDue = false, rec
 }
 
 function diffHint(wrote, correct) {
-  const a = normalize(wrote).split(" ").filter(Boolean);
-  const b = normalize(correct).split(" ").filter(Boolean);
+  // Slash answers are alternatives, not words to include.
+  const alts = slashParts([correct]);
+  if (alts.length > 1) return `Any of these is right: ${alts.join(" · ")}.`;
+  const a = normalize(wrote).split(" ").filter((w) => w && w !== "/");
+  const b = normalize(correct).split(" ").filter((w) => w && w !== "/");
   if (!a.length) return "You did not enter an answer.";
   const missing = b.filter((w) => !a.includes(w));
   const extra = a.filter((w) => !b.includes(w));
