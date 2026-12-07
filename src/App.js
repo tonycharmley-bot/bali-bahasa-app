@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.4.1";
+const APP_VERSION = "3.4.2";
 const APP_VERSION_LABEL = "Version 3.4 — Learn Faster";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -1605,7 +1605,7 @@ export default function App() {
 
   const getPool = (flow, stage = user.learningStage) => {
     const list = getPoolRaw(flow, stage);
-    return KNOWN_EXEMPT_FLOWS.has(flow) ? list : list.filter(notKnown);
+    return KNOWN_EXEMPT_FLOWS.has(flow) || user.includeKnown ? list : list.filter(notKnown);
   };
 
   const getPoolRaw = (flow, stage = user.learningStage) => {
@@ -1729,11 +1729,38 @@ export default function App() {
   const startFlow = (flow, stage, extra = {}) => {
     clearTimer();
     lockRef.current = false;
-    const st = stage || user.learningStage;
-    const saved = { focusKeys: user.focusKeys, flashDeck: user.flashDeck, passDone: user.passDone, currentDrillId: user.currentDrillId };
-    Object.assign(user, { passDone: [], currentDrillId: "" }, extra);
-    const p = getPool(flow, st);
+    let st = stage || user.learningStage;
+    const saved = { focusKeys: user.focusKeys, flashDeck: user.flashDeck, passDone: user.passDone, currentDrillId: user.currentDrillId, includeKnown: user.includeKnown };
+    Object.assign(user, { passDone: [], currentDrillId: "", includeKnown: false }, extra);
+    let p = getPool(flow, st);
+    let includeKnown = false;
+    let skippedNote = "";
+    // Every item in this step is marked "I know it": move on to the next step that still has something to learn.
+    if (!p.length && flow === "level" && STAGES.includes(st) && st !== "test") {
+      let next = st;
+      while (!p.length && next !== "test") {
+        next = STAGES[STAGES.indexOf(next) + 1];
+        p = getPool(flow, next);
+      }
+      if (p.length) {
+        skippedNote = `✓ You already know everything in ${STAGE_LABELS[st]} — moving on to ${STAGE_LABELS[next]}.`;
+        st = next;
+      }
+    }
+    // Still nothing because it's all marked known: practise those anyway rather than refusing.
+    if (!p.length && flow !== "review" && flow !== "weak") {
+      const raw = getPoolRaw(flow, st);
+      if (raw.length) {
+        p = raw;
+        includeKnown = true;
+        skippedNote = flow === "level" ? "✓ You've marked everything here as known — this checks you really do know it." : "✓ You've marked all of these as known — practising them anyway.";
+      }
+    }
     Object.assign(user, saved);
+    if (skippedNote) {
+      setKnownNote(skippedNote);
+      setTimeout(() => setKnownNote(""), 5000);
+    }
     if (!p.length) {
       const explanation = flow === "review" ? "No reviews due — come back tomorrow." : flow === "weak" ? "No weak items right now. Nice work." : "Try another topic or mode.";
       updateUser({ feedback: { ok: flow === "review" || flow === "weak", text: "Nothing to practise here", explanation } });
@@ -1751,7 +1778,7 @@ export default function App() {
     if (flow === "level" && st === "test" && !user.levelProgress?.[user.currentLevel]?.test) {
       levelPatch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...(user.levelProgress?.[user.currentLevel] || {}), test: { asked: 0, correct: 0 } } };
     }
-    updateUser({ ...levelPatch, passDone: [], ...extra, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(plan), combo: 0, injected: warmUp ? { id: warmUp.id, kind: "review" } : null, lastInjectAt: warmUp ? 0 : -1 });
+    updateUser({ ...levelPatch, passDone: [], ...extra, includeKnown, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(plan), combo: 0, injected: warmUp ? { id: warmUp.id, kind: "review" } : null, lastInjectAt: warmUp ? 0 : -1 });
     setDrillNonce((n) => n + 1);
     setDraftInput("");
   };
