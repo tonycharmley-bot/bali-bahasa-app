@@ -14,7 +14,7 @@
 //
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path).
 
-export const DATASET_VERSION = "3.1.0";
+export const DATASET_VERSION = "3.2.0";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -459,7 +459,7 @@ const appointmentPhrases = [
 ];
 
 /* ------------------------------------------------------------------ */
-/* NEW: Forms of address & politeness (incl. Balinese basics)          */
+/* NEW: Forms of address & politeness                                 */
 /* ------------------------------------------------------------------ */
 
 const addressWords = [
@@ -467,21 +467,12 @@ const addressWords = [
   makeWord("adr002", "Bu", "Ma'am / Mrs", "address", 1, ["address"], { note: "Short for Ibu. For women older than you or in a service role." }),
   makeWord("adr003", "Mas", "young man (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young men in shops and cafés." }),
   makeWord("adr004", "Mbak", "young woman (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young women in shops and cafés." }),
-  makeWord("adr005", "Bli", "older brother / man (Balinese)", "address", 1, ["address", "balinese"], { note: "The Balinese way to address a man around your age or older." }),
-  makeWord("adr006", "Mbok", "older sister / woman (Balinese)", "address", 2, ["address", "balinese"], { note: "Balinese address for a woman around your age or older." }),
   makeWord("adr007", "Kak", "older sibling (polite, any gender)", "address", 2, ["address"], { note: "Short for Kakak. Common, friendly, and safe with young adults." }),
   makeWord("adr008", "Dik", "younger person", "address", 2, ["address"], { note: "Short for Adik. For children or someone clearly younger." }),
   makeWord("adr009", "permisi", "excuse me", "politeness", 1, ["polite"], { note: "To get attention or to pass by someone." }),
   makeWord("adr010", "silakan", "please (go ahead)", "politeness", 1, ["polite"], { note: "Offering: 'silakan duduk' = please sit. Different from 'tolong' (asking for help)." }),
   makeWord("adr011", "sama-sama", "you're welcome", "politeness", 1, ["polite"]),
   makeWord("adr012", "selamat", "safe / congratulations", "politeness", 2, ["polite"], { note: "Used in greetings: selamat pagi, selamat datang." }),
-  makeWord("adr013", "Om Swastiastu", "Balinese Hindu greeting", "greeting", 2, ["balinese"], { note: "Respectful greeting in Bali, often with palms together." }),
-  makeWord("adr014", "suksma", "thank you (Balinese)", "politeness", 2, ["balinese"], { note: "Balinese for thank you. Locals love hearing it." }),
-  makeWord("adr015", "inggih", "yes (polite Balinese)", "politeness", 3, ["balinese"]),
-  makeWord("adr016", "Wayan", "first-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name. Also Putu or Gede." }),
-  makeWord("adr017", "Made", "second-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name. Also Kadek or Nengah." }),
-  makeWord("adr018", "Nyoman", "third-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name. Also Komang." }),
-  makeWord("adr019", "Ketut", "fourth-born child's name", "name", 2, ["balinese"], { note: "Balinese birth-order name." })
 ];
 
 const addressPhrases = [
@@ -501,8 +492,8 @@ const addressPhrases = [
   makePhrase("adrp014", "Boleh saya tanya?", "May I ask something?", 2, ["polite"], "Boleh saya + verb?"),
   makePhrase("adrp015", "Numpang lewat", "Excuse me, coming through", 2, ["polite"], "Fixed phrase"),
   makePhrase("adrp016", "Maaf, saya tidak mengerti", "Sorry, I do not understand", 1, ["polite"], "Maaf, saya tidak + verb"),
-  makePhrase("adrp017", "Bli, minta tolong ya", "Bli, could you help me please?", 2, ["polite", "balinese"], "Address + minta tolong ya"),
-  makePhrase("adrp018", "Suksma, Bli", "Thank you, Bli", 2, ["balinese"], "Suksma + address")
+  makePhrase("adrp017", "Mas, minta tolong ya", "Could you help me please? (to a young man)", 2, ["polite"], "Address + minta tolong ya", [["minta tolong", "ask for help"]]),
+  makePhrase("adrp018", "Terima kasih, Mbak", "Thank you (to a young woman)", 1, ["polite"], "Terima kasih + address")
 ];
 
 /* ------------------------------------------------------------------ */
@@ -659,7 +650,7 @@ const publicSignWords = [
   sign("ps023", "Harap Tenang", "Please be quiet", "white", 2),
   sign("ps024", "Harap Antre", "Please queue", "white", 2, "Also spelled 'antri'."),
   sign("ps025", "Buanglah Sampah pada Tempatnya", "Put rubbish in the bin", "green", 2),
-  sign("ps026", "Wajib Memakai Kamen dan Selendang", "Sarong and sash required", "yellow", 2, "At temples. Many lend or rent them at the entrance."),
+  sign("ps026", "Wajib Memakai Kain dan Selendang", "Sarong and sash required", "yellow", 2, "At temples. Many lend or rent them at the entrance."),
   sign("ps027", "Tempat Suci", "Holy place", "yellow", 2),
   sign("ps028", "Wanita Haid Dilarang Masuk", "Menstruating women may not enter", "yellow", 3, "A common rule at Balinese temple entrances."),
   sign("ps029", "Harga Pas", "Fixed price", "white", 2, "No bargaining here."),
@@ -783,14 +774,12 @@ const swearWords = [
   swear("sw018", "keparat", "damned / bastard", 2, "Strong insult."),
   swear("sw019", "anjing", "dog (as an insult)", 2, "Literally 'dog'. One of the most offensive insults in Indonesia — never say it to someone."),
   swear("sw020", "babi", "pig (as an insult)", 2, "Literally 'pig'. Very offensive as an insult, especially to Muslims."),
-  swear("sw021", "cicing", "dog (Balinese insult)", 2, "Balinese for 'dog'. A strong insult in Bali."),
   swear("sw022", "setan", "devil / damn", 1, "Used as a curse: 'Dasar setan!'"),
   swear("sw023", "tai", "shit", 2, "Crude."),
   // Severity 3 — vulgar. Hidden unless 18+ is turned on.
   swear("sw024", "ngentot", "fuck", 3, "Extremely vulgar.", { ageGate: true }),
   swear("sw025", "kontol", "dick", 3, "Extremely vulgar.", { ageGate: true }),
   swear("sw026", "memek", "vulgar word for female genitals", 3, "Extremely vulgar.", { ageGate: true }),
-  swear("sw027", "jancuk", "fuck (East Javanese)", 3, "East Javanese. Extremely rude, though used casually among friends in Surabaya.", { ageGate: true })
 ];
 
 const swearPhrases = [
@@ -1274,7 +1263,7 @@ const conversations = {
         { speaker: "local", idn: "Mau ke mana?", eng: "Where are you going?" },
         { speaker: "user", idn: "Jalan-jalan saja", eng: "Just wandering around" },
         { speaker: "local", idn: "Hati-hati di jalan", eng: "Take care on the road" },
-        { speaker: "user", idn: "Terima kasih, Bli", eng: "Thank you, Bli" }
+        { speaker: "user", idn: "Terima kasih, Pak", eng: "Thank you, sir" }
       ]
     }
   ],
@@ -1443,7 +1432,7 @@ const topics = [
     ...buildPatternPhrases("coreNotYet", "Saya belum ___", "I have not ___ yet", verbs.slice(0, 10), 2, ["core", "pattern:belum"], "past"),
     ...buildPatternPhrases("coreNeed", "Saya perlu ___", "I need ___", needs, 2, ["core", "pattern:perlu"])
   ]),
-  topic("address_politeness", "Greetings & Politeness", 2, "Pak, Bu, Bli, Mbak — greetings, polite requests, and Balinese basics.", addressPhrases),
+  topic("address_politeness", "Greetings & Politeness", 2, "Pak, Bu, Mas, Mbak — greetings and polite requests.", addressPhrases),
   topic("emergency_health", "Emergency & Health", 3, "Police, hospitals, symptoms, bites, theft, and getting help fast.", emergencyPhrases),
   topic("warung_food", "Warung & Food", 4, "Ordering food, drinks, spice level, preferences, bills, and recommendations.", warungPhrases),
   topic("money_payments", "Money & Payments", 5, "Cash, change, QRIS, receipts, big rupiah numbers, and price shorthand.", moneyPhrases),
@@ -1472,7 +1461,7 @@ const missions = [
   { id: "m01", title: "Order your coffee in Bahasa", idn: "Saya mau kopi susu satu", eng: "I'd like one coffee with milk", tip: "Add 'ya' at the end to sound friendly: '…satu, ya.'" },
   { id: "m02", title: "Greet a shopkeeper first", idn: "Selamat pagi, Bu", eng: "Good morning, ma'am", tip: "Switch to 'siang' after about 11am and 'sore' after 3pm." },
   { id: "m03", title: "Ask a price at a shop or market", idn: "Ini berapa?", eng: "How much is this?", tip: "Point at the item as you ask." },
-  { id: "m04", title: "Thank someone in Balinese", idn: "Suksma, Bli", eng: "Thank you (Balinese), brother", tip: "Use 'Mbok' instead of 'Bli' for a woman." },
+  { id: "m04", title: "Thank someone politely", idn: "Terima kasih banyak, Bu", eng: "Thank you very much, ma'am", tip: "Use 'Pak' for a man, 'Mas' or 'Mbak' for someone younger." },
   { id: "m05", title: "Ask your driver how long it will take", idn: "Berapa lama ke sana?", eng: "How long to get there?", tip: "Listen for 'menit' (minutes) and 'jam' (hours) in the reply." },
   { id: "m06", title: "Ask for the bill in Bahasa", idn: "Minta bon, ya", eng: "The bill, please", tip: "A small hand-signal of writing helps too." },
   { id: "m07", title: "Order something not too spicy", idn: "Jangan terlalu pedas, ya", eng: "Not too spicy, please", tip: "'Tidak pedas' if you want no chilli at all." },
