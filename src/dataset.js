@@ -1,1892 +1,3958 @@
-// Bali Bahasa Dataset v3.0 Expanded
-// Replace your existing src/dataset.js with this file.
-// Compatible with Bali Bahasa App v2.7.0+
-//
-// Item fields (all optional except id/idn/eng):
-//   level          1–3 difficulty (lower is taught first)
-//   note           context shown after answering (never part of the answer)
-//   register       "formal" | "neutral" | "informal" | "slang" | "vulgar"
-//   severity       0–3, swearing only (0 = mild exclamation, 3 = very offensive)
-//   recogniseOnly  true = only "what does this mean?" drills, never "say this"
-//   ageGate        true = hidden unless the profile turns on 18+ words
-//   display        "sign" renders the prompt as a road/public sign
-//   signColor      "red" | "blue" | "yellow" | "green" | "white"
-//
-// Topic fields: recogniseOnly (default for its items), optional (not part of the level path).
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import baliBahasaDataset from "./dataset";
 
-export const DATASET_VERSION = "3.4.1";
+/* ------------------------------------------------------------------ */
+/* Config                                                              */
+/* ------------------------------------------------------------------ */
 
-const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
-  id,
-  idn,
-  eng,
-  level,
-  tags,
-  pattern,
-  breakdown,
-  ...extra
-});
+const APP_VERSION = "3.4.1";
+const APP_VERSION_LABEL = "Version 3.4 — Learn Faster";
+// Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
+const STORAGE_KEY = "bali-bahasa-profiles";
+const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v24", "bali-bahasa-profiles-v23", "bali-bahasa-profiles-v22", "bali-bahasa-profiles-v21", "bali-bahasa-profiles-v2"];
 
-const makeWord = (id, idn, eng, type = "word", level = 1, tags = [], extra = {}) => ({
-  id,
-  idn,
-  eng,
-  type,
-  level,
-  tags,
-  ...extra
-});
+const SESSION_LENGTH = 12;
+// Lesson lengths you can pick on Home. The default follows your daily goal.
+const LESSON_LENGTHS = [
+  { n: 12, label: "Quick", min: 3 },
+  { n: 20, label: "Standard", min: 5 },
+  { n: 40, label: "Long", min: 10 }
+];
+const defaultLessonLength = (goal) => (goal <= 100 ? 12 : goal <= 200 ? 20 : 40);
+const ADAPT_SKIP_KNOWN = 0.7; // skip multiple choice when you already know 70% of a level's words
+const STYLE_EVERY = 3; // every 3rd question: something you already know, in a different style
+const AFFIX_EVERY = 5; // from Level 2, about every 5th question practises a prefix/suffix
+const DIALOGUE_EVERY = 8; // in Phrases/Conversation, about every 8th question is a short dialogue
+const DIALOGUE_RATE = 1; // dialogues play at natural speed
+// Share of a lesson given to revision when reviews are due.
+const REVIEW_SHARE = { stretch: 0.25, steady: 0.35, support: 0.5 };
+const STYLE_NAMES = { "word-choice": "multiple choice", choice: "multiple choice", listening: "listening", speak: "speaking", builder: "build the sentence", "word-id-en": "type the meaning", "word-en-id": "type it in Bahasa", typing: "type it in Bahasa", conversation: "conversation" };
+const STYLE_ICONS = { "word-choice": "👆", choice: "👆", listening: "🎧", speak: "🗣️", builder: "🧩", "word-id-en": "✍️", "word-en-id": "✍️", typing: "✍️", conversation: "💬" };
+const TEST_LENGTH = 12;
+const TEST_PASS_RATE = 0.75;
+const TEST_MIN_PASS = 8; // each failed attempt lowers the bar by one question, never below 8/12
+const STREAK_FREEZE_COST = 60;
+const MAX_STREAK_FREEZES = 2;
+const DAILY_GOAL_OPTIONS = [100, 200, 300, 500, 1000];
+const FAST_TRACK_GOAL = 1000; // ~25 minutes a day — the pace of people who learn fastest
+const DEFAULT_DAILY_GOAL = 200;
+const GOAL_LABELS = { 100: "Casual", 200: "Regular", 300: "Serious", 500: "Intense", 1000: "Fast track" };
+const AVG_XP_PER_ANSWER = 12;
+// Rough minutes a day for a goal (includes wrong answers and reading feedback).
+const goalMinutes = (g) => Math.max(1, Math.round((Math.ceil(g / AVG_XP_PER_ANSWER) * 15 * 1.25) / 60));
+const DAILY_GOAL_BONUS_COINS = 10;
+const SESSION_BONUS_COINS = 5;
+const LEVEL_COMPLETE_COINS = 25;
+// Mixed into level sessions so tests, speaking, and reviews are spread out instead of piling up.
+const CHECKPOINT_EVERY = 5; // a level-test question every 5th answer during Phrases/Conversation
+const MAX_CHECKPOINTS = 6; // up to half the level test can be done early
+const SPEAK_EVERY = 6; // a "repeat after me" drill every 6th answer
+const REVIEW_EVERY = 4; // a due review every 4th answer
+const WORD_MILESTONES = [25, 50, 100, 150, 250, 400, 500];
+const FLASHCARD_XP = 5;
+const SPEAK_XP = 12;
+const SELF_REPORT_XP = 6;
+const WOTD_XP = 20;
+const MISSION_XP = 30;
+const MISSION_COINS = 10;
+const DOUBLE_XP_COST = 40;
+const DOUBLE_XP_MINUTES = 15;
+const COMBO_SHIELD_COST = 25;
+const MAX_COMBO_SHIELDS = 3;
+const HINT_TOKEN_COST = 15;
+const MAX_HINT_TOKENS = 10;
+const THEME_COST = 150;
+const SLOW_RATE = 0.5;
+const SLOW_WORD_RATE = 0.6; // slow mode reads phrases word by word at this speed
+const NORMAL_RATE = 0.92;
+const SUPPORT_WINDOW = 10; // look at the last 10 answers…
+const SUPPORT_THRESHOLD = 0.6; // …and switch on free hints below 60% correct
+const SECONDS_PER_ANSWER = 15; // realistic time per question, incl. reading the answer
+const PLACEMENT_LEVELS = 3; // the placement test can skip up to Level 3
+const PLACEMENT_PER_LEVEL = 5;
+const PLACEMENT_PASS = 4; // 4 of 5 per level to skip it
+const ROLEPLAY_XP_PER_TURN = 8;
+const SECOND_TRY_XP = 4;
+const ONE_PASS_FLOWS = new Set(["focus", "flashcards", "dialogue"]); // each item once, then a summary
+// Flows where "I know it" items still appear (you chose to practise them, or it's a test).
+const KNOWN_EXEMPT_FLOWS = new Set(["focus", "flashcards", "placement", "topic-flash"]);
+const SPOT_CHECK_EVERY = 10; // a "still know it?" check every 10th answer in lessons…
+const SPOT_CHECK_DAYS = 7; // …on a word marked "I know it" that hasn't been checked for a week
+// "What do you need Indonesian for?" — these topics come up more often.
+const PRIORITY_OPTIONS = [
+  { id: "food", label: "🍜 Food & warungs", topics: ["warung_food", "money_payments"] },
+  { id: "transport", label: "🛵 Driving & getting around", topics: ["transport_driver", "ride_apps", "road_signs", "directions_locations"] },
+  { id: "villa", label: "🏡 Villa & staff", topics: ["villa_staff", "problems_help", "whatsapp_messages"] },
+  { id: "shopping", label: "🛍️ Shopping & bargaining", topics: ["shopping_bargaining", "money_payments"] },
+  { id: "social", label: "👋 Friends & small talk", topics: ["social_smalltalk", "slang_texting", "address_politeness"] },
+  { id: "health", label: "🩺 Health & emergencies", topics: ["emergency_health", "problems_help"] },
+  { id: "services", label: "📅 Bookings & services", topics: ["appointments_services", "time_numbers"] }
+];
+// Adaptive difficulty: aim for ~80–85% correct.
+const ADAPTIVE = {
+  stretch: { label: "Stretch", icon: "🚀", passScale: 0.7, reviewEvery: 6, weakEvery: 9, about: "You're getting nearly everything right, so lessons skip easy steps and ask you to recall more." },
+  steady: { label: "Steady", icon: "🎯", passScale: 1, reviewEvery: REVIEW_EVERY, weakEvery: 7, about: "Lessons are pitched about right for you." },
+  support: { label: "Support", icon: "🤝", passScale: 1.15, reviewEvery: 3, weakEvery: 5, about: "More practice with words you've seen, free hints, and smaller steps until it clicks." }
+};
 
-const sign = (id, idn, eng, signColor, level = 2, note = "") =>
-  makeWord(id, idn, eng, "sign", level, ["sign"], { display: "sign", signColor, recogniseOnly: true, ...(note ? { note } : {}) });
+// Background themes, bought with coins.
+const THEMES = {
+  night: { name: "Bali Night", cost: 0, bg: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", swatch: "#0f172a" },
+  ocean: { name: "Ocean", cost: THEME_COST, bg: "linear-gradient(160deg,#031b34 0%,#0b3c5d 55%,#0e7490 100%)", swatch: "#0e7490" },
+  sunset: { name: "Sunset Uluwatu", cost: THEME_COST, bg: "linear-gradient(160deg,#1f0a24 0%,#5b1a3a 55%,#b45309 100%)", swatch: "#b45309" },
+  jungle: { name: "Ubud Jungle", cost: THEME_COST, bg: "linear-gradient(160deg,#04140c 0%,#0f3d24 55%,#3f6212 100%)", swatch: "#3f6212" },
+  temple: { name: "Temple Stone", cost: THEME_COST, bg: "linear-gradient(160deg,#111111 0%,#2b2620 55%,#57432a 100%)", swatch: "#57432a" }
+};
 
-// field: which English form of the slot to use ("eng", "base" for verbs in "Can you ___?", "past" for "I have ___").
-const buildPatternPhrases = (prefix, patternIdn, patternEng, slots, level, tags, field = "eng") =>
-  slots.map((slot, index) =>
-    makePhrase(
-      `${prefix}${String(index + 1).padStart(3, "0")}`,
-      patternIdn.replace("___", slot.idn),
-      patternEng.replace("___", slot[field] || slot.eng),
-      level,
-      tags,
-      `${patternIdn} = ${patternEng}`,
-      [[slot.idn, slot.eng]]
-    )
+const WORD_STATUS = {
+  new: { label: "New", color: "#94a3b8" },
+  learning: { label: "Learning", color: "#fbbf24" },
+  known: { label: "Known", color: "#34d399" },
+  mastered: { label: "Mastered", color: "#facc15" }
+};
+
+const STAGES = ["word-choice", "word-typing", "phrases", "conversation", "test"];
+const STAGE_LABELS = {
+  intro: "Preview",
+  "word-choice": "Word Recognition",
+  "word-typing": "Word Recall",
+  phrases: "Phrases",
+  conversation: "Conversation",
+  test: "Level Test",
+  mastered: "Free Practice"
+};
+// Share of a stage's items that must be answered correctly at least once to move on.
+const STAGE_PASS_RATES = { "word-choice": 0.7, "word-typing": 0.7, phrases: 0.6, conversation: 0.8 };
+
+/* ------------------------------------------------------------------ */
+/* Text + answer checking                                              */
+/* ------------------------------------------------------------------ */
+
+export function normalize(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/['’`]/g, "")
+    .replace(/\b([a-z]+)2\b/g, "$1 $1") // texting reduplication: pelan2 -> pelan pelan
+    .replace(/-/g, " ") // pelan-pelan -> pelan pelan
+    .replace(/[?.!,;:"()]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const SWAPS = [
+  ["tidak", "nggak"], ["tidak", "gak"], ["tidak", "enggak"], ["nggak", "tidak"], ["gak", "tidak"], ["enggak", "tidak"],
+  ["saya", "aku"], ["aku", "saya"], ["mau", "ingin"], ["ingin", "mau"], ["bisa", "boleh"], ["boleh", "bisa"],
+  ["sudah", "udah"], ["udah", "sudah"], ["sopir", "supir"], ["supir", "sopir"]
+];
+
+function expandVariants(answer) {
+  const base = normalize(answer);
+  const variants = new Set([base]);
+  SWAPS.forEach(([from, to]) => variants.add(base.replace(new RegExp(`\\b${from}\\b`, "g"), to)));
+  variants.add(base.replace(/^(saya|aku) /, ""));
+  variants.add(base.replace(/ ya$/, ""));
+  return Array.from(variants).filter(Boolean);
+}
+
+// Only "/" separates alternatives. Commas are part of the phrase ("Pak, bisa pelan-pelan?").
+function getAcceptedAnswers(answer) {
+  const raw = String(answer || "").trim();
+  const noParens = raw.replace(/\([^)]*\)/g, "");
+  const parts = noParens.split("/").map(normalize).filter(Boolean);
+  const variants = new Set([normalize(noParens), normalize(raw), ...parts]);
+  Array.from(variants).forEach((item) => variants.add(item.replace(/^(the|a|an|to) +/, "")));
+  return Array.from(variants).filter(Boolean);
+}
+
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = tmp;
+    }
+  }
+  return prev[b.length];
+}
+
+function uniqueBy(items, keyFn) {
+  const seen = new Set();
+  return items.filter((item) => {
+    const key = keyFn(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function shuffle(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dates (local time, not UTC — the day rolls over at local midnight)  */
+/* ------------------------------------------------------------------ */
+
+function dateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function parseKey(key) {
+  const [y, m, d] = String(key).split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+export function todayKey() {
+  return dateKey(new Date());
+}
+export function addDays(days, fromKey) {
+  const d = fromKey ? parseKey(fromKey) : new Date();
+  d.setDate(d.getDate() + days);
+  return dateKey(d);
+}
+export function daysBetween(a, b) {
+  return Math.round((parseKey(b) - parseKey(a)) / 86400000);
+}
+
+/* ------------------------------------------------------------------ */
+/* Dataset flattening                                                  */
+/* ------------------------------------------------------------------ */
+
+function flattenItems(dataset, field) {
+  return (dataset?.topics || []).flatMap((topic) =>
+    (topic[field] || []).map((item) => ({
+      ...item,
+      topicId: topic.id,
+      category: topic.label,
+      topicPriority: topic.priority || 99,
+      recogniseOnly: Boolean(item.recogniseOnly ?? topic.recogniseOnly),
+      ageGate: Boolean(item.ageGate)
+    }))
+  );
+}
+
+const allTopics = baliBahasaDataset?.topics || [];
+const allWords = flattenItems(baliBahasaDataset, "coreWords");
+const allPhrases = flattenItems(baliBahasaDataset, "phrases");
+const allChains = flattenItems(baliBahasaDataset, "conversationChains");
+
+// A word is its spelling plus (when needed) its meaning: tahu = tofu and tahu#know are two different words.
+function wordIdentity(w) {
+  return normalize(w.idn) + (w.sense ? `#${w.sense}` : "");
+}
+// Words that share a spelling: every English meaning for that spelling (either is a right answer).
+const MEANINGS_BY_SPELLING = allWords.reduce((m, w) => {
+  const k = normalize(w.idn);
+  const list = m.get(k) || [];
+  if (!list.includes(w.eng)) list.push(w.eng);
+  return m.set(k, list);
+}, new Map());
+const otherMeanings = (w) => (MEANINGS_BY_SPELLING.get(normalize(w.idn)) || []).filter((e) => e !== w.eng);
+const OPTIONAL_TOPIC_IDS = new Set(allTopics.filter((t) => t.optional).map((t) => t.id));
+// Prefixes & suffixes (ber-, -nya, di-, …) — one root, many words.
+const WORD_BUILDING = baliBahasaDataset?.wordBuilding || [];
+const AFFIX_BY_ID = new Map(WORD_BUILDING.map((p) => [p.id, p]));
+const AFFIX_TOPIC_ID = "word_building";
+// Short dialogues at normal speed with comprehension questions.
+const DIALOGUES = baliBahasaDataset?.dialogues || [];
+
+// Every word that exists in the course. A "typo" that is itself a real word (sudah vs susah) is not forgiven.
+// Kept per language: "say" is an English word, but as a typo of "saya" in a Bahasa answer it should be forgiven.
+const IDN_TOKENS = new Set([...allWords, ...allPhrases].flatMap((x) => normalize(x.idn).split(" ")).filter(Boolean));
+const ENG_TOKENS = new Set([...allWords, ...allPhrases].flatMap((x) => normalize(x.eng).split(" ")).filter(Boolean));
+
+// English prompt -> every Bahasa answer that uses it, so "thank you" accepts both terima kasih and suksma.
+// The full prompt (including any "(formal)" label) is the key, so labelled prompts stay distinct.
+const ALT_BY_PROMPT = (() => {
+  const map = new Map();
+  [...allWords, ...allPhrases].filter((x) => !x.recogniseOnly && !x.ageGate).forEach((x) => {
+    const k = normalize(x.eng);
+    if (!map.has(k)) map.set(k, []);
+    if (!map.get(k).some((a) => normalize(a) === normalize(x.idn))) map.get(k).push(x.idn);
+  });
+  return map;
+})();
+const withAlternatives = (prompt, answer) => [answer, ...(ALT_BY_PROMPT.get(normalize(prompt)) || []).filter((a) => normalize(a) !== normalize(answer))];
+
+const stripArticle = (p) => p.replace(/^(the|a|an|to) +/, "");
+// The alternatives in a slash answer: "he / she" -> ["he", "she"].
+const slashParts = (answers) =>
+  answers.flatMap((a) => String(a).replace(/\([^)]*\)/g, "").split("/").map(normalize).filter(Boolean));
+
+export function checkAnswer(input, answers) {
+  const value = normalize(input);
+  if (!value) return { ok: false };
+  const accepted = uniqueBy(answers.flatMap(getAcceptedAnswers).flatMap(expandVariants), (x) => x);
+  if (accepted.includes(value)) return { ok: true, typo: false };
+  // Several alternatives typed together, in any order: "he/she", "she or he", "he and she", "he, she".
+  const parts = slashParts(answers);
+  if (parts.length > 1) {
+    const allowed = new Set(parts.flatMap((p) => [p, stripArticle(p)]));
+    const typed = String(input).toLowerCase().split(/\s*(?:\/|,|&|\bor\b|\band\b)\s*/).map(normalize).filter(Boolean);
+    if (typed.length > 1 && typed.every((t) => allowed.has(t) || allowed.has(stripArticle(t)))) return { ok: true, typo: false };
+  }
+  for (const target of accepted) {
+    const allowed = target.length >= 14 ? 2 : target.length >= 7 ? 1 : 0;
+    if (!allowed || levenshtein(value, target) > allowed) continue;
+    const targetTokens = new Set(target.split(" "));
+    const known = [...targetTokens].every((tok) => IDN_TOKENS.has(tok)) ? IDN_TOKENS : ENG_TOKENS;
+    const changed = value.split(" ").filter((tok) => !targetTokens.has(tok));
+    if (changed.some((tok) => known.has(tok))) continue;
+    return { ok: true, typo: true, closest: target };
+  }
+  return { ok: false };
+}
+
+function itemKey(item) {
+  return item.id || `${item.topicId}:${normalize(item.idn)}`;
+}
+
+function sameInBothLanguages(item) {
+  return normalize(item.idn) === normalize(item.eng).replace(/^(the|a|an) /, "");
+}
+
+function withNote(text, note) {
+  return note ? `${text}\n${note}` : text;
+}
+
+/* ------------------------------------------------------------------ */
+/* Drill builders                                                      */
+/* ------------------------------------------------------------------ */
+
+function makeWordDrills(words) {
+  return words.flatMap((w) => {
+    if (sameInBothLanguages(w)) return [];
+    const key = itemKey(w);
+    const common = {
+      sourceId: w.id,
+      sourceKey: key,
+      category: w.category,
+      topicId: w.topicId,
+      level: w.level || 1,
+      breakdown: [[w.idn, w.eng]],
+      explanation: withNote(`${w.idn} = ${w.eng}`, w.note),
+      ageGate: w.ageGate,
+      display: w.display,
+      signColor: w.signColor,
+      register: w.register
+    };
+    const drills = [
+      { ...common, id: `word-choice-${key}`, type: "word-choice", scenario: "Word recognition", instruction: w.display === "sign" ? "What does this sign mean?" : "Choose the meaning", prompt: w.idn, answers: [w.eng], optionSource: "word-eng" },
+      { ...common, id: `word-id-en-${key}`, type: "word-id-en", scenario: "Word meaning", instruction: otherMeanings(w).length ? "Type the English meaning (it has more than one — either is right)" : "Type the English meaning", prompt: w.idn, answers: [w.eng, ...otherMeanings(w)] }
+    ];
+    if (!w.recogniseOnly) {
+      drills.push({ ...common, id: `word-en-id-${key}`, type: "word-en-id", scenario: "Word recall", instruction: "Type the Bahasa Indonesia word", prompt: w.eng, answers: withAlternatives(w.eng, w.idn) });
+    }
+    return drills;
+  });
+}
+
+// Word building: "what does berjalan mean?" then "jalan + ber- → to walk = ?"
+function makeAffixDrills(patterns) {
+  return patterns.flatMap((p) =>
+    p.examples.flatMap(([root, rootEng, word, eng]) => {
+      const common = {
+        affixId: p.id,
+        sourceKey: `affix-${p.id}-${root}`,
+        topicId: AFFIX_TOPIC_ID,
+        category: "Word Building",
+        scenario: `Word building · ${p.affix}`,
+        level: p.level,
+        breakdown: [[root, rootEng], [p.affix, p.meaning], [word, eng]],
+        explanation: `${root} (${rootEng}) + ${p.affix} = ${word} — ${eng}\n${p.tip}`
+      };
+      return [
+        { ...common, id: `affix-mean-${p.id}-${root}`, type: "choice", instruction: `What does it mean? (${root} = ${rootEng})`, prompt: word, answers: [eng], optionSource: "affix-eng" },
+        { ...common, id: `affix-build-${p.id}-${root}`, type: "typing", instruction: "Build the word", prompt: `${root} + ${p.affix} → "${eng}"`, answers: [word] }
+      ];
+    })
+  );
+}
+
+// Dialogues: listen to the whole exchange (two voices), then answer a question about it.
+function makeDialogueDrills(list) {
+  return list.flatMap((d) =>
+    d.questions.map(([q, answer, wrong], i) => ({
+      id: `dlg-${d.id}-q${i + 1}`,
+      dialogueId: d.id,
+      sourceKey: `dlg-${d.id}-q${i + 1}`,
+      type: "listening",
+      lines: d.lines,
+      topicId: d.topicId,
+      category: "Dialogue",
+      scenario: `Dialogue · ${d.title}`,
+      level: d.level,
+      instruction: q,
+      prompt: d.lines.map((l) => l[1]).join("\n"),
+      answers: [answer],
+      distractors: wrong,
+      optionSource: "fixed",
+      breakdown: d.lines.map((l) => [l[1], l[2]]),
+      explanation: `${d.title}: ${d.lines.map((l) => `${l[0]}: ${l[2]}`).join(" / ")}`
+    }))
+  );
+}
+
+// Extra styles for single words: hear it and pick the meaning, or say it out loud.
+function makeWordStyleDrills(words) {
+  return uniqueBy(words.filter((w) => !sameInBothLanguages(w)), (w) => itemKey(w)).flatMap((w) => {
+    const key = itemKey(w);
+    const common = { sourceId: w.id, sourceKey: key, category: w.category, topicId: w.topicId, level: w.level || 1, breakdown: [[w.idn, w.eng]], explanation: withNote(`${w.idn} = ${w.eng}`, w.note), ageGate: w.ageGate, register: w.register };
+    const out = [{ ...common, id: `word-listen-${key}`, type: "listening", scenario: "Word listening", instruction: "Listen, then choose the meaning", prompt: w.idn, answers: [w.eng], optionSource: "word-eng" }];
+    if (!w.recogniseOnly) out.push({ ...common, id: `word-speak-${key}`, type: "speak", scenario: "Say the word", instruction: "Repeat after me", prompt: w.idn, promptEng: w.eng, answers: [w.idn] });
+    return out;
+  });
+}
+
+function makePhraseDrills(phrases) {
+  const base = (p) => ({
+    sourceId: p.id,
+    sourceKey: itemKey(p),
+    category: p.category,
+    topicId: p.topicId,
+    scenario: p.category,
+    explanation: withNote(`${p.idn} = ${p.eng}`, p.note),
+    breakdown: p.breakdown || [],
+    level: p.level || 1,
+    tags: p.tags || [],
+    ageGate: p.ageGate,
+    register: p.register
+  });
+  const producible = phrases.filter((p) => !p.recogniseOnly);
+
+  const typing = producible.map((p) => ({ ...base(p), id: `phrase-${itemKey(p)}`, type: "typing", instruction: "Say this in Bahasa Indonesia", prompt: p.eng, answers: withAlternatives(p.eng, p.idn) }));
+
+  const builder = producible
+    .filter((p) => {
+      const n = p.idn.split(" ").length;
+      return n >= 3 && n <= 8 && !/[/()]/.test(p.idn);
+    })
+    .map((p) => ({ ...base(p), id: `builder-${itemKey(p)}`, type: "builder", instruction: "Build the sentence", prompt: p.eng, answers: [p.idn], tiles: p.idn.split(" ").map((w) => w.replace(/[?.!,;:]+$/g, "")) }));
+
+  const listening = phrases.map((p) => ({ ...base(p), id: `listen-${itemKey(p)}`, type: "listening", instruction: "Listen, then choose the meaning", prompt: p.idn, answers: [p.eng], optionSource: "phrase-eng" }));
+
+  const choice = producible.map((p) => ({ ...base(p), id: `choice-${itemKey(p)}`, type: "choice", instruction: "Choose the Bahasa phrase", prompt: p.eng, answers: [p.idn], optionSource: "phrase-idn" }));
+
+  // "Repeat after me": hear it, say it. Short phrases only.
+  const speak = producible
+    .filter((p) => p.idn.split(" ").length <= 8 && !/[/()]/.test(p.idn))
+    .map((p) => ({ ...base(p), id: `speak-${itemKey(p)}`, type: "speak", instruction: "Repeat after me", prompt: p.idn, promptEng: p.eng, answers: [p.idn] }));
+
+  return { typing, builder, listening, choice, speak };
+}
+
+// Lenient match for speech recognition: most of the words heard, in roughly the right form.
+// Small words that don't change the meaning much if dropped or misheard.
+const FUNCTION_WORDS = new Set(["saya", "aku", "mau", "ke", "di", "ya", "yang", "ini", "itu", "ada", "bisa", "tolong", "dan", "pak", "bu", "kamu", "sudah", "dulu", "saja", "aja", "dong", "deh", "sih"]);
+// Speech recognition often writes numbers as digits ("2 anak"); turn them back into Indonesian words.
+const ID_ONES = ["nol", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan"];
+function idNumber(n) {
+  if (n < 10) return ID_ONES[n];
+  if (n === 10) return "sepuluh";
+  if (n === 11) return "sebelas";
+  if (n < 20) return `${ID_ONES[n - 10]} belas`;
+  if (n < 100) return `${ID_ONES[Math.floor(n / 10)]} puluh${n % 10 ? ` ${ID_ONES[n % 10]}` : ""}`;
+  if (n < 1000) return `${n < 200 ? "seratus" : `${ID_ONES[Math.floor(n / 100)]} ratus`}${n % 100 ? ` ${idNumber(n % 100)}` : ""}`;
+  if (n < 1000000) return `${n < 2000 ? "seribu" : `${idNumber(Math.floor(n / 1000))} ribu`}${n % 1000 ? ` ${idNumber(n % 1000)}` : ""}`;
+  return String(n);
+}
+const speechTokens = (text) => normalize(String(text).replace(/\d+(?:[.,]\d{3})*/g, (m) => ` ${idNumber(Number(m.replace(/[.,]/g, "")))} `)).split(" ").filter(Boolean);
+
+export const SPEECH_SCORE_LABELS = { 1: "Try again", 2: "Getting there", 3: "Almost", 4: "Good", 5: "Perfect" };
+export const SPEECH_SCORE_COLORS = { 1: "#ef4444", 2: "#f97316", 3: "#eab308", 4: "#84cc16", 5: "#22c55e" };
+export const SPEECH_PASS_SCORE = 4; // 3 or less = try again
+
+// Pronunciation score 1–5 from the recogniser's transcript.
+// Key words count double small words (saya, ya, mau…); saying a DIFFERENT key word costs extra.
+export function speechScore(heard, target) {
+  const h = speechTokens(heard);
+  const t = speechTokens(target);
+  const words = t.map((w) => ({ word: w, hit: "miss" }));
+  if (!h.length || !t.length) return { score: 1, words };
+  const close = (a, b) => (b.length >= 8 ? levenshtein(a, b) <= 2 : b.length >= 4 && levenshtein(a, b) <= 1);
+  const weight = (w) => (FUNCTION_WORDS.has(w) ? 0.5 : 1);
+  let total = 0;
+  let got = 0;
+  t.forEach((w, i) => {
+    total += weight(w);
+    if (h.includes(w)) {
+      got += weight(w);
+      words[i].hit = "exact";
+    } else if (h.some((x) => close(x, w))) {
+      got += weight(w) * 0.7;
+      words[i].hit = "close";
+    }
+  });
+  const extras = h.filter((x) => !FUNCTION_WORDS.has(x) && !t.some((w) => w === x || close(x, w))).length;
+  const ratio = Math.max(0, Math.min(1, (got - extras * 0.5) / total));
+  const exact = checkAnswer(heard, [target]);
+  const score = exact.ok && !exact.typo ? 5 : ratio >= 0.95 ? 5 : ratio >= 0.8 ? 4 : ratio >= 0.6 ? 3 : ratio >= 0.35 ? 2 : 1;
+  return { score, words, ratio };
+}
+
+export function speechMatches(heard, target) {
+  return speechScore(heard, target).score >= SPEECH_PASS_SCORE;
+}
+
+// Flip-card drill. Stats are recorded against the word's "type the meaning" drill so flashcards feed the same progress.
+function makeFlashcard(entry) {
+  return {
+    id: `flash-${entry.key}`,
+    statsId: entry.statsId,
+    sourceKey: entry.key,
+    type: "flashcard",
+    category: entry.category || "Flashcards",
+    topicId: entry.topicId,
+    scenario: "Flashcards",
+    instruction: "Do you know this word?",
+    prompt: entry.idn,
+    answers: [entry.eng],
+    explanation: withNote(`${entry.idn} = ${entry.eng}`, entry.note),
+    note: entry.note,
+    display: entry.display,
+    signColor: entry.signColor,
+    breakdown: [],
+    level: 1
+  };
+}
+
+// Status of one word, from its drill stats.
+export function wordStatus(entry, stats = {}, memory = null) {
+  const get = (id) => stats[id] || {};
+  if (memory) {
+    const ids = entry.custom ? [`pb-${entry.id}`, `pb-en-${entry.id}`] : [`word-en-id-${entry.key}`, `word-id-en-${entry.key}`, `word-choice-${entry.key}`];
+    const prodId = entry.custom ? `pb-${entry.id}` : entry.recogniseOnly ? `word-id-en-${entry.key}` : `word-en-id-${entry.key}`;
+    const mems = ids.map((id) => memory[id]).filter(Boolean);
+    if (mems.length) {
+      // Known = remembered for days, not just answered once. Recognition alone counts for "recognise only" words.
+      const recallIds = entry.custom ? ids : entry.recogniseOnly ? ids : [`word-en-id-${entry.key}`, `word-id-en-${entry.key}`];
+      // …and only once you've remembered it on a later day, not just answered it once.
+      const stuck = (m) => m && (m.days ?? 2) >= 2;
+      const best = Math.max(0, ...recallIds.map((id) => (stuck(memory[id]) ? memory[id].s : 0)));
+      if (stuck(memory[prodId]) && (memory[prodId]?.days ?? 3) >= 3 && memory[prodId].s >= MEMORY_MASTERED_DAYS) return "mastered";
+      if (best >= MEMORY_KNOWN_DAYS) return "known";
+      return "learning";
+    }
+  }
+  if (entry.custom) {
+    const prod = get(`pb-${entry.id}`);
+    const rec = get(`pb-en-${entry.id}`);
+    if ((prod.streak || 0) >= 3 || (prod.correct || 0) >= 4) return "mastered";
+    if ((prod.correct || 0) + (rec.correct || 0) >= 1) return "known";
+    if ((prod.seen || 0) + (rec.seen || 0) > 0) return "learning";
+    return "new";
+  }
+  const k = entry.key;
+  const enId = get(`word-en-id-${k}`);
+  const idEn = get(`word-id-en-${k}`);
+  const choice = get(`word-choice-${k}`);
+  const prod = entry.recogniseOnly ? idEn : enId;
+  if ((prod.streak || 0) >= 3 || (prod.correct || 0) >= 4) return "mastered";
+  if ((enId.correct || 0) >= 1 || (idEn.correct || 0) >= 1) return "known";
+  if ((choice.seen || 0) + (enId.seen || 0) + (idEn.seen || 0) > 0) return "learning";
+  return "new";
+}
+
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function makeConversationDrills(chains) {
+  const userTurns = chains.flatMap((c) => (c.turns || []).filter((t) => t.speaker === "user" && t.idn).map((t) => ({ idn: t.idn, topicId: c.topicId })));
+  const out = [];
+  chains.forEach((chain) => {
+    (chain.turns || []).forEach((turn, idx) => {
+      if (turn.speaker !== "user" || !turn.idn) return;
+      const previous = chain.turns[idx - 1];
+      const opener = !previous;
+      if (!opener && (previous.speaker === "user" || !previous.idn)) return;
+      out.push({
+        id: `conversation-${chain.id}-${idx}`,
+        sourceId: chain.id,
+        type: "conversation",
+        category: chain.category,
+        topicId: chain.topicId,
+        scenario: chain.title || chain.category,
+        instruction: opener ? "Start the conversation" : "Choose the best reply",
+        speaker: opener ? "" : previous.speaker,
+        theySay: opener ? "" : previous.idn,
+        theySayEng: opener ? "" : previous.eng,
+        prompt: opener ? `You want to say: "${turn.eng}"` : previous.idn,
+        answers: [turn.idn],
+        alternatives: {
+          same: userTurns.filter((t) => t.topicId === chain.topicId).map((t) => t.idn),
+          other: userTurns.filter((t) => t.topicId !== chain.topicId).map((t) => t.idn)
+        },
+        optionSource: "conversation",
+        explanation: `${turn.idn} = ${turn.eng}`,
+        breakdown: [],
+        level: chain.level || 1,
+        ageGate: false
+      });
+    });
+  });
+  return out;
+}
+
+// Distractors are drawn fresh every time a drill is shown, de-duplicated,
+// and never include another answer that would also be marked correct.
+const meaningParts = (text) => new Set(String(text).replace(/\([^)]*\)/g, "").split("/").map(normalize).filter(Boolean));
+// Replies that would be acceptable in almost any conversation — never offered as a "wrong" option.
+const GENERIC_REPLIES = new Set(["terima kasih", "terima kasih banyak", "baik terima kasih", "oke", "ok", "ya", "ya tolong", "baik", "tidak apa apa", "baik saya tunggu", "saya minta maaf", "sama sama", "makasih ya"]);
+
+function pickOptions(drill, same, other) {
+  const answer = drill.answers[0];
+  const answerParts = meaningParts(answer);
+  const seen = new Set([normalize(answer)]);
+  const picks = [];
+  let fromSame = 0;
+  for (const [candidate, isSame] of [...shuffle(same).map((c) => [c, true]), ...shuffle(other).map((c) => [c, false])]) {
+    const key = normalize(candidate);
+    if (!key || seen.has(key)) continue;
+    if (isSame && fromSame >= 2) continue;
+    seen.add(key);
+    if (checkAnswer(candidate, drill.answers).ok) continue;
+    if ([...meaningParts(candidate)].some((part) => answerParts.has(part))) continue;
+    if (drill.type === "conversation" && GENERIC_REPLIES.has(key)) continue;
+    picks.push(candidate);
+    if (isSame) fromSame += 1;
+    if (picks.length >= 3) break;
+  }
+  return shuffle([answer, ...picks]);
+}
+
+export function buildOptions(drill) {
+  if (!drill) return [];
+  const src = drill.optionSource;
+  if (src === "conversation") return pickOptions(drill, drill.alternatives.same, drill.alternatives.other);
+  if (src === "word-eng" || src === "word-idn") {
+    const field = src === "word-eng" ? "eng" : "idn";
+    const source = allWords.find((w) => w.id === drill.sourceId);
+    const pool = allWords.filter((w) => w.id !== drill.sourceId && !w.ageGate && !(source && normalize(w.idn) === normalize(source.idn)) && !(source && normalize(w.eng) === normalize(source.eng)));
+    return pickOptions(drill, pool.filter((w) => w.topicId === drill.topicId).map((w) => w[field]), pool.filter((w) => w.topicId !== drill.topicId).map((w) => w[field]));
+  }
+  if (src === "fixed") return shuffle([drill.answers[0], ...(drill.distractors || []).slice(0, 3)]);
+  if (src === "affix-eng") {
+    const others = WORD_BUILDING.flatMap((p) => p.examples.map((e) => ({ affixId: p.id, eng: e[3] }))).filter((e) => e.eng !== drill.answers[0]);
+    return pickOptions(drill, others.filter((e) => e.affixId === drill.affixId).map((e) => e.eng), others.filter((e) => e.affixId !== drill.affixId).map((e) => e.eng));
+  }
+  if (src === "phrase-eng" || src === "phrase-idn") {
+    const field = src === "phrase-eng" ? "eng" : "idn";
+    const pool = allPhrases.filter((p) => p.id !== drill.sourceId && !p.ageGate);
+    return pickOptions(drill, pool.filter((p) => p.topicId === drill.topicId).map((p) => p[field]), pool.filter((p) => p.topicId !== drill.topicId).map((p) => p[field]));
+  }
+  return [drill.answers[0]];
+}
+
+const phraseDrills = makePhraseDrills(allPhrases);
+const baseContent = {
+  words: makeWordDrills(allWords),
+  typing: phraseDrills.typing,
+  builder: phraseDrills.builder,
+  listening: phraseDrills.listening,
+  choice: phraseDrills.choice,
+  speak: phraseDrills.speak,
+  conversation: makeConversationDrills(allChains),
+  wordStyle: makeWordStyleDrills(allWords),
+  affix: makeAffixDrills(WORD_BUILDING),
+  dialogue: makeDialogueDrills(DIALOGUES)
+};
+
+// One entry per unique Indonesian word, for the word bank.
+const wordBankEntries = uniqueBy(allWords.filter((w) => !sameInBothLanguages(w)), wordIdentity).map((w) => ({
+  key: itemKey(w),
+  statsId: `word-id-en-${itemKey(w)}`,
+  idn: w.idn,
+  eng: w.eng,
+  note: w.note,
+  topicId: w.topicId,
+  category: w.category,
+  recogniseOnly: w.recogniseOnly,
+  ageGate: w.ageGate,
+  display: w.display,
+  signColor: w.signColor,
+  register: w.register,
+  level: w.level || 1
+}));
+
+const MISSIONS = baliBahasaDataset?.missions || [];
+
+/* ------------------------------------------------------------------ */
+/* Level roadmap — each level gets NEW words/phrases, easiest first    */
+/* ------------------------------------------------------------------ */
+
+// commonWords: how many of the most frequent everyday words (any topic) each level teaches first.
+export const levelRoadmap = [
+  { level: 1, title: "First Steps", capability: "Greet people politely, introduce yourself, recognise core words, and ask simple questions.", topics: ["core_basics", "address_politeness", "warung_food"], commonWords: 16, wordLimit: 8, phraseLimit: 14 },
+  { level: 2, title: "Daily Bali Basics", capability: "Order food, pay, ask where things are, and handle a health problem.", topics: ["warung_food", "directions_locations", "time_numbers", "money_payments", "emergency_health"], commonWords: 20, wordLimit: 14, phraseLimit: 18 },
+  { level: 3, title: "Real Conversations", capability: "Handle short daily exchanges, casual WhatsApp messages, and Gojek/Grab rides.", topics: ["social_smalltalk", "whatsapp_messages", "slang_texting", "transport_driver", "ride_apps"], commonWords: 20, wordLimit: 18, phraseLimit: 22 },
+  { level: 4, title: "Villa & Driver Confidence", capability: "Talk to staff, arrange pickups, read road and public signs, and explain villa issues.", topics: ["villa_staff", "transport_driver", "problems_help", "road_signs", "public_signs"], commonWords: 18, wordLimit: 22, phraseLimit: 26 },
+  { level: 5, title: "Local Flow", capability: "Shop, bargain, book services, and understand natural replies.", topics: ["shopping_bargaining", "appointments_services", "social_smalltalk", "emergency_health", "money_payments"], commonWords: 16, wordLimit: 22, phraseLimit: 30 },
+  { level: 6, title: "Confident Speaker", capability: "Build flexible daily conversation skills across every Bali situation.", topics: allTopics.filter((t) => !t.optional).map((t) => t.id), commonWords: 40, wordLimit: 40, phraseLimit: 40 }
+];
+
+// How common each word is in everyday speech (0 = most common). Unlisted words rank last.
+const COMMON_RANK_BY_ID = new Map((baliBahasaDataset?.commonWordOrder || []).map((w, i) => [w.includes("#") ? `${normalize(w.split("#")[0])}#${w.split("#")[1]}` : normalize(w), i]));
+const commonRank = (w) => (COMMON_RANK_BY_ID.has(wordIdentity(w)) ? COMMON_RANK_BY_ID.get(wordIdentity(w)) : 9999);
+
+// Fill a level by difficulty band (level 1 items first), rotating across topics so no single topic dominates.
+// Within each topic, more common words come first.
+function pickBalanced(items, topicOrder, limit) {
+  const bands = Array.from(new Set(items.map((i) => i.level || 1))).sort((a, b) => a - b);
+  const out = [];
+  for (const band of bands) {
+    const groups = topicOrder.map((id) => items.filter((i) => i.topicId === id && (i.level || 1) === band).map((item, idx) => ({ item, idx })).sort((a, b) => commonRank(a.item) - commonRank(b.item) || a.idx - b.idx).map((x) => x.item));
+    for (let i = 0; out.length < limit && groups.some((g) => i < g.length); i += 1) {
+      groups.forEach((g) => {
+        if (i < g.length && out.length < limit) out.push(g[i]);
+      });
+    }
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export const levelContent = (() => {
+  const usedWords = new Set();
+  const usedPhrases = new Set();
+  const usedConversations = new Set();
+  return levelRoadmap.map((l) => {
+    const wordCandidates = uniqueBy(
+      allWords.filter((w) => l.topics.includes(w.topicId) && !w.ageGate && !sameInBothLanguages(w) && !usedWords.has(wordIdentity(w))),
+      wordIdentity
+    );
+    // 1. The most common everyday words not taught yet, whatever their topic.
+    const common = uniqueBy(
+      allWords.filter((w) => commonRank(w) < 9999 && !OPTIONAL_TOPIC_IDS.has(w.topicId) && !w.ageGate && !sameInBothLanguages(w) && !usedWords.has(wordIdentity(w))),
+      wordIdentity
+    ).sort((a, b) => commonRank(a) - commonRank(b)).slice(0, l.commonWords || 0);
+    common.forEach((w) => usedWords.add(wordIdentity(w)));
+    // 2. Then this level's topic words (common ones first within each topic).
+    const topicWords = pickBalanced(wordCandidates.filter((w) => !usedWords.has(wordIdentity(w))), l.topics, l.wordLimit);
+    const words = [...common, ...topicWords];
+    words.forEach((w) => usedWords.add(wordIdentity(w)));
+
+    const phraseCandidates = uniqueBy(
+      allPhrases.filter((p) => l.topics.includes(p.topicId) && !p.ageGate && !usedPhrases.has(normalize(p.idn))),
+      (p) => normalize(p.idn)
+    );
+    const phrases = pickBalanced(phraseCandidates, l.topics, l.phraseLimit);
+    phrases.forEach((p) => usedPhrases.add(normalize(p.idn)));
+
+    // Each conversation belongs to the first level that covers its topic (reviews bring it back later).
+    const isLast = l.level === levelRoadmap.length;
+    // The final level reviews every conversation; earlier levels each get their own.
+    const conversation = baseContent.conversation.filter((d) => l.topics.includes(d.topicId) && !OPTIONAL_TOPIC_IDS.has(d.topicId) && (isLast || !usedConversations.has(d.id)));
+    conversation.forEach((d) => usedConversations.add(d.id));
+
+    return {
+      words,
+      phrases,
+      wordDrills: makeWordDrills(words),
+      phraseDrills: makePhraseDrills(phrases),
+      conversation,
+      // Word-building patterns introduced at this level (the last level revisits them all).
+      affixes: WORD_BUILDING.filter((p) => (isLast ? true : p.level === l.level)),
+      affixDrills: baseContent.affix.filter((d) => (isLast ? true : AFFIX_BY_ID.get(d.affixId)?.level === l.level)),
+      // Dialogues for this level, plus the previous level's as a recap.
+      dialogueDrills: baseContent.dialogue.filter((d) => (isLast ? true : d.level === l.level || d.level === l.level - 1))
+    };
+  });
+})();
+
+const survivalPacks = [
+  { id: "pack-first-day", label: "First Day in Bali", topics: ["core_basics", "address_politeness", "transport_driver", "directions_locations"], description: "Arrive, greet people, move around, and ask simple questions." },
+  { id: "pack-food", label: "Order Food", topics: ["warung_food", "money_payments"], description: "Warung, drinks, spice level, and paying." },
+  { id: "pack-driver", label: "Driver Conversations", topics: ["transport_driver", "ride_apps", "directions_locations", "whatsapp_messages"], description: "Pickup, Gojek/Grab, location, traffic, and timing." },
+  { id: "pack-scooter", label: "Scooter & Roads", topics: ["road_signs", "directions_locations", "ride_apps"], description: "Road signs, petrol, parking, and getting around." },
+  { id: "pack-villa", label: "Villa Management", topics: ["villa_staff", "problems_help", "whatsapp_messages"], description: "Housekeeping, maintenance, and staff messages." },
+  { id: "pack-emergency", label: "Problems & Help", topics: ["emergency_health", "problems_help", "villa_staff"], description: "Health, accidents, broken things, and urgent help." },
+  { id: "pack-street", label: "Street Smarts", topics: ["slang_texting", "public_signs", "money_payments"], description: "Slang, texting shorthand, signs, and cash." }
+];
+
+/* ------------------------------------------------------------------ */
+/* User state                                                          */
+/* ------------------------------------------------------------------ */
+
+function blankSession(plan = {}) {
+  return { answered: 0, correct: 0, xp: 0, bestCombo: 0, length: SESSION_LENGTH, reviewTarget: 0, reviews: 0, styled: 0, types: [], ...plan };
+}
+
+function blankUser() {
+  return {
+    started: false,
+    activeTab: "learn",
+    learningStage: "intro",
+    currentLevel: 1,
+    completedLevels: [],
+    levelProgress: {},
+    lastUnlocked: null,
+    currentFlow: "level",
+    currentDrillId: "",
+    selectedTopicId: "core_basics",
+    selectedPackId: "pack-first-day",
+    score: 0,
+    coins: 0,
+    combo: 0,
+    bestCombo: 0,
+    // Daily streak + goal
+    dayStreak: 0,
+    bestDayStreak: 0,
+    lastGoalDate: null,
+    streakFreezes: 0,
+    dailyGoal: DEFAULT_DAILY_GOAL,
+    lessonLength: null, // 12 / 20 / 40 questions; null = follow the daily goal
+    daily: { date: "", xp: 0, answered: 0, correct: 0 },
+    history: {},
+    streakNotice: null,
+    session: blankSession(),
+    lastSession: null,
+    // Practice data
+    feedback: null,
+    wrongIds: [],
+    recentIds: [],
+    drillStats: {},
+    reviewSchedule: {},
+    builderAnswer: [],
+    phrasebook: [],
+    // Settings
+    muted: false,
+    autoPlayAnswer: false,
+    showMature: false,
+    lastCorrectAnswer: "",
+    // Words tab, missions, shop, celebrations
+    starredWords: [],
+    focusKeys: [],
+    flashDeck: [],
+    milestonesShown: [],
+    celebrations: [],
+    celebrateReturn: "train",
+    injected: null,
+    lastInjectAt: -1,
+    wotdDoneDate: "",
+    missionDoneDate: "",
+    doubleXpUntil: 0,
+    comboShields: 0,
+    lastTestFailed: false,
+    // v2.9
+    recentResults: [],
+    hintTokens: 0,
+    theme: "night",
+    ownedThemes: ["night"],
+    knownHistory: {},
+    answeredHistory: {},
+    reminderTime: "19:00",
+    notifyInApp: false,
+    notifiedDate: "",
+    placement: null,
+    hintUsedId: "",
+    firstMiss: null, // { id, chosen: [] } — a wrong first tap on a multiple-choice question
+    speakTry: null, // { id, score, words, heard, attempts } — a speaking attempt that scored 3 or less
+    passDone: [], // items already done in a one-pass round
+    wotdSkip: { date: "", keys: [] },
+    knownKeys: [], // words/phrases marked "I know it" — never shown as learning items again
+    memory: {}, // per-item memory model: { [drillId]: { s, d, last, reps, lapses } }
+    priorities: [], // ids from PRIORITY_OPTIONS
+    spotChecks: {} // { [key]: date last checked }
+  };
+}
+
+const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary", "celebrate", "roleplay", "placement-result"]);
+
+const LEGACY_GOALS = { 30: 100, 50: 100, 100: 200, 150: 300 };
+
+export function migrateUser(saved, { legacy = false } = {}) {
+  const u = { ...blankUser(), ...(saved || {}) };
+  // Level content changed in v2.6, so legacy users restart their current level's stages (XP, coins, history are kept).
+  if (legacy && u.learningStage !== "mastered") {
+    u.learningStage = "intro";
+    u.levelProgress = {};
+  }
+  if (!DAILY_GOAL_OPTIONS.includes(u.dailyGoal)) u.dailyGoal = LEGACY_GOALS[u.dailyGoal] || DEFAULT_DAILY_GOAL;
+  // v2.5 used "streak" for the in-a-row answer combo and had an unused hearts system.
+  delete u.streak;
+  delete u.hearts;
+  delete u.shuffledOptions;
+  delete u.completedToday;
+  return {
+    ...u,
+    activeTab: TRANSIENT_TABS.has(u.activeTab) ? "learn" : u.activeTab === "phrasebook" ? "words" : u.activeTab,
+    celebrations: [],
+    injected: null,
+    firstMiss: null,
+    speakTry: null,
+    feedback: null,
+    builderAnswer: [],
+    lastCorrectAnswer: "",
+    session: blankSession(),
+    combo: 0,
+    daily: { ...blankUser().daily, ...(u.daily || {}) },
+    history: u.history || {},
+    wrongIds: Array.isArray(u.wrongIds) ? u.wrongIds : [],
+    phrasebook: Array.isArray(u.phrasebook) ? u.phrasebook : []
+  };
+}
+
+function loadSaved() {
+  try {
+    for (const key of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const data = JSON.parse(raw);
+      if (data?.profiles && Object.keys(data.profiles).length) {
+        const legacy = key !== STORAGE_KEY;
+        const profiles = Object.fromEntries(Object.entries(data.profiles).map(([name, u]) => [name, migrateUser(u, { legacy })]));
+        const activeProfile = profiles[data.activeProfile] ? data.activeProfile : Object.keys(profiles)[0];
+        return { profiles, activeProfile, showProfileManager: typeof data.showProfileManager === "boolean" ? data.showProfileManager : true };
+      }
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  return null;
+}
+
+// Runs when a new local day starts: closes yesterday, applies streak freezes or resets the streak.
+export function rolloverPatch(u, today) {
+  if (u.daily?.date === today) return null;
+  let dayStreak = u.dayStreak || 0;
+  let streakFreezes = u.streakFreezes || 0;
+  let lastGoalDate = u.lastGoalDate;
+  let streakNotice = null;
+  if (lastGoalDate && dayStreak > 0) {
+    const missed = daysBetween(lastGoalDate, today) - 1;
+    if (missed > 0) {
+      if (streakFreezes >= missed) {
+        streakFreezes -= missed;
+        lastGoalDate = addDays(-1, today);
+        streakNotice = { ok: true, text: `🧊 Streak freeze used`, explanation: `You missed ${missed === 1 ? "a day" : `${missed} days`}, but your ${dayStreak}-day streak is safe.` };
+      } else {
+        streakNotice = { ok: false, text: `Your ${dayStreak}-day streak ended`, explanation: "Start a new one today — hit your daily goal to get it going." };
+        dayStreak = 0;
+      }
+    }
+  }
+  return { daily: { date: today, xp: 0, answered: 0, correct: 0 }, dayStreak, streakFreezes, lastGoalDate, streakNotice: streakNotice || u.streakNotice };
+}
+
+// Adds XP/answers to today's totals and checks the daily goal.
+export function dailyPatch(u, today, { xp = 0, answered = 0, correct = 0 }) {
+  const current = u.daily?.date === today ? u.daily : { date: today, xp: 0, answered: 0, correct: 0 };
+  const daily = { date: today, xp: current.xp + xp, answered: current.answered + answered, correct: current.correct + correct };
+  const history = Object.fromEntries(
+    Object.entries({ ...(u.history || {}), [today]: daily.xp })
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .slice(-30)
+  );
+  const answeredHistory = Object.fromEntries(
+    Object.entries({ ...(u.answeredHistory || {}), [today]: daily.answered })
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .slice(-30)
+  );
+  const patch = { daily, history, answeredHistory };
+  let goalHit = false;
+  if (u.lastGoalDate !== today && daily.xp >= (u.dailyGoal || DEFAULT_DAILY_GOAL)) {
+    const continuing = u.lastGoalDate && daysBetween(u.lastGoalDate, today) === 1;
+    const dayStreak = (continuing ? u.dayStreak || 0 : 0) + 1;
+    patch.dayStreak = dayStreak;
+    patch.bestDayStreak = Math.max(u.bestDayStreak || 0, dayStreak);
+    patch.lastGoalDate = today;
+    patch.streakNotice = null;
+    goalHit = true;
+  }
+  return { patch, goalHit, bonusCoins: goalHit ? DAILY_GOAL_BONUS_COINS : 0 };
+}
+
+// Placement test: a few recall questions from each of the first levels.
+export function buildPlacement() {
+  return levelContent.slice(0, PLACEMENT_LEVELS).flatMap((l, i) => {
+    const words = shuffle(l.wordDrills.filter((d) => d.type === "word-en-id")).slice(0, 3);
+    const phrases = shuffle(l.phraseDrills.typing).slice(0, PLACEMENT_PER_LEVEL - words.length);
+    return [...words, ...phrases].map((d) => ({ id: d.id, level: i + 1 }));
+  });
+}
+
+// Levels skipped = consecutive levels passed from Level 1.
+export function placementLevelsPassed(items, results) {
+  let passed = 0;
+  for (let lvl = 1; lvl <= PLACEMENT_LEVELS; lvl += 1) {
+    const mine = items.filter((x) => x.level === lvl);
+    const correct = mine.filter((x) => results[x.id]).length;
+    if (mine.length && correct >= Math.min(PLACEMENT_PASS, mine.length)) passed = lvl;
+    else break;
+  }
+  return passed;
+}
+
+// A repeating daily calendar event with an alert — works on every phone without a push server.
+export function reminderIcs(time, startKey) {
+  const [hh, mm] = String(time || "19:00").split(":");
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Bali Bahasa//Reminder//EN",
+    "BEGIN:VEVENT",
+    `UID:bali-bahasa-reminder-${startKey}-${hh}${mm}@bali-bahasa`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART:${startKey.replace(/-/g, "")}T${hh}${mm}00`,
+    "DURATION:PT10M",
+    "RRULE:FREQ=DAILY",
+    "SUMMARY:🔥 Bahasa practice — keep your streak",
+    "DESCRIPTION:10 minutes of Bali Bahasa. Hit your daily goal to keep your streak alive.",
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "DESCRIPTION:Time for Bahasa practice",
+    "TRIGGER:PT0M",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\r\n");
+}
+
+// Hint: first letter of each word, rest hidden (e.g. "S___ t______ d_ S____").
+export function hintFor(answer) {
+  return String(answer).split(" ").map((w) => w.replace(/^([^A-Za-z]*[A-Za-z])([A-Za-z-]*)/, (m, a, b) => a + b.replace(/[A-Za-z]/g, "_"))).join(" ");
+}
+
+function downloadBlob(blob, filename) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// Where speech recognition can work. iPhone: only Safari itself, and (on older iOS) not the Home Screen app.
+export function voiceEnvironment() {
+  if (typeof window === "undefined") return { supported: false, ios: false, standalone: false, reason: "none" };
+  const ua = navigator.userAgent || "";
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true || Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Chrome/Firefox/Edge on iPhone expose the API but it never starts (WebKit bug 239816).
+  if (ios && /CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua)) return { supported: false, ios, standalone, reason: "ios-other-browser" };
+  if (!SR) return { supported: false, ios, standalone, reason: ios ? "ios-no-api" : "none" };
+  return { supported: true, ios, standalone, reason: "" };
+}
+
+const VOICE_HELP = {
+  "ios-other-browser": "On iPhone the mic only works in Safari. Open the app's link in Safari to use 🎤 — or tap \"I said it out loud\".",
+  "ios-no-api": "This iPhone's Safari can't do speech recognition (it needs iOS 14.5 or later). Tap \"I said it out loud\" instead.",
+  "ios-standalone": "The mic didn't start. On iPhone, speech recognition often doesn't work in the Home Screen app — open the app's link in Safari instead (bring your progress across with Profile › Backup & restore).",
+  "not-allowed": "Microphone access is blocked. iPhone: Settings › Safari › Microphone › Allow. Android: tap the lock icon by the address › Permissions › Microphone.",
+  "service-not-allowed-ios": "Turn on Siri or Dictation — Safari needs it for speech: Settings › General › Keyboard › Enable Dictation (or Settings › Siri).",
+  "service-not-allowed": "Speech recognition isn't available in this browser. Try Chrome or Safari.",
+  "no-speech": "Didn't hear anything — tap the mic and start speaking straight away.",
+  "audio-capture": "No microphone found. Check nothing else is using the mic.",
+  network: "Speech recognition needs an internet connection.",
+  "no-start": "The mic didn't start. Close other apps using the mic and try again."
+};
+
+// The Bahasa and English for any drill, from its "idn = eng" explanation line.
+export function answerPair(drill) {
+  const first = String(drill?.explanation || "").split("\n")[0];
+  const i = first.indexOf(" = ");
+  if (i < 0) return { idn: drill?.answers?.[0] || "", eng: "", line: "" };
+  return { idn: first.slice(0, i), eng: first.slice(i + 3), line: first };
+}
+
+export function testNeeded(fails = 0) {
+  return Math.max(TEST_MIN_PASS, Math.ceil(TEST_LENGTH * TEST_PASS_RATE) - fails);
+}
+
+/* ------------------------------------------------------------------ */
+/* Memory model — a simplified FSRS (Free Spaced Repetition Scheduler) */
+/* Each item has a stability (days until recall drops to 90%) and a    */
+/* difficulty (1 easy – 10 hard). Reviews land just before you'd forget. */
+/* ------------------------------------------------------------------ */
+
+const DESIRED_RETENTION = 0.9;
+const MEMORY_KNOWN_DAYS = 4; // stable for 4+ days = "known"
+const MEMORY_MASTERED_DAYS = 21; // stable for 3+ weeks = "mastered"
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const round2 = (v) => Math.round(v * 100) / 100;
+
+// Probability you can still recall it today (FSRS power forgetting curve).
+export function retrievability(mem, today) {
+  if (!mem) return 0;
+  const t = Math.max(0, daysBetween(mem.last, today));
+  return Math.pow(1 + t / (9 * mem.s), -1);
+}
+
+// 1 = forgot, 2 = hard (second try, typo, hint, slow), 3 = good, 4 = easy (fast and clean).
+export function gradeAnswer({ ok, shown, retry, typo, hint, slow, fast }) {
+  if (!ok || shown) return 1;
+  if (retry || typo || hint || slow) return 2;
+  return fast ? 4 : 3;
+}
+
+export function updateMemory(mem, grade, today) {
+  if (!mem) {
+    return { s: [0.4, 1.2, 3, 7][grade - 1], d: clampNum(5 - (grade - 3) * 1.5, 1, 10), first: today, last: today, reps: 1, lapses: grade === 1 ? 1 : 0, days: grade > 1 ? 1 : 0 };
+  }
+  const elapsed = Math.max(0, daysBetween(mem.last, today));
+  const R = Math.pow(1 + elapsed / (9 * mem.s), -1);
+  let d = clampNum(mem.d - 0.7 * (grade - 3), 1, 10);
+  d += 0.1 * (5 - d); // drift gently back towards average
+  let s;
+  if (elapsed < 1) {
+    // Same-day repeats barely change long-term memory.
+    s = grade === 1 ? Math.max(0.25, mem.s * 0.5) : mem.s * (grade === 4 ? 1.3 : grade === 3 ? 1.1 : 1);
+  } else if (grade === 1) {
+    s = Math.min(mem.s, Math.max(0.25, 1.9 * Math.pow(d, -0.1) * (Math.pow(mem.s + 1, 0.3) - 1) * Math.exp(2 * (1 - R))));
+  } else {
+    const bonus = grade === 2 ? 0.5 : grade === 4 ? 1.3 : 1;
+    s = mem.s * (1 + Math.exp(1.4) * (11 - d) * Math.pow(mem.s, -0.12) * (Math.exp(1.1 * (1 - R)) - 1) * bonus);
+  }
+  // days: how many separate days you've recalled it correctly (proof it has really stuck).
+  const days = (mem.days ?? (mem.reps >= 2 ? 2 : 1)) + (grade > 1 && elapsed >= 1 ? 1 : 0);
+  return { s: round2(clampNum(s, 0.25, 365)), d: round2(d), first: mem.first || mem.last, last: today, reps: (mem.reps || 0) + 1, lapses: (mem.lapses || 0) + (grade === 1 ? 1 : 0), days: grade === 1 ? Math.max(0, days - 1) : days };
+}
+
+// Days until recall is expected to fall to the desired retention.
+export function intervalDays(mem) {
+  return Math.max(1, Math.round(9 * mem.s * (1 / DESIRED_RETENTION - 1)));
+}
+
+// Was this answer fast or slow for its kind of question?
+export function answerSpeed(drill, ms) {
+  if (!ms || ms <= 0) return { fast: false, slow: false };
+  const len = String(drill.answers?.[0] || "").length;
+  let fastMs;
+  if (drill.type === "builder") fastMs = 2000 * (drill.tiles?.length || 3);
+  else if (["word-en-id", "word-id-en", "typing"].includes(drill.type)) fastMs = 4000 + 250 * len;
+  else fastMs = 4000;
+  return { fast: ms < fastMs, slow: ms > fastMs * 3 + 5000 };
+}
+
+function chooseNext(items, stats, currentId, schedule = {}, onlyDue = false, recentIds = [], opts = {}) {
+  const today = todayKey();
+  const recentSet = new Set([currentId, ...(recentIds || [])].filter(Boolean));
+  let candidates = items.filter((x) => !recentSet.has(x.id));
+  if (onlyDue) {
+    const due = candidates.filter((x) => schedule[x.id]?.nextReview && schedule[x.id].nextReview <= today);
+    if (due.length) candidates = due;
+  }
+  if (!candidates.length) candidates = items.filter((x) => x.id !== currentId);
+  if (!candidates.length) candidates = items;
+  if (!candidates.length) return null;
+
+  const memory = opts.memory || {};
+  const priority = opts.priority || new Set();
+  const weighted = candidates.map((item) => {
+    const s = stats[item.id] || { seen: 0, correct: 0, wrong: 0, streak: 0 };
+    const m = memory[item.statsId || item.id];
+    const unseen = s.seen ? 0 : 1.5;
+    const weak = s.wrong * 3 + Math.max(0, s.seen - s.correct);
+    const mastered = Math.min(s.streak * 0.8, 4);
+    // Most likely to be forgotten first; hard items a little more often.
+    const forgetting = m ? (1 - retrievability(m, today)) * (onlyDue ? 8 : 4) + (m.d > 7 ? 1 : 0) : 0;
+    let weight = Math.max(1, 1 + unseen + weak - mastered + forgetting);
+    if (priority.has(item.topicId)) weight *= 1.6; // what you said you need Indonesian for
+    return { item, weight };
+  });
+  const total = weighted.reduce((sum, x) => sum + x.weight, 0);
+  let roll = Math.random() * total;
+  for (const entry of weighted) {
+    roll -= entry.weight;
+    if (roll <= 0) return entry.item;
+  }
+  return weighted[0].item;
+}
+
+function diffHint(wrote, correct) {
+  // Slash answers are alternatives, not words to include.
+  const alts = slashParts([correct]);
+  if (alts.length > 1) return `Any of these is right: ${alts.join(" · ")}.`;
+  const a = normalize(wrote).split(" ").filter((w) => w && w !== "/");
+  const b = normalize(correct).split(" ").filter((w) => w && w !== "/");
+  if (!a.length) return "You did not enter an answer.";
+  const missing = b.filter((w) => !a.includes(w));
+  const extra = a.filter((w) => !b.includes(w));
+  if (missing.length) return `Missing: ${missing.slice(0, 4).join(", ")}.`;
+  if (extra.length) return `Check: ${extra.slice(0, 4).join(", ")}.`;
+  return "Very close. Check word order or spelling.";
+}
+
+function safeHint(drill) {
+  if (!drill) return "Use the context first.";
+  if (drill.display === "sign") return "Think about where you'd see this sign.";
+  if (drill.type === "word-choice") return "Recognise the word before trying to recall it.";
+  if (drill.type === "word-id-en") return "Think of the everyday meaning.";
+  if (drill.type === "word-en-id") return "Recall the Bahasa word from memory.";
+  if (drill.type === "typing") return "Think of the pattern, then fill the key words.";
+  if (drill.type === "builder") return "Start with the subject or request word.";
+  if (drill.type === "listening") return "Listen first — only reveal the text if you're stuck.";
+  if (drill.type === "conversation") return "Choose the reply that fits the situation.";
+  if (drill.type === "speak") return "Listen first, then say it at a relaxed pace — clear beats fast.";
+  return "Use context, not guessing.";
+}
+
+/* ------------------------------------------------------------------ */
+/* Styles                                                              */
+/* ------------------------------------------------------------------ */
+
+const SIGN_COLORS = {
+  blue: { background: "#1d4ed8", color: "#fff" },
+  red: { background: "#dc2626", color: "#fff" },
+  yellow: { background: "#facc15", color: "#111827" },
+  green: { background: "#15803d", color: "#fff" },
+  white: { background: "#f8fafc", color: "#111827" }
+};
+
+const styles = {
+  page: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 128px", boxSizing: "border-box" },
+  focusPage: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 28px", boxSizing: "border-box" },
+  wrap: { maxWidth: 540, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 },
+  card: { background: "rgba(255,255,255,.06)", border: "1px solid rgba(255,255,255,.10)", borderRadius: 24, padding: 16, boxShadow: "0 18px 50px rgba(0,0,0,.24)", backdropFilter: "blur(12px)" },
+  hero: { background: "linear-gradient(135deg,rgba(16,185,129,.22),rgba(34,211,238,.12))", border: "1px solid rgba(134,239,172,.25)", borderRadius: 28, padding: 18 },
+  title: { fontSize: 31, lineHeight: 1.05, margin: "8px 0", fontWeight: 900 },
+  text: { color: "#b8c5d7", lineHeight: 1.5, margin: 0 },
+  muted: { color: "#94a3b8" },
+  pill: { display: "inline-flex", padding: "6px 12px", borderRadius: 999, background: "rgba(16,185,129,.12)", color: "#9af3d4", border: "1px solid rgba(16,185,129,.28)", fontSize: 13, fontWeight: 800 },
+  row: { display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between" },
+  grid2: { display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 8 },
+  grid3: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 },
+  button: { minHeight: 46, borderRadius: 18, border: "1px solid rgba(255,255,255,.12)", background: "rgba(255,255,255,.055)", color: "#fff", padding: "0 14px", cursor: "pointer", fontWeight: 800 },
+  primary: { minHeight: 52, borderRadius: 18, border: "none", background: "#10b981", color: "white", padding: "0 16px", cursor: "pointer", fontWeight: 900, fontSize: 16 },
+  active: { background: "rgba(34,211,238,.18)", border: "1px solid rgba(103,232,249,.28)", color: "#d7fbff" },
+  warn: { background: "rgba(245,158,11,.14)", border: "1px solid rgba(245,158,11,.22)", color: "#fde68a" },
+  input: { width: "100%", minHeight: 52, background: "rgba(15,23,42,.82)", border: "1px solid rgba(255,255,255,.14)", color: "white", borderRadius: 18, padding: "0 16px", fontSize: 16, outline: "none", boxSizing: "border-box" },
+  textarea: { width: "100%", minHeight: 86, background: "rgba(15,23,42,.82)", border: "1px solid rgba(255,255,255,.14)", color: "white", borderRadius: 18, padding: 14, fontSize: 16, outline: "none", boxSizing: "border-box", resize: "vertical", lineHeight: 1.45 },
+  stat: { background: "rgba(15,23,42,.72)", borderRadius: 18, padding: 12, textAlign: "center", border: "1px solid rgba(255,255,255,.07)" },
+  item: { borderRadius: 18, padding: 12, border: "1px solid rgba(255,255,255,.10)", background: "rgba(15,23,42,.68)" },
+  choice: { textAlign: "left", minHeight: 54, padding: "12px 14px", borderRadius: 18, border: "1px solid rgba(255,255,255,.10)", background: "rgba(15,23,42,.82)", color: "white", cursor: "pointer", fontWeight: 700, lineHeight: 1.35 },
+  choiceRight: { border: "1px solid rgba(52,211,153,.7)", background: "rgba(16,185,129,.2)" },
+  choiceWrong: { border: "1px solid rgba(251,113,133,.7)", background: "rgba(244,63,94,.2)" },
+  badge: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: "rgba(34,211,238,.14)", color: "#c8fbff", border: "1px solid rgba(34,211,238,.22)", fontSize: 12, fontWeight: 800 },
+  smallBadge: { display: "inline-flex", padding: "3px 8px", borderRadius: 999, background: "rgba(255,255,255,.08)", color: "#cbd5e1", fontSize: 11, fontWeight: 800, marginLeft: 6 },
+  progress: { width: "100%", height: 9, background: "rgba(255,255,255,.08)", borderRadius: 999, overflow: "hidden" },
+  good: { borderRadius: 18, padding: 14, border: "1px solid rgba(52,211,153,.24)", background: "rgba(16,185,129,.12)", whiteSpace: "pre-line" },
+  bad: { borderRadius: 18, padding: 14, border: "1px solid rgba(251,113,133,.24)", background: "rgba(244,63,94,.12)", whiteSpace: "pre-line" },
+  banner: { borderRadius: 18, padding: 12, border: "1px solid rgba(250,204,21,.3)", background: "rgba(250,204,21,.12)", color: "#fef08a" },
+  sign: { borderRadius: 12, border: "4px solid #fff", padding: "20px 14px", textAlign: "center", fontWeight: 900, fontSize: 26, textTransform: "uppercase", letterSpacing: 0.5, boxShadow: "0 8px 24px rgba(0,0,0,.35)", margin: "14px 0" },
+  combo: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: "rgba(249,115,22,.18)", color: "#fdba74", border: "1px solid rgba(249,115,22,.35)", fontSize: 12, fontWeight: 900 },
+  bottomNav: { position: "fixed", left: 0, right: 0, bottom: 0, background: "rgba(2,6,23,.92)", backdropFilter: "blur(14px)", borderTop: "1px solid rgba(255,255,255,.10)", padding: "8px 8px 12px", zIndex: 20 },
+  navInner: { maxWidth: 540, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6 },
+  navBtn: { border: "none", borderRadius: 16, minHeight: 52, background: "transparent", color: "#94a3b8", fontWeight: 800, fontSize: 11, cursor: "pointer" },
+  navActive: { background: "rgba(16,185,129,.16)", color: "#a7f3d0" },
+  footer: { textAlign: "center", fontSize: 12, color: "rgba(255,255,255,.45)", padding: "8px 0 18px" }
+};
+
+/* ------------------------------------------------------------------ */
+/* App                                                                 */
+/* ------------------------------------------------------------------ */
+
+export default function App() {
+  // Load once, synchronously, before the first render (no risk of overwriting saved data with defaults).
+  const [initial] = useState(loadSaved);
+  const [profiles, setProfiles] = useState(() => initial?.profiles || { Tony: blankUser() });
+  const [activeProfile, setActiveProfile] = useState(() => initial?.activeProfile || "Tony");
+  // Open straight into the last learner; "Switch learner" is on Home (and in Profile).
+  const [showProfileManager, setShowProfileManager] = useState(false);
+  const [newProfileName, setNewProfileName] = useState("");
+  const [profileMessage, setProfileMessage] = useState("");
+  const [draftInput, setDraftInput] = useState("");
+  const [draftPhrase, setDraftPhrase] = useState({ idn: "", eng: "", note: "" });
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState("");
+  const [drillNonce, setDrillNonce] = useState(0);
+  const [textRevealed, setTextRevealed] = useState(false);
+  const [today, setToday] = useState(todayKey);
+  const [audioPlayed, setAudioPlayed] = useState(false);
+  const [wordQuery, setWordQuery] = useState("");
+  const [wordTopic, setWordTopic] = useState("all");
+  const [wordFilter, setWordFilter] = useState("all");
+  const [wordLimit, setWordLimit] = useState(40);
+  const [openWord, setOpenWord] = useState("");
+  const [showAddWord, setShowAddWord] = useState(false);
+  const [hintShown, setHintShown] = useState(false);
+  const [rp, setRp] = useState(null); // role-play session (local, not saved)
+  const [backupMessage, setBackupMessage] = useState("");
+  const [welcomeName, setWelcomeName] = useState("");
+  const [practiceOpen, setPracticeOpen] = useState(false);
+  const [practiceInput, setPracticeInput] = useState("");
+  const [practiceResult, setPracticeResult] = useState(null);
+  const importRef = useRef(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const recognitionRef = useRef(null);
+  const lockRef = useRef(false); // blocks double-submits while feedback is showing
+  const timerRef = useRef(null);
+  const voiceRef = useRef(null);
+  const voiceEnvRef = useRef({ supported: false, ios: false, standalone: false, reason: "" });
+  const voiceWatchdogRef = useRef(null);
+  const enVoiceRef = useRef(null);
+  const shownAtRef = useRef(Date.now()); // when the current question appeared (for answer speed)
+  const latest = useRef({}); // always-fresh handlers for delayed callbacks
+
+  const user = { ...blankUser(), ...(profiles[activeProfile] || {}) };
+  const levelInfo = levelRoadmap.find((l) => l.level === user.currentLevel) || levelRoadmap[0];
+  const lc = levelContent[levelInfo.level - 1];
+  const levelWords = lc.words;
+  const levelPhrases = lc.phrases;
+  const dailyXp = user.daily?.date === today ? user.daily.xp : 0;
+  const dailyGoal = user.dailyGoal || DEFAULT_DAILY_GOAL;
+  const goalMetToday = user.lastGoalDate === today;
+
+  const updateUser = (patch) =>
+    setProfiles((prev) => {
+      const currentUser = { ...blankUser(), ...(prev[activeProfile] || {}) };
+      const resolved = typeof patch === "function" ? patch(currentUser) : patch;
+      return { ...prev, [activeProfile]: { ...currentUser, ...(resolved || {}) } };
+    });
+
+  /* ---------- effects ---------- */
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: APP_VERSION, profiles, activeProfile, showProfileManager }));
+    } catch {
+      /* storage unavailable (private mode) — progress lives in memory only */
+    }
+  }, [profiles, activeProfile, showProfileManager]);
+
+  useEffect(() => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const env = voiceEnvironment();
+    voiceEnvRef.current = env;
+    setVoiceSupported(Boolean(SR) && env.supported);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if ("speechSynthesis" in window) {
+      const pickVoice = () => {
+        const voices = window.speechSynthesis.getVoices();
+        voiceRef.current = voices.find((v) => v.lang === "id-ID") || voices.find((v) => v.lang?.toLowerCase().startsWith("id")) || null;
+        // English words get an English voice — Australian first.
+        const en = (code) => voices.find((v) => v.lang?.replace("_", "-").toLowerCase() === code);
+        enVoiceRef.current = en("en-au") || en("en-gb") || en("en-us") || voices.find((v) => v.lang?.toLowerCase().startsWith("en")) || null;
+      };
+      pickVoice();
+      window.speechSynthesis.onvoiceschanged = pickVoice;
+    }
+    const tick = () => {
+      setToday(todayKey());
+      setNowMs(Date.now());
+    };
+    const interval = setInterval(tick, 60000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+      clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  // New local day (or profile switch): roll the daily counters and check the streak.
+  useEffect(() => {
+    if (showProfileManager) return;
+    updateUser((u) => rolloverPatch(u, today));
+  }, [today, activeProfile, showProfileManager]);
+
+  useEffect(() => {
+    setDraftInput("");
+    setTextRevealed(false);
+    setVoiceMessage("");
+    setAudioPlayed(false);
+    setHintShown(false);
+    setPracticeOpen(false);
+    setPracticeInput("");
+    setPracticeResult(null);
+    shownAtRef.current = Date.now();
+  }, [user.currentDrillId, drillNonce, activeProfile]);
+
+  /* ---------- content ---------- */
+
+  // Your own words: practised both ways, with spaced repetition like everything else.
+  const customEntries = useMemo(
+    () =>
+      (user.phrasebook || [])
+        .filter((x) => x.idn && x.eng)
+        .map((p) => ({ key: `pb:${p.id}`, id: p.id, custom: true, statsId: `pb-en-${p.id}`, idn: p.idn, eng: p.eng, note: p.note, topicId: "phrasebook", category: "My Words", level: 1 })),
+    [user.phrasebook]
+  );
+  const phrasebookDrills = useMemo(
+    () =>
+      customEntries.flatMap((p) => {
+        const common = { sourceKey: p.key, category: "My Words", topicId: "phrasebook", scenario: "My words", explanation: withNote(`${p.idn} = ${p.eng}`, p.note), breakdown: [[p.idn, p.eng]], level: 1 };
+        return [
+          { ...common, id: `pb-${p.id}`, type: "typing", instruction: "Say this in Bahasa Indonesia", prompt: p.eng, answers: [p.idn] },
+          { ...common, id: `pb-en-${p.id}`, type: "word-id-en", instruction: "Type the English meaning", prompt: p.idn, answers: [p.eng] }
+        ];
+      }),
+    [customEntries]
   );
 
-/* ------------------------------------------------------------------ */
-/* Shared slot lists                                                   */
-/* ------------------------------------------------------------------ */
+  const content = useMemo(() => {
+    const visible = (d) => user.showMature || !d.ageGate;
+    return {
+      words: baseContent.words.filter(visible),
+      typing: [...baseContent.typing.filter(visible), ...phrasebookDrills],
+      builder: baseContent.builder.filter(visible),
+      listening: baseContent.listening.filter(visible),
+      choice: baseContent.choice.filter(visible),
+      speak: baseContent.speak.filter(visible),
+      conversation: baseContent.conversation,
+      wordStyle: baseContent.wordStyle.filter(visible),
+      affix: baseContent.affix,
+      dialogue: baseContent.dialogue,
+      phrasebook: phrasebookDrills
+    };
+  }, [user.showMature, phrasebookDrills]);
 
-const foodItems = [
-  { idn: "nasi goreng", eng: "fried rice" },
-  { idn: "mie goreng", eng: "fried noodles" },
-  { idn: "ayam goreng", eng: "fried chicken" },
-  { idn: "ikan bakar", eng: "grilled fish" },
-  { idn: "sate ayam", eng: "chicken satay" },
-  { idn: "gado-gado", eng: "vegetables with peanut sauce" },
-  { idn: "capcay", eng: "stir-fried vegetables" },
-  { idn: "bakso", eng: "meatball soup" },
-  { idn: "soto ayam", eng: "chicken soup" },
-  { idn: "nasi campur", eng: "mixed rice" },
-  { idn: "ayam betutu", eng: "Balinese spiced chicken" },
-  { idn: "lalapan", eng: "fresh vegetables with sambal" },
-  { idn: "tempe", eng: "tempeh" },
-  { idn: "tahu", eng: "tofu" },
-  { idn: "telur dadar", eng: "omelette" },
-  { idn: "sambal", eng: "chilli sauce" },
-  { idn: "babi guling", eng: "Balinese roast pork" },
-  { idn: "nasi putih", eng: "plain rice" }
-];
+  const allDrills = useMemo(
+    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.dialogue, ...phrasebookDrills], (d) => d.id),
+    [content, phrasebookDrills]
+  );
+  const drillById = useMemo(() => new Map(allDrills.map((d) => [d.id, d])), [allDrills]);
 
-const drinks = [
-  { idn: "air putih", eng: "water" },
-  { idn: "kopi", eng: "coffee" },
-  { idn: "teh", eng: "tea" },
-  { idn: "es teh", eng: "iced tea" },
-  { idn: "jus mangga", eng: "mango juice" },
-  { idn: "jus alpukat", eng: "avocado juice" },
-  { idn: "kelapa muda", eng: "young coconut" },
-  { idn: "es jeruk", eng: "iced orange juice" },
-  { idn: "kopi susu", eng: "coffee with milk" }
-];
+  // "I know it": these words/phrases are left out of lessons, reviews and weak words.
+  const knownSet = useMemo(() => new Set(user.knownKeys || []), [user.knownKeys]);
+  const keyOf = (d) => d.sourceKey || d.id;
+  const notKnown = (d) => !knownSet.has(keyOf(d));
 
-const places = [
-  { idn: "villa", eng: "the villa" },
-  { idn: "pantai", eng: "the beach" },
-  { idn: "bandara", eng: "the airport" },
-  { idn: "restoran", eng: "the restaurant" },
-  { idn: "warung", eng: "the warung" },
-  { idn: "supermarket", eng: "the supermarket" },
-  { idn: "apotek", eng: "the pharmacy" },
-  { idn: "ATM", eng: "the ATM" },
-  { idn: "hotel", eng: "the hotel" },
-  { idn: "pasar", eng: "the market" },
-  { idn: "pura", eng: "the temple" },
-  { idn: "Sanur", eng: "Sanur" },
-  { idn: "Ubud", eng: "Ubud" },
-  { idn: "Canggu", eng: "Canggu" },
-  { idn: "Seminyak", eng: "Seminyak" },
-  { idn: "Uluwatu", eng: "Uluwatu" }
-];
+  // Speaking drills are practice, not graded reviews.
+  const dueItems = useMemo(
+    () => allDrills.filter((d) => { const s = user.reviewSchedule?.[d.id]; return d.type !== "speak" && s?.nextReview && s.nextReview <= today && !knownSet.has(d.sourceKey || d.id); }),
+    [allDrills, user.reviewSchedule, today, knownSet]
+  );
+  const weakItems = useMemo(() => {
+    const wrong = new Set(user.wrongIds);
+    return allDrills.filter((d) => wrong.has(d.id) && !knownSet.has(d.sourceKey || d.id));
+  }, [allDrills, user.wrongIds, knownSet]);
 
-const staffTasks = [
-  { idn: "bersihkan kamar", eng: "clean the room" },
-  { idn: "bersihkan dapur", eng: "clean the kitchen" },
-  { idn: "ganti handuk", eng: "change the towels" },
-  { idn: "ganti seprai", eng: "change the sheets" },
-  { idn: "matikan AC", eng: "turn off the AC" },
-  { idn: "nyalakan lampu", eng: "turn on the light" },
-  { idn: "tutup pintu", eng: "close the door" },
-  { idn: "buka pintu", eng: "open the door" },
-  { idn: "cek kolam", eng: "check the pool" },
-  { idn: "buang sampah", eng: "take out the rubbish" },
-  { idn: "beli air galon", eng: "buy a water gallon" },
-  { idn: "cek kamar mandi", eng: "check the bathroom" }
-];
+  // Word bank: every word plus your own, each with a status.
+  const bankEntries = useMemo(
+    () => [...customEntries, ...wordBankEntries.filter((w) => user.showMature || !w.ageGate)],
+    [customEntries, user.showMature]
+  );
+  // Word status, counting "I know it" words as known.
+  const statusOf = (e, stats, memory = user.memory) => {
+    const st = wordStatus(e, stats, memory && Object.keys(memory).length ? memory : null);
+    return knownSet.has(e.key) && st !== "mastered" ? "known" : st;
+  };
+  const countKnown = (stats, memory = user.memory) => bankEntries.filter((e) => { const st = statusOf(e, stats, memory); return st === "known" || st === "mastered"; }).length;
+  const wordsKnown = useMemo(() => countKnown(user.drillStats || {}),
+    [user.drillStats, user.memory, bankEntries, knownSet]);
+  const entryByKey = useMemo(() => new Map(bankEntries.map((e) => [e.key, e])), [bankEntries]);
 
-const problems = [
-  { idn: "AC tidak dingin", eng: "the AC is not cold" },
-  { idn: "air panas tidak jalan", eng: "the hot water is not working" },
-  { idn: "lampu mati", eng: "the light is not working" },
-  { idn: "wifi tidak jalan", eng: "the wifi is not working" },
-  { idn: "pintu tidak bisa dibuka", eng: "the door cannot be opened" },
-  { idn: "kunci hilang", eng: "the key is missing" },
-  { idn: "toilet mampet", eng: "the toilet is blocked" },
-  { idn: "air bocor", eng: "water is leaking" },
-  { idn: "listrik mati", eng: "the power is out" },
-  { idn: "ada bau tidak enak", eng: "there is a bad smell" },
-  { idn: "ada nyamuk", eng: "there are mosquitoes" },
-  { idn: "ada semut", eng: "there are ants" }
-];
+  // Word of the day: a word from your level you don't know yet (stable for the whole day).
+  const wotd = useMemo(() => {
+    const stats = user.drillStats || {};
+    const levelKeys = new Set(levelContent[Math.max(0, Math.min(levelContent.length, user.currentLevel) - 1)].words.map((w) => itemKey(w)));
+    const skipped = new Set(user.wotdSkip?.date === today ? user.wotdSkip.keys : []);
+    const fresh = (e) => !skipped.has(e.key) && !e.recogniseOnly && !e.ageGate && statusOf(e, stats) !== "mastered" && statusOf(e, stats) !== "known";
+    // A word from your level you don't know yet; otherwise any word you don't know yet.
+    let pool = wordBankEntries.filter((e) => levelKeys.has(e.key) && fresh(e));
+    const pri = new Set(PRIORITY_OPTIONS.filter((o) => (user.priorities || []).includes(o.id)).flatMap((o) => o.topics));
+    if (pri.size) {
+      const preferred = wordBankEntries.filter((e) => pri.has(e.topicId) && fresh(e));
+      if (preferred.length) pool = preferred;
+    }
+    if (!pool.length) pool = wordBankEntries.filter((e) => !OPTIONAL_TOPIC_IDS.has(e.topicId) && fresh(e));
+    if (!pool.length) return null;
+    return pool[hashString(`${today}|${activeProfile}|${skipped.size}`) % pool.length];
+    // Re-pick only when the day, profile, level or skip list changes — not after every answer.
+  }, [today, activeProfile, user.currentLevel, user.wotdSkip, user.priorities]);
 
-const times = [
-  { idn: "sekarang", eng: "now" },
-  { idn: "nanti", eng: "later" },
-  { idn: "besok pagi", eng: "tomorrow morning" },
-  { idn: "besok sore", eng: "tomorrow afternoon" },
-  { idn: "malam ini", eng: "tonight" },
-  { idn: "jam tujuh", eng: "at seven o'clock" },
-  { idn: "jam delapan", eng: "at eight o'clock" },
-  { idn: "jam sembilan", eng: "at nine o'clock" },
-  { idn: "jam sepuluh", eng: "at ten o'clock" },
-  { idn: "setelah makan", eng: "after eating" },
-  { idn: "sebelum berangkat", eng: "before leaving" }
-];
+  const mission = MISSIONS.length ? MISSIONS[hashString(`${today}|mission|${activeProfile}`) % MISSIONS.length] : null;
+  const doubleXpActive = (user.doubleXpUntil || 0) > nowMs;
+  // Support mode: free hints while recent accuracy is low.
+  const recent = (user.recentResults || []).slice(-SUPPORT_WINDOW);
+  const recentAccuracy = recent.length ? recent.filter(Boolean).length / recent.length : null;
+  const adaptiveMode = recent.length >= 8 ? (recentAccuracy >= 0.9 ? "stretch" : recentAccuracy < SUPPORT_THRESHOLD ? "support" : "steady") : "steady";
+  const adapt = ADAPTIVE[adaptiveMode];
+  const supportMode = adaptiveMode === "support";
+  const prioritySet = new Set(PRIORITY_OPTIONS.filter((o) => (user.priorities || []).includes(o.id)).flatMap((o) => o.topics));
+  const pickOpts = { memory: user.memory || {}, priority: prioritySet };
+  const lessonLen = user.lessonLength || defaultLessonLength(user.dailyGoal || DEFAULT_DAILY_GOAL);
+  const sessionLen = user.session?.length || lessonLen;
+  const themeBg = (THEMES[user.theme] || THEMES.night).bg;
 
-// base = plain verb for "Can you ___?" / "I want to ___"; past = participle for "I have ___".
-const verbs = [
-  { idn: "makan", eng: "eat", base: "eat", past: "eaten" },
-  { idn: "minum", eng: "drink", base: "drink", past: "drunk" },
-  { idn: "pergi", eng: "go", base: "go", past: "gone" },
-  { idn: "datang", eng: "come", base: "come", past: "come" },
-  { idn: "tidur", eng: "sleep", base: "sleep", past: "slept" },
-  { idn: "belajar", eng: "study", base: "study", past: "studied" },
-  { idn: "kerja", eng: "work", base: "work", past: "worked" },
-  { idn: "beli", eng: "buy", base: "buy", past: "bought" },
-  { idn: "bayar", eng: "pay", base: "pay", past: "paid" },
-  { idn: "tunggu", eng: "wait", base: "wait", past: "waited" },
-  { idn: "lihat", eng: "see / look", base: "look", past: "seen" },
-  { idn: "cari", eng: "look for", base: "look for it", past: "looked for it" },
-  { idn: "pakai", eng: "use / wear", base: "use it", past: "used it" },
-  { idn: "ambil", eng: "take / get", base: "take it", past: "taken it" },
-  { idn: "kirim", eng: "send", base: "send it", past: "sent it" },
-  { idn: "bantu", eng: "help", base: "help", past: "helped" }
-];
+  // Streak notices show as a small banner that clears itself.
+  useEffect(() => {
+    if (!user.streakNotice) return undefined;
+    const t = setTimeout(() => updateUser({ streakNotice: null }), 7000);
+    return () => clearTimeout(t);
+  }, [user.streakNotice?.text, activeProfile]);
 
-const adjectives = [
-  { idn: "baik", eng: "good / fine" },
-  { idn: "enak", eng: "tasty / nice" },
-  { idn: "mahal", eng: "expensive" },
-  { idn: "murah", eng: "cheap" },
-  { idn: "dekat", eng: "near" },
-  { idn: "jauh", eng: "far" },
-  { idn: "cepat", eng: "fast" },
-  { idn: "lama", eng: "a long time" },
-  { idn: "panas", eng: "hot" },
-  { idn: "dingin", eng: "cold" },
-  { idn: "bersih", eng: "clean" },
-  { idn: "kotor", eng: "dirty" },
-  { idn: "ramai", eng: "busy / crowded" },
-  { idn: "sepi", eng: "quiet" },
-  { idn: "mudah", eng: "easy" },
-  { idn: "susah", eng: "difficult" }
-];
+  // In-app reminder: if the app is open (even in a background tab) at reminder time and today's goal isn't done.
+  useEffect(() => {
+    if (!user.notifyInApp || showProfileManager || user.lastGoalDate === today || user.notifiedDate === today) return;
+    const d = new Date(nowMs);
+    const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    if (hhmm < (user.reminderTime || "19:00")) return;
+    const left = Math.max(0, dailyGoal - dailyXp);
+    const body = user.dayStreak ? `${left} XP to keep your ${user.dayStreak}-day streak 🔥` : `${left} XP to hit today's goal`;
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        const show = () => new Notification("Bali Bahasa", { body, tag: "daily-reminder" });
+        if (navigator.serviceWorker?.getRegistration) {
+          navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.showNotification("Bali Bahasa", { body, tag: "daily-reminder" }) : show())).catch(show);
+        } else {
+          show();
+        }
+      }
+    } catch {
+      /* notifications unavailable */
+    }
+    updateUser({ notifiedDate: today });
+  }, [nowMs, user.notifyInApp, today]);
 
-const people = [
-  { idn: "saya", eng: "I / me" },
-  { idn: "aku", eng: "I / me (informal)", note: "Informal — with friends and family." },
-  { idn: "kamu", eng: "you (informal)", note: "Informal. Use Bapak/Ibu or a name with older people." },
-  { idn: "Anda", eng: "you (formal)", note: "Formal — signs, business, and strangers." },
-  { idn: "dia", eng: "he / she" },
-  { idn: "kita", eng: "we / us (including you)", note: "Inclusive — includes the person you're talking to." },
-  { idn: "kami", eng: "we / us (not including you)", note: "Exclusive — does NOT include the person you're talking to." },
-  { idn: "mereka", eng: "they" },
-  { idn: "tamu", eng: "guest" },
-  { idn: "sopir", eng: "driver", note: "Also commonly written 'supir'." },
-  { idn: "teman", eng: "friend" },
-  { idn: "orang", eng: "person / people" }
-];
+  const selectedPack = survivalPacks.find((p) => p.id === user.selectedPackId) || survivalPacks[0];
 
-const needs = [
-  { idn: "bantuan", eng: "help" },
-  { idn: "air", eng: "water" },
-  { idn: "taksi", eng: "a taxi" },
-  { idn: "uang tunai", eng: "cash" },
-  { idn: "istirahat", eng: "a rest" },
-  { idn: "obat", eng: "medicine" },
-  { idn: "handuk", eng: "a towel" },
-  { idn: "charger", eng: "a charger" }
-];
+  /* ---------- level stages ---------- */
 
-// Very common everyday words that were missing. [idn, eng, type, note, sense]
-// sense: set when another word has the same spelling (tahu = tofu, tahu = know) so both are kept.
-const commonWords = [
-  ["dengan", "with", "preposition"],
-  ["untuk", "for", "preposition"],
-  ["harus", "must / have to", "verb helper"],
-  ["boleh", "may / allowed", "verb helper", "Boleh? on its own = Is that OK? / May I?"],
-  ["jangan", "don't", "verb helper", "Jangan + verb: Jangan pedas = not spicy, please."],
-  ["masih", "still", "adverb"],
-  ["baru", "new / just (recently)", "adjective"],
-  ["banyak", "a lot / many", "quantity"],
-  ["sedikit", "a little / a few", "quantity"],
-  ["sangat", "very", "adverb", "In casual talk people say 'banget' after the word: enak banget."],
-  ["paling", "most", "adverb", "paling enak = the tastiest"],
-  ["semua", "all / everyone", "quantity"],
-  ["hanya", "only", "adverb"],
-  ["saja", "just", "adverb", "Often shortened to 'aja' in speech."],
-  ["lagi", "again / more", "adverb", "Also means 'currently' in casual speech: lagi makan = eating right now."],
-  ["bukan", "not (with nouns)", "core", "tidak for verbs and adjectives, bukan for nouns: bukan saya = not me."],
-  ["sama", "same", "adjective", "Also 'with' in casual speech: sama teman = with a friend."],
-  ["jadi", "so / become", "connector"],
-  ["seperti", "like / as", "preposition"],
-  ["begitu", "like that", "adverb", "Often 'gitu' in casual speech."],
-  ["sering", "often", "adverb"],
-  ["waktu", "time / when", "noun"],
-  ["dulu", "first (before something else)", "adverb", "Makan dulu = eat first. Also means 'in the past'."],
-  ["tadi", "earlier today", "time"],
-  ["mana", "which", "question", "di mana = where, yang mana = which one"],
-  ["sendiri", "alone / by yourself", "adverb"],
-  ["pulang", "go home", "verb"],
-  ["bilang", "say / tell", "verb"],
-  ["tanya", "ask", "verb"],
-  ["kasih", "give", "verb", "Kasih tahu = let someone know. Terima kasih = thank you (literally 'receive giving')."],
-  ["rumah", "house / home", "noun"],
-  ["nama", "name", "noun"],
-  ["air", "water", "noun"],
-  ["tahu", "know", "verb", "Same spelling as tahu (tofu) — context tells you which. Saya tidak tahu = I don't know.", "know"]
-];
+  const stageStats = (stage, stats = user.drillStats || {}, known = knownSet) => {
+    const knownIds = new Set(allDrills.filter((d) => known.has(d.sourceKey || d.id)).map((d) => d.id));
+    const correctOnce = (id) => (stats[id]?.correct || 0) >= 1 || knownIds.has(id);
+    const measure = (done, total, rate) => ({ done, total, target: total ? Math.max(1, Math.ceil(total * Math.min(0.9, rate * adapt.passScale))) : 0 });
+    if (stage === "word-choice") {
+      const d = lc.wordDrills.filter((x) => x.type === "word-choice");
+      return measure(d.filter((x) => correctOnce(x.id)).length, d.length, STAGE_PASS_RATES[stage]);
+    }
+    if (stage === "word-typing") {
+      let d = lc.wordDrills.filter((x) => x.type === "word-en-id");
+      if (!d.length) d = lc.wordDrills.filter((x) => x.type === "word-id-en");
+      return measure(d.filter((x) => correctOnce(x.id)).length, d.length, STAGE_PASS_RATES[stage]);
+    }
+    if (stage === "phrases") {
+      const d = lc.phraseDrills.typing;
+      return measure(d.filter((x) => correctOnce(x.id) || correctOnce(`builder-${x.sourceKey}`)).length, d.length, STAGE_PASS_RATES[stage]);
+    }
+    if (stage === "conversation") {
+      const d = lc.conversation;
+      return measure(d.filter((x) => correctOnce(x.id)).length, d.length, STAGE_PASS_RATES[stage]);
+    }
+    if (stage === "test") {
+      const t = user.levelProgress?.[user.currentLevel]?.test || { asked: 0, correct: 0 };
+      return { done: t.asked, total: TEST_LENGTH, target: TEST_LENGTH, correct: t.correct };
+    }
+    return { done: 0, total: 0, target: 0 };
+  };
+  const stageComplete = (s) => s.total === 0 || s.done >= s.target;
 
-// Most useful everyday words first: how often they're spoken, nudged so the survival words
-// you need on day one in Bali (thank you, please, sorry, eat, drink) come at the very start.
-// Levels teach these before topic vocabulary. Words not listed keep their topic order.
-// "word#sense" picks one meaning of a word spelled the same as another (tahu#know vs tahu = tofu).
-export const commonWordOrder = [
-  // Level 1
-  "saya", "kamu", "ya", "tidak", "terima kasih", "tolong", "maaf", "ini", "itu", "ada", "apa", "mau", "bisa", "berapa",
-  "di", "ke", "dari", "makan", "minum", "baik",
-  // Level 2
-  "sudah", "belum", "tahu#know", "yang", "dan", "tapi", "dia", "kita", "dengan", "untuk", "juga", "lagi", "saja", "kalau", "sama",
-  "banyak", "sekarang", "nanti", "besok", "enak", "mahal",
-  // Level 3
-  "siapa", "kapan", "kenapa", "harus", "boleh", "jangan", "tadi", "masih", "baru", "semua", "sangat", "bukan", "jadi",
-  "karena", "pergi", "datang", "pulang", "bilang", "tanya", "kasih",
-  // Level 4
-  "beli", "bayar", "tunggu", "lihat", "cari", "pakai", "ambil", "mereka", "orang", "rumah", "air", "uang", "hari", "sini",
-  "sana", "murah", "besar", "kecil",
-  // Level 5
-  "dekat", "jauh", "lama", "sedikit", "lebih", "paling", "terlalu", "hanya", "seperti", "begitu", "sering", "waktu",
-  "dulu", "sendiri", "nama", "atau",
-  // Level 6
-  "akan", "sedang", "mungkin", "bagaimana", "perlu", "aku", "kami", "Anda", "teman", "kerja", "tidur", "suka", "coba",
-  "jalan", "pagi", "malam", "jam", "kemarin", "cepat"
-];
+  const nextStageAfter = (stage, stats, known = knownSet) => {
+    for (let i = STAGES.indexOf(stage) + 1; i < STAGES.length; i += 1) {
+      const candidate = STAGES[i];
+      if (candidate === "test") return "test";
+      if (!stageComplete(stageStats(candidate, stats, known))) return candidate;
+    }
+    return "test";
+  };
 
-// Word building: a few prefixes and suffixes turn one root into many words.
-// examples: [root, root meaning, new word, new word meaning]
-export const wordBuilding = [
-  {
-    id: "ber", affix: "ber-", level: 2,
-    meaning: "doing something, or having something — mostly verbs with no object",
-    tip: "ber + jalan = berjalan (to walk). In a few words it's just be-: bekerja (to work).",
-    examples: [
-      ["jalan", "walk / road", "berjalan", "to walk"],
-      ["main", "play", "bermain", "to play"],
-      ["bicara", "talk", "berbicara", "to speak"],
-      ["henti", "stop", "berhenti", "to stop"],
-      ["tanya", "ask", "bertanya", "to ask a question"],
-      ["istirahat", "rest", "beristirahat", "to take a rest"],
-      ["kerja", "work", "bekerja", "to work"],
-      ["dua", "two", "berdua", "the two of us / as a pair"]
-    ]
-  },
-  {
-    id: "nya", affix: "-nya", level: 2,
-    meaning: "his / her / its — and very often just 'the'",
-    tip: "Harganya berapa? = How much is it (the price)? You'll hear -nya everywhere.",
-    examples: [
-      ["nama", "name", "namanya", "his / her name"],
-      ["harga", "price", "harganya", "the price (of it)"],
-      ["kunci", "key", "kuncinya", "the key"],
-      ["kamar", "room", "kamarnya", "the room"],
-      ["rumah", "house", "rumahnya", "his / her house"],
-      ["mobil", "car", "mobilnya", "the car"],
-      ["sopir", "driver", "sopirnya", "the driver"]
-    ]
-  },
-  {
-    id: "di", affix: "di-", level: 3,
-    meaning: "is done (passive) — the thing it happened to comes first",
-    tip: "You'll see it on signs: Dijual (for sale), Dilarang (forbidden), Ditutup (closed). Written joined to the verb — unlike 'di' meaning 'at'.",
-    examples: [
-      ["jual", "sell", "dijual", "for sale / is sold"],
-      ["tutup", "close", "ditutup", "is closed"],
-      ["buka", "open", "dibuka", "is opened"],
-      ["cuci", "wash", "dicuci", "is washed"],
-      ["bayar", "pay", "dibayar", "is paid"],
-      ["makan", "eat", "dimakan", "is eaten"],
-      ["larang", "forbid", "dilarang", "is forbidden"],
-      ["ambil", "take", "diambil", "is taken / picked up"]
-    ]
-  },
-  {
-    id: "an", affix: "-an", level: 3,
-    meaning: "turns an action into a thing",
-    tip: "makan (eat) → makanan (food), minum (drink) → minuman (a drink).",
-    examples: [
-      ["makan", "eat", "makanan", "food"],
-      ["minum", "drink", "minuman", "a drink / drinks"],
-      ["main", "play", "mainan", "toy"],
-      ["pakai", "wear", "pakaian", "clothes"],
-      ["tulis", "write", "tulisan", "writing"],
-      ["bayar", "pay", "bayaran", "payment / wages"],
-      ["manis", "sweet", "manisan", "sweets / candied fruit"]
-    ]
-  },
-  {
-    id: "kan", affix: "-kan", level: 4,
-    meaning: "make it happen, or do it to something — perfect for instructions",
-    tip: "Tolong matikan AC = Please turn off the AC. Tolong bersihkan kamar = Please clean the room.",
-    examples: [
-      ["bersih", "clean", "bersihkan", "clean it"],
-      ["mati", "off / dead", "matikan", "turn it off"],
-      ["nyala", "on / lit", "nyalakan", "turn it on"],
-      ["siap", "ready", "siapkan", "get it ready"],
-      ["panas", "hot", "panaskan", "heat it up"],
-      ["tunjuk", "point", "tunjukkan", "show it"],
-      ["pesan", "order", "pesankan", "order it for someone"]
-    ]
-  },
-  {
-    id: "meN", affix: "me-", level: 4,
-    meaning: "the active 'doing' form — common in writing and polite speech",
-    tip: "The start changes: b→mem (membeli), p drops→mem (memakai), t drops→men (menulis), c→men (mencari), k drops→meng (mengirim), a vowel→meng (mengambil), s drops→meny (menyapu), l/m/n/r→me (melihat). In casual talk people often drop it: 'Saya beli'.",
-    examples: [
-      ["beli", "buy", "membeli", "to buy"],
-      ["pakai", "use / wear", "memakai", "to use / wear"],
-      ["tulis", "write", "menulis", "to write"],
-      ["cari", "look for", "mencari", "to look for"],
-      ["kirim", "send", "mengirim", "to send"],
-      ["ambil", "take", "mengambil", "to take"],
-      ["sapu", "sweep", "menyapu", "to sweep"],
-      ["lihat", "see", "melihat", "to see"],
-      ["masak", "cook", "memasak", "to cook"],
-      ["baca", "read", "membaca", "to read"]
-    ]
-  },
-  {
-    id: "peN", affix: "pe-", level: 5,
-    meaning: "the person (or thing) that does it — like '-er' in English",
-    tip: "Same sound changes as me-: jual → penjual (seller), beli → pembeli (buyer).",
-    examples: [
-      ["jual", "sell", "penjual", "seller"],
-      ["beli", "buy", "pembeli", "buyer"],
-      ["tulis", "write", "penulis", "writer"],
-      ["main", "play", "pemain", "player"],
-      ["jaga", "guard", "penjaga", "guard / attendant"],
-      ["curi", "steal", "pencuri", "thief"],
-      ["bersih", "clean", "pembersih", "cleaner (product)"]
-    ]
-  },
-  {
-    id: "ter", affix: "ter-", level: 5,
-    meaning: "the most… — or something that happened by itself or by accident",
-    tip: "ATM terdekat = the nearest ATM. Pintunya terkunci = the door is locked.",
-    examples: [
-      ["besar", "big", "terbesar", "biggest"],
-      ["murah", "cheap", "termurah", "cheapest"],
-      ["enak", "tasty", "terenak", "tastiest"],
-      ["dekat", "near", "terdekat", "nearest"],
-      ["kunci", "lock", "terkunci", "locked"],
-      ["lambat", "slow", "terlambat", "late"],
-      ["jatuh", "fall", "terjatuh", "fell (by accident)"]
-    ]
-  },
-  {
-    id: "keAn", affix: "ke-…-an", level: 6,
-    meaning: "turns a word into an idea (health, safety) — or 'hit by' something",
-    tip: "Kehujanan = got caught in the rain. Kepanasan = suffering from the heat.",
-    examples: [
-      ["sehat", "healthy", "kesehatan", "health"],
-      ["bersih", "clean", "kebersihan", "cleanliness"],
-      ["aman", "safe", "keamanan", "security"],
-      ["cantik", "beautiful", "kecantikan", "beauty"],
-      ["hujan", "rain", "kehujanan", "caught in the rain"],
-      ["panas", "hot", "kepanasan", "suffering from the heat"],
-      ["dingin", "cold", "kedinginan", "feeling cold"]
-    ]
+  const levelFraction = (() => {
+    if (user.learningStage === "intro") return 0;
+    if (user.learningStage === "mastered") return 1;
+    const idx = STAGES.indexOf(user.learningStage);
+    const s = stageStats(user.learningStage);
+    const frac = s.target ? Math.min(1, s.done / s.target) : 1;
+    return (Math.max(0, idx) + frac) / STAGES.length;
+  })();
+
+  const drillsForStage = (stage) => {
+    const pd = lc.phraseDrills;
+    if (stage === "word-choice" || stage === "intro") {
+      // Once you've recognised a word, switch it to typing the meaning — less tapping, faster recall.
+      const stats = user.drillStats || {};
+      return lc.wordDrills
+        .filter((d) => d.type === "word-choice")
+        // Stretch mode fast-tracks straight to producing the word in Bahasa.
+        .map((d) => ((stats[d.id]?.correct || 0) >= 1 ? lc.wordDrills.find((x) => x.id === `word-${adaptiveMode === "stretch" ? "en-id" : "id-en"}-${d.sourceKey}`) || lc.wordDrills.find((x) => x.id === `word-id-en-${d.sourceKey}`) || d : d));
+    }
+    if (stage === "word-typing") {
+      if (adaptiveMode === "stretch") return lc.wordDrills.filter((d) => d.type === "word-en-id"); // recall only
+      if (adaptiveMode === "support") return lc.wordDrills; // recognition mixed back in
+      return lc.wordDrills.filter((d) => d.type !== "word-choice");
+    }
+    if (stage === "phrases") {
+      if (adaptiveMode === "stretch") return [...pd.builder, ...pd.typing];
+      if (adaptiveMode === "support") return [...pd.choice, ...pd.listening, ...pd.builder, ...pd.typing];
+      return [...pd.choice, ...pd.builder, ...pd.typing];
+    }
+    if (stage === "conversation") return lc.conversation.length ? lc.conversation : [...pd.listening, ...pd.typing];
+    if (stage === "test") {
+      const test = [...lc.wordDrills.filter((d) => d.type === "word-en-id"), ...pd.typing, ...pd.builder, ...lc.conversation];
+      return test.length ? test : lc.wordDrills;
+    }
+    if (stage === "mastered") {
+      return [...content.typing.filter((d) => d.topicId !== "phrasebook" && !OPTIONAL_TOPIC_IDS.has(d.topicId)), ...content.words.filter((d) => d.type === "word-en-id" && !OPTIONAL_TOPIC_IDS.has(d.topicId))];
+    }
+    return lc.wordDrills;
+  };
+
+  // One-pass rounds hide items already done (the item on screen stays visible while its feedback shows).
+  const onePass = (list) => {
+    const done = new Set(user.passDone || []);
+    return list.filter((d) => !done.has(d.id) || d.id === user.currentDrillId);
+  };
+
+  const getPool = (flow, stage = user.learningStage) => {
+    const list = getPoolRaw(flow, stage);
+    return KNOWN_EXEMPT_FLOWS.has(flow) ? list : list.filter(notKnown);
+  };
+
+  const getPoolRaw = (flow, stage = user.learningStage) => {
+    const topic = user.selectedTopicId;
+    switch (flow) {
+      case "level": {
+        const d = drillsForStage(stage);
+        return d.length ? d : lc.wordDrills;
+      }
+      case "review": return dueItems;
+      case "weak": return weakItems;
+      case "topic": {
+        const t = content.typing.filter((d) => d.topicId === topic);
+        return t.length ? t : content.listening.filter((d) => d.topicId === topic);
+      }
+      case "topic-words": return content.words.filter((d) => d.topicId === topic);
+      case "topic-builder": return content.builder.filter((d) => d.topicId === topic);
+      case "topic-listening": return content.listening.filter((d) => d.topicId === topic);
+      case "topic-choice": return content.choice.filter((d) => d.topicId === topic);
+      case "pack": return content.typing.filter((d) => selectedPack.topics.includes(d.topicId));
+      case "phrasebook": return content.phrasebook;
+      case "placement": {
+        const done = user.placement?.results || {};
+        return (user.placement?.items || []).filter((x) => !(x.id in done)).map((x) => drillById.get(x.id)).filter(Boolean);
+      }
+      case "topic-speak": return content.speak.filter((d) => d.topicId === topic);
+      case "topic-flash": return bankEntries.filter((e) => e.topicId === topic).map(makeFlashcard);
+      case "dialogue": return content.dialogue.filter((d) => d.dialogueId === user.dialogueFocus);
+      case "affix": {
+        // Meaning questions until you've got each one right, then building the words too.
+        const all = content.affix.filter((d) => !user.affixFocus || d.affixId === user.affixFocus);
+        const stats = user.drillStats || {};
+        return all.filter((d) => d.type !== "typing" || (stats[d.id.replace("affix-build-", "affix-mean-")]?.correct || 0) >= 1);
+      }
+      case "flashcards": return onePass((user.flashDeck || []).map((k) => entryByKey.get(k)).filter(Boolean).map(makeFlashcard));
+      case "focus": {
+        // Starred words, word of the day, or one word from the word bank — one pass, no endless repeats.
+        const keys = new Set(user.focusKeys || []);
+        return onePass(allDrills.filter((d) => keys.has(d.sourceKey) && (d.id.startsWith("word-") || d.id.startsWith("pb-"))));
+      }
+      default: return content.typing;
+    }
+  };
+
+  const pool = getPool(user.currentFlow);
+  // Keep showing the answered drill during feedback even if it just left the pool (e.g. a review item answered correctly).
+  const injectedDrill = user.injected && user.injected.id === user.currentDrillId ? drillById.get(user.injected.id) : null;
+  const current = injectedDrill || pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? drillById.get(user.currentDrillId) : null) || pool[0] || null;
+  const injectedKind = injectedDrill ? user.injected.kind : null;
+
+  // Options/tiles are built when a drill is shown, not at load — fresh distractors every time.
+  const currentOptions = useMemo(() => (current && current.type !== "builder" && current.optionSource ? buildOptions(current) : []),
+    [current?.id, drillNonce]);
+  const currentTiles = useMemo(() => (current?.type === "builder" ? shuffle(current.tiles || []) : []),
+    [current?.id, drillNonce]);
+
+  /* ---------- audio ---------- */
+
+  const playSound = (type) => {
+    if (user.muted) return;
+    try {
+      const audio = new Audio(`/sounds/${type}.mp3`);
+      audio.volume = 0.45;
+      audio.play().catch(() => {});
+    } catch { /* ignore */ }
+  };
+  const buzz = (pattern) => {
+    try { if (!user.muted && navigator.vibrate) navigator.vibrate(pattern); } catch { /* ignore */ }
+  };
+  // lang: "id" (default) or "en" — English is read with an English voice and accent.
+  const speak = (text, rate = NORMAL_RATE, lang = "id") => {
+    if (!("speechSynthesis" in window) || !text) return;
+    if (lang === "id") setAudioPlayed(true);
+    const synth = window.speechSynthesis;
+    const voice = lang === "en" ? enVoiceRef.current : voiceRef.current;
+    const make = (chunk, r) => {
+      const u = new SpeechSynthesisUtterance(chunk);
+      u.lang = lang === "en" ? voice?.lang || "en-AU" : "id-ID";
+      try {
+        if (voice) u.voice = voice;
+      } catch {
+        /* fall back to the lang setting */
+      }
+      u.rate = r;
+      return u;
+    };
+    // Slow mode: many phones barely change speed (some voices ignore it), so read phrases
+    // one word at a time — each word is its own utterance, which leaves a clear gap between words.
+    const slow = rate <= SLOW_RATE;
+    const lines = String(text).split("\n").filter(Boolean);
+    const words = String(text).replace(/[?.!,;:]+/g, " ").split(/\s+/).filter(Boolean);
+    let queue;
+    if (lines.length > 1) {
+      // A dialogue: one utterance per line, alternating a lower and a higher voice so you can tell speakers apart.
+      queue = lines.map((line, i) => {
+        const u = make(line, slow ? SLOW_WORD_RATE + 0.1 : rate);
+        u.pitch = i % 2 ? 1.35 : 0.8;
+        return u;
+      });
+    } else queue = slow && words.length > 1 ? words.map((w) => make(w, SLOW_WORD_RATE)) : [make(text, rate)];
+    const busy = synth.speaking || synth.pending;
+    synth.cancel();
+    const play = () => queue.forEach((u) => synth.speak(u));
+    // iPhone sometimes drops speech queued straight after cancel(); give it a moment.
+    if (busy) setTimeout(play, 80);
+    else play();
+  };
+
+  useEffect(() => {
+    if (user.activeTab === "train" && (current?.type === "listening" || current?.type === "speak")) speak(current.prompt, current.lines ? DIALOGUE_RATE : NORMAL_RATE);
+  }, [current?.id, drillNonce, user.activeTab]);
+
+  /* ---------- flow control ---------- */
+
+  const clearTimer = () => {
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
+
+  // extra: state needed by the flow (e.g. focusKeys, flashDeck) — applied before the pool is read.
+  const startFlow = (flow, stage, extra = {}) => {
+    clearTimer();
+    lockRef.current = false;
+    const st = stage || user.learningStage;
+    const saved = { focusKeys: user.focusKeys, flashDeck: user.flashDeck, passDone: user.passDone, currentDrillId: user.currentDrillId };
+    Object.assign(user, { passDone: [], currentDrillId: "" }, extra);
+    const p = getPool(flow, st);
+    Object.assign(user, saved);
+    if (!p.length) {
+      const explanation = flow === "review" ? "No reviews due — come back tomorrow." : flow === "weak" ? "No weak items right now. Nice work." : "Try another topic or mode.";
+      updateUser({ feedback: { ok: flow === "review" || flow === "weak", text: "Nothing to practise here", explanation } });
+      return;
+    }
+    let first = chooseNext(p, user.drillStats, null, user.reviewSchedule, flow === "review", [], pickOpts);
+    // Today's lesson: plan its length and how much revision it holds, and open with the most-forgotten review.
+    const planned = flow === "level" && st !== "test";
+    const dueCount = planned ? dueItems.filter((x) => x.topicId !== "phrasebook" && notKnown(x)).length : 0;
+    const reviewTarget = planned ? Math.min(dueCount, Math.round(lessonLen * REVIEW_SHARE[adaptiveMode])) : 0;
+    const warmUp = reviewTarget ? pickDueReview(new Set()) : null;
+    if (warmUp) first = warmUp;
+    const plan = { length: flow === "level" && st !== "test" ? lessonLen : SESSION_LENGTH, reviewTarget, reviews: warmUp ? 1 : 0 };
+    const levelPatch = {};
+    if (flow === "level" && st === "test" && !user.levelProgress?.[user.currentLevel]?.test) {
+      levelPatch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...(user.levelProgress?.[user.currentLevel] || {}), test: { asked: 0, correct: 0 } } };
+    }
+    updateUser({ ...levelPatch, passDone: [], ...extra, activeTab: "train", currentFlow: flow, learningStage: st, currentDrillId: first.id, feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", builderAnswer: [], session: blankSession(plan), combo: 0, injected: warmUp ? { id: warmUp.id, kind: "review" } : null, lastInjectAt: warmUp ? 0 : -1 });
+    setDrillNonce((n) => n + 1);
+    setDraftInput("");
+  };
+
+  // Share of this level's words you already know (from earlier levels, placement, or "I know it").
+  const levelKnownShare = () => {
+    if (!levelWords.length) return 0;
+    const known = levelWords.filter((w) => {
+      const k = itemKey(w);
+      if (knownSet.has(k)) return true;
+      const e = entryByKey.get(k) || bankEntries.find((b) => normalize(b.idn) === normalize(w.idn) && b.eng === w.eng);
+      const st = e ? statusOf(e, user.drillStats || {}) : "new";
+      return st === "known" || st === "mastered";
+    }).length;
+    return known / levelWords.length;
+  };
+
+  // Multiple choice is the weakest way to remember words: skip it if you already know most of them.
+  const startLevel = (opts = {}) => {
+    let st = user.learningStage === "intro" ? "word-choice" : user.learningStage;
+    if (st === "word-choice" && (opts.skipChoice || levelKnownShare() >= ADAPT_SKIP_KNOWN)) {
+      startFlow("level", "word-typing");
+      return;
+    }
+    startFlow("level", st);
+  };
+
+  const exitTraining = () => {
+    clearTimer();
+    lockRef.current = false;
+    updateUser({ activeTab: "learn", feedback: null, builderAnswer: [] });
+  };
+
+  // Something you've already got right, in a style you haven't used lately (listening, speaking, building, typing…).
+  const pickStyleSwitch = (avoid) => {
+    const stats = user.drillStats || {};
+    const learned = new Set();
+    Object.entries(stats).forEach(([id, st]) => { if ((st.correct || 0) >= 1) { const d = drillById.get(id); if (d) learned.add(keyOf(d)); } });
+    if (!learned.size) return null;
+    const levelKeys = new Set([...lc.wordDrills, ...Object.values(lc.phraseDrills).flat()].map(keyOf));
+    const cands = allDrills.filter((d) => learned.has(keyOf(d)) && d.type !== "conversation" && d.topicId !== AFFIX_TOPIC_ID && !d.lines && !avoid.has(d.id) && notKnown(d) && !OPTIONAL_TOPIC_IDS.has(d.topicId));
+    if (!cands.length) return null;
+    const used = user.session?.types || [];
+    const lastTypes = new Set([current?.type, ...used.slice(-2)].map((t) => STYLE_NAMES[t]));
+    const count = (t) => used.filter((x) => STYLE_NAMES[x] === STYLE_NAMES[t]).length;
+    // Stretch mode: recall and speaking rather than tapping.
+    const styles = [...new Set(cands.map((d) => d.type))].filter((t) => !lastTypes.has(STYLE_NAMES[t]) && !(adaptiveMode === "stretch" && STYLE_NAMES[t] === "multiple choice"));
+    if (!styles.length) return null;
+    // Least-used style this lesson first; ties broken at random.
+    const minUse = Math.min(...styles.map(count));
+    const pickStyles = styles.filter((t) => count(t) === minUse);
+    const type = pickStyles[Math.floor(Math.random() * pickStyles.length)];
+    const mem = user.memory || {};
+    const ofType = cands.filter((d) => d.type === type);
+    // This level's items first, then ones you haven't tried in this style, then the most-forgotten.
+    const score = (d) => (levelKeys.has(keyOf(d)) ? 0 : 2) + (stats[d.id]?.seen ? 1 : 0) + retrievability(mem[d.id], today) + Math.random() * 0.5;
+    return ofType.sort((a, b) => score(a) - score(b))[0] || null;
+  };
+
+  // Word building: first "what does it mean?" for each example, then "build it yourself"; least practised first.
+  const pickAffix = (avoid) => {
+    const stats = user.drillStats || {};
+    const mem = user.memory || {};
+    const list = (lc.affixDrills || []).filter((d) => !avoid.has(d.id) && notKnown(d) && (d.type !== "typing" || (stats[d.id.replace("affix-build-", "affix-mean-")]?.correct || 0) >= 1));
+    if (!list.length) return null;
+    // Finish meeting one pattern before starting the next.
+    const order = (lc.affixes || []).map((p) => p.id);
+    const score = (d) => (stats[d.id]?.correct || 0) * 2 + retrievability(mem[d.id], today) + order.indexOf(d.affixId) * 0.6 + Math.random() * 0.8;
+    return list.sort((a, b) => score(a) - score(b))[0];
+  };
+
+  // The most-forgotten review that's due (lowest predicted recall).
+  const pickDueReview = (avoid) => {
+    const mem = user.memory || {};
+    const due = dueItems.filter((x) => x.topicId !== "phrasebook" && x.type !== "speak" && notKnown(x) && !avoid.has(x.id));
+    return due.sort((a, b) => retrievability(mem[a.id], today) - retrievability(mem[b.id], today))[0] || null;
+  };
+
+  // In level sessions, mix in reviews, other styles, a level-test checkpoint or a speaking drill.
+  const pickInjection = (recentIds) => {
+    if (user.currentFlow !== "level") return null;
+    const n = user.session?.answered || 0;
+    if (!n || user.lastInjectAt === n) return null;
+    const st = user.learningStage;
+    const avoid = new Set([current?.id, ...recentIds]);
+    const pickFrom = (list) => { const l = list.filter((d) => !avoid.has(d.id) && notKnown(d)); return l.length ? l[Math.floor(Math.random() * l.length)] : null; };
+    // Dialogues: the second question about the same dialogue comes straight after the first.
+    if (user.injected?.kind === "dialogue" && current?.dialogueId) {
+      const asked = user.session?.dialogueIds || [];
+      const next = (lc.dialogueDrills || []).find((d) => d.dialogueId === current.dialogueId && d.id !== current.id && !asked.includes(d.id));
+      if (next) return { drill: next, kind: "dialogue" };
+    }
+    const checkpoints = user.levelProgress?.[user.currentLevel]?.checkpoints || 0;
+    if ((st === "phrases" || st === "conversation") && checkpoints < MAX_CHECKPOINTS && n % CHECKPOINT_EVERY === 0) {
+      const d = pickFrom(drillsForStage("test"));
+      if (d) return { drill: d, kind: "checkpoint" };
+    }
+    if ((st === "phrases" || st === "conversation" || st === "mastered") && n % SPEAK_EVERY === 0) {
+      const d = pickFrom(st === "mastered" ? content.speak.filter((x) => !OPTIONAL_TOPIC_IDS.has(x.topicId)) : lc.phraseDrills.speak);
+      if (d) return { drill: d, kind: "speak" };
+    }
+    if (st !== "test" && n % SPOT_CHECK_EVERY === 0) {
+      // "Still know it?" — a word you marked "I know it", not checked for a week.
+      const stale = (user.knownKeys || []).filter((k) => !user.spotChecks?.[k] || daysBetween(user.spotChecks[k], today) >= SPOT_CHECK_DAYS);
+      if (stale.length) {
+        const key = stale[Math.floor(Math.random() * stale.length)];
+        const cands = allDrills.filter((d) => keyOf(d) === key && d.type !== "speak");
+        const pref = ["word-en-id", "typing", "word-id-en", "listening", "word-choice", "choice"];
+        const d = pref.map((t) => cands.find((x) => x.type === t)).find(Boolean);
+        if (d && !avoid.has(d.id)) return { drill: d, kind: "spotcheck" };
+      }
+    }
+    const sess = user.session || blankSession();
+    // Revision spread evenly through the lesson (planned when it started).
+    const len = sess.length || SESSION_LENGTH;
+    // Each kind keeps pace with its share of the lesson, catching up if another kind took its turn.
+    const reviewBehind = (sess.reviews || 0) < Math.min(sess.reviewTarget || 0, Math.ceil(((n + 1) * (sess.reviewTarget || 0)) / len));
+    const styleBehind = (sess.styled || 0) < Math.floor(n / STYLE_EVERY);
+    const lastKind = user.injected?.kind;
+    if (st !== "test" && reviewBehind && !(styleBehind && lastKind === "review")) {
+      const d = pickDueReview(avoid);
+      if (d) return { drill: d, kind: "review" };
+    }
+    if (st !== "test" && styleBehind && lastKind !== "style") {
+      const d = pickStyleSwitch(avoid);
+      if (d) return { drill: d, kind: "style" };
+    }
+    if ((st === "phrases" || st === "conversation" || st === "mastered") && (lc.dialogueDrills || []).length && (sess.dialogues || 0) < Math.floor(n / DIALOGUE_EVERY) && lastKind !== "dialogue") {
+      const stats = user.drillStats || {};
+      const mem = user.memory || {};
+      const firstQs = (lc.dialogueDrills || []).filter((d) => d.id.endsWith("-q1") && !avoid.has(d.id));
+      // New dialogues first, then the one you're most likely to have forgotten.
+      const d = firstQs.sort((a, b) => (stats[a.id]?.seen ? 1 : 0) - (stats[b.id]?.seen ? 1 : 0) || retrievability(mem[a.id], today) - retrievability(mem[b.id], today))[0];
+      if (d) return { drill: d, kind: "dialogue" };
+    }
+    // Word building (from Level 2): about one question in five.
+    if (st !== "test" && (lc.affixDrills || []).length && (sess.affixed || 0) < Math.floor(n / AFFIX_EVERY) && lastKind !== "affix") {
+      const d = pickAffix(avoid);
+      if (d) return { drill: d, kind: "affix" };
+    }
+    if (st !== "test" && !sess.reviewTarget && n % adapt.reviewEvery === 0) {
+      const d = pickDueReview(avoid); // reviews that fell due during the lesson
+      if (d) return { drill: d, kind: "review" };
+    }
+    if (st !== "test" && n % adapt.weakEvery === 0) {
+      const d = pickFrom(weakItems.filter((x) => x.type !== "speak"));
+      if (d) return { drill: d, kind: "weak" };
+    }
+    return null;
+  };
+
+  const nextDrill = () => {
+    clearTimer();
+    lockRef.current = false;
+    const onePassFlow = ONE_PASS_FLOWS.has(user.currentFlow);
+    const passDone = onePassFlow && current ? Array.from(new Set([...(user.passDone || []), current.id])) : user.passDone || [];
+    let freshPool = getPool(user.currentFlow);
+    if (onePassFlow) {
+      freshPool = freshPool.filter((d) => !passDone.includes(d.id));
+      if (!freshPool.length) {
+        // Round finished — show the summary instead of starting over.
+        showSessionSummary({ passDone });
+        return;
+      }
+    }
+    const recentIds = [current?.id, ...(user.recentIds || [])].filter(Boolean).slice(0, Math.max(0, Math.min(8, freshPool.length - 2)));
+    const inj = pickInjection(recentIds);
+    if (inj) {
+      const sess = user.session || blankSession();
+      updateUser({ activeTab: "train", currentDrillId: inj.drill.id, injected: { id: inj.drill.id, kind: inj.kind }, lastInjectAt: sess.answered || 0, builderAnswer: [], feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", recentIds,
+        session: { ...sess, reviews: (sess.reviews || 0) + (inj.kind === "review" ? 1 : 0), styled: (sess.styled || 0) + (inj.kind === "style" ? 1 : 0), affixed: (sess.affixed || 0) + (inj.kind === "affix" ? 1 : 0),
+          dialogues: (sess.dialogues || 0) + (inj.kind === "dialogue" && inj.drill.id.endsWith("-q1") ? 1 : 0),
+          dialogueIds: inj.kind === "dialogue" ? [...(sess.dialogueIds || []), inj.drill.id] : sess.dialogueIds || [] } });
+      setDrillNonce((x) => x + 1);
+      setDraftInput("");
+      return;
+    }
+    const next = chooseNext(freshPool, user.drillStats, current?.id, user.reviewSchedule, user.currentFlow === "review", recentIds, pickOpts);
+    if (!next) {
+      const done = user.currentFlow === "review" ? "Reviews done for today 🎉" : user.currentFlow === "weak" ? "No weak items left 💪" : "Nothing left here";
+      updateUser({ activeTab: "learn", feedback: { ok: true, text: done, explanation: "Continue your level path or pick a topic." } });
+      return;
+    }
+    updateUser({ activeTab: "train", currentDrillId: next.id, injected: null, builderAnswer: [], feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", recentIds, passDone });
+    setDrillNonce((n) => n + 1);
+    setDraftInput("");
+  };
+
+  const completeLevel = () => {
+    clearTimer();
+    lockRef.current = false;
+    const completedLevel = user.currentLevel;
+    const isLast = completedLevel >= levelRoadmap.length;
+    const nextLevel = isLast ? completedLevel : completedLevel + 1;
+    updateUser({
+      activeTab: "level-complete",
+      completedLevels: Array.from(new Set([...(user.completedLevels || []), completedLevel])),
+      currentLevel: nextLevel,
+      lastUnlocked: { completedLevel, nextLevel, isLast, learnedWords: levelWords.slice(0, 10).map((w) => w.idn), wordCount: levelWords.length, phraseCount: levelPhrases.length },
+      learningStage: isLast ? "mastered" : "intro",
+      lastTestFailed: false,
+      currentFlow: "level",
+      coins: user.coins + LEVEL_COMPLETE_COINS,
+      session: blankSession(),
+      feedback: null,
+      lastCorrectAnswer: ""
+    });
+    playSound("level-up");
+    buzz([60, 40, 60, 40, 120]);
+  };
+
+  const showSessionSummary = (patch = {}) => {
+    clearTimer();
+    lockRef.current = false;
+    const s = user.session || blankSession();
+    const accuracy = s.answered ? s.correct / s.answered : 0;
+    const bonus = accuracy >= 0.8 ? SESSION_BONUS_COINS : 0;
+    updateUser({ ...patch, activeTab: "session-summary", lastSession: { ...s, accuracy, bonus, flow: user.currentFlow }, coins: user.coins + bonus, session: blankSession(), feedback: null, firstMiss: null });
+    playSound("level-up");
+  };
+
+  // Called after feedback: decides between test result, session summary, or next drill.
+  const advance = () => {
+    clearTimer();
+    if (user.celebrations?.length) {
+      lockRef.current = false;
+      updateUser({ activeTab: "celebrate", celebrateReturn: "train" });
+      playSound("level-up");
+      return;
+    }
+    if (user.currentFlow === "level" && user.learningStage === "test") {
+      const t = user.levelProgress?.[user.currentLevel]?.test;
+      if (t && t.asked >= TEST_LENGTH) {
+        const fails = user.levelProgress?.[user.currentLevel]?.testFails || 0;
+        const needed = testNeeded(fails);
+        if (t.correct >= needed) {
+          completeLevel();
+          return;
+        }
+        lockRef.current = false;
+        updateUser({
+          activeTab: "learn",
+          levelProgress: { ...user.levelProgress, [user.currentLevel]: { ...(user.levelProgress?.[user.currentLevel] || {}), test: { asked: 0, correct: 0 }, testFails: fails + 1 } },
+          feedback: { ok: false, text: `Level test: ${t.correct}/${TEST_LENGTH}`, explanation: `So close. Fix the questions you missed, then retake the test — next time you need ${testNeeded(fails + 1)}/${TEST_LENGTH}.` },
+          lastTestFailed: true,
+          session: blankSession()
+        });
+        return;
+      }
+      nextDrill(); // no session break in the middle of a test
+      return;
+    }
+    if (user.currentFlow === "placement") {
+      const items = user.placement?.items || [];
+      if (items.every((x) => x.id in (user.placement?.results || {}))) {
+        finishPlacement();
+        return;
+      }
+      nextDrill();
+      return;
+    }
+    if ((user.session?.answered || 0) >= sessionLen) {
+      showSessionSummary(ONE_PASS_FLOWS.has(user.currentFlow) && current ? { passDone: Array.from(new Set([...(user.passDone || []), current.id])) } : {});
+      return;
+    }
+    nextDrill();
+  };
+
+  const startPlacement = () => {
+    const items = buildPlacement();
+    startFlow("placement", null, { started: true, placement: { items, results: {} } });
+  };
+  const finishPlacement = () => {
+    clearTimer();
+    lockRef.current = false;
+    const items = user.placement?.items || [];
+    const results = user.placement?.results || {};
+    const passed = placementLevelsPassed(items, results);
+    const completed = Array.from({ length: passed }, (_, i) => i + 1);
+    updateUser({
+      activeTab: "placement-result",
+      placement: { ...user.placement, passed, score: Object.values(results).filter(Boolean).length },
+      completedLevels: Array.from(new Set([...(user.completedLevels || []), ...completed])),
+      currentLevel: Math.max(user.currentLevel || 1, passed + 1),
+      learningStage: passed ? "intro" : user.learningStage,
+      currentFlow: "level",
+      feedback: null,
+      session: blankSession()
+    });
+    playSound("level-up");
+  };
+
+  const revealHint = () => {
+    if (!current) return;
+    if (!supportMode) {
+      if ((user.hintTokens || 0) < 1) return;
+      updateUser({ hintTokens: user.hintTokens - 1, hintUsedId: current.id });
+    } else {
+      updateUser({ hintUsedId: current.id });
+    }
+    setHintShown(true);
+  };
+
+  // ---- Backup & restore ----
+  const exportBackup = () => {
+    const data = { app: "bali-bahasa", version: APP_VERSION, exportedAt: new Date().toISOString(), profiles, activeProfile };
+    downloadBlob(new Blob([JSON.stringify(data)], { type: "application/json" }), `bali-bahasa-backup-${today}.json`);
+    setBackupMessage(`Backup saved (${Object.keys(profiles).length} profile${Object.keys(profiles).length === 1 ? "" : "s"}). Keep it somewhere safe, like Google Drive or iCloud.`);
+  };
+  const importBackup = async (file) => {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (data?.app !== "bali-bahasa" || !data.profiles || !Object.keys(data.profiles).length) throw new Error("not a backup");
+      const names = Object.keys(data.profiles);
+      if (!window.confirm(`Restore ${names.length} profile${names.length === 1 ? "" : "s"} (${names.join(", ")}) from ${String(data.exportedAt || "").slice(0, 10) || "this file"}? This replaces the progress on this device.`)) return;
+      const restored = Object.fromEntries(names.map((n) => [n, migrateUser(data.profiles[n])]));
+      setProfiles(restored);
+      setActiveProfile(restored[data.activeProfile] ? data.activeProfile : names[0]);
+      setBackupMessage("Progress restored ✓");
+    } catch {
+      setBackupMessage("That file isn't a Bali Bahasa backup.");
+    } finally {
+      if (importRef.current) importRef.current.value = "";
+    }
+  };
+
+  // ---- Reminders ----
+  const downloadReminder = () => {
+    downloadBlob(new Blob([reminderIcs(user.reminderTime, today)], { type: "text/calendar" }), "bali-bahasa-daily-reminder.ics");
+    setBackupMessage("Open the downloaded file to add a daily reminder to your calendar.");
+  };
+  const toggleInAppNotify = async () => {
+    if (user.notifyInApp) return updateUser({ notifyInApp: false });
+    if (!("Notification" in window)) return setBackupMessage("This browser doesn't support notifications — use the calendar reminder instead.");
+    const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm !== "granted") return setBackupMessage("Notifications are blocked. Use the calendar reminder instead.");
+    updateUser({ notifyInApp: true });
+  };
+
+  const buyHints = () => {
+    if (user.coins < HINT_TOKEN_COST || (user.hintTokens || 0) >= MAX_HINT_TOKENS) return;
+    updateUser({ coins: user.coins - HINT_TOKEN_COST, hintTokens: (user.hintTokens || 0) + 1 });
+    playSound("correct");
+  };
+  const chooseTheme = (id) => {
+    const owned = user.ownedThemes || ["night"];
+    if (owned.includes(id)) return updateUser({ theme: id });
+    if (user.coins < THEMES[id].cost) return;
+    updateUser({ coins: user.coins - THEMES[id].cost, ownedThemes: [...owned, id], theme: id });
+    playSound("level-up");
+  };
+
+  // ---- Role-play: a whole conversation, turn by turn ----
+  const rpProgress = (state) => {
+    const turns = state.chain.turns || [];
+    const log = [...state.log];
+    let step = state.step;
+    let lastOther = null;
+    while (step < turns.length && turns[step].speaker !== "user") {
+      log.push({ speaker: turns[step].speaker, idn: turns[step].idn, eng: turns[step].eng });
+      lastOther = turns[step].idn;
+      step += 1;
+    }
+    if (lastOther) speak(lastOther);
+    if (step >= turns.length) return { ...state, log, step, awaiting: null, finished: true };
+    const drill = drillById.get(`conversation-${state.chain.id}-${step}`);
+    const options = drill ? buildOptions(drill) : [turns[step].idn];
+    return { ...state, log, step, awaiting: step, options, showIntent: false, heardMsg: "", lastScore: null };
+  };
+  const startRoleplay = (chain) => {
+    clearTimer();
+    setRp(rpProgress({ chain, step: 0, log: [], correct: 0, total: 0, awaiting: null, finished: false, rewarded: false }));
+    updateUser({ activeTab: "roleplay", feedback: null });
+  };
+  const answerRoleplay = (said, spoken = false) => {
+    if (!rp || rp.awaiting === null) return;
+    const turn = rp.chain.turns[rp.awaiting];
+    let score = null;
+    if (spoken) {
+      const sc = speechScore(said, turn.idn);
+      if (sc.score < SPEECH_PASS_SCORE) {
+        buzz([30, 40, 30]);
+        setRp({ ...rp, heardMsg: "", lastScore: { ...sc, heard: said } });
+        return;
+      }
+      score = sc.score;
+    }
+    const ok = spoken ? true : normalize(said) === normalize(turn.idn);
+    const drillId = `conversation-${rp.chain.id}-${rp.awaiting}`;
+    if (drillById.has(drillId)) updateUser(updateStats(drillId, ok ? "correct" : "wrong"));
+    ok ? buzz(25) : buzz([30, 40, 30]);
+    const next = rpProgress({ ...rp, log: [...rp.log, { speaker: "user", idn: turn.idn, eng: turn.eng, you: true, ok, said, score }], correct: rp.correct + (ok ? 1 : 0), total: rp.total + 1, step: rp.awaiting + 1 });
+    if (next.finished && !next.rewarded) {
+      const xp = next.correct * ROLEPLAY_XP_PER_TURN * (doubleXpActive ? 2 : 1);
+      const daily = dailyPatch(user, today, { xp, answered: next.total, correct: next.correct });
+      const celebrations = daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : [];
+      updateUser({ ...daily.patch, score: user.score + xp, coins: user.coins + next.correct + daily.bonusCoins, celebrations: [...(user.celebrations || []), ...celebrations], celebrateReturn: "learn" });
+      playSound("level-up");
+      setRp({ ...next, rewarded: true, xp });
+      return;
+    }
+    setRp(next);
+  };
+  const exitRoleplay = () => {
+    const pending = (user.celebrations || []).length;
+    setRp(null);
+    updateUser(pending ? { activeTab: "celebrate", celebrateReturn: "learn" } : { activeTab: "topics" });
+  };
+
+  // "I know it": never show this word/phrase as a learning item again (undo in the Words tab).
+  const [knownNote, setKnownNote] = useState("");
+  const markKnown = () => {
+    if (!current) return;
+    clearTimer();
+    lockRef.current = false;
+    const key = keyOf(current);
+    const knownKeys = Array.from(new Set([...(user.knownKeys || []), key]));
+    const known = new Set(knownKeys);
+    const ids = new Set([...allDrills.filter((d) => keyOf(d) === key).map((d) => d.id), current.id, current.statsId].filter(Boolean));
+    const patch = {
+      knownKeys,
+      spotChecks: { ...(user.spotChecks || {}), [key]: today },
+      reviewSchedule: Object.fromEntries(Object.entries(user.reviewSchedule || {}).filter(([id]) => !ids.has(id))),
+      wrongIds: (user.wrongIds || []).filter((id) => !ids.has(id)),
+      feedback: null,
+      firstMiss: null,
+      speakTry: null
+    };
+    // If that finishes the current stage, move on to the next one.
+    const st = user.learningStage;
+    if (user.currentFlow === "level" && STAGES.includes(st) && st !== "test" && stageComplete(stageStats(st, user.drillStats || {}, known))) {
+      const next = nextStageAfter(st, user.drillStats || {}, known);
+      patch.learningStage = next;
+      if (next === "test") {
+        const prev = user.levelProgress?.[user.currentLevel] || {};
+        patch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...prev, test: prev.test || { asked: 0, correct: 0 } } };
+      }
+    }
+    updateUser(patch);
+    const label = answerPair(current).idn || current.prompt;
+    setKnownNote(`✓ "${label}" marked as known — it won't come up again. Undo in Words.`);
+    setTimeout(() => setKnownNote(""), 3500);
+    setTimeout(() => latest.current.nextDrill(), 0);
+  };
+  const unmarkKnown = (key) => updateUser({ knownKeys: (user.knownKeys || []).filter((k) => k !== key) });
+
+  // First run: use the name typed on the welcome screen for this profile.
+  const applyWelcomeName = () => {
+    const n = welcomeName.trim();
+    if (!n || n === activeProfile || profiles[n]) return;
+    const old = activeProfile;
+    setProfiles((prev) => {
+      const { [old]: moving, ...rest } = prev;
+      return { ...rest, [n]: moving };
+    });
+    setActiveProfile(n);
+  };
+  const startFromBeginning = () => {
+    startFlow("level", "word-choice", { started: true });
+    applyWelcomeName();
+  };
+  const startPlacementFromWelcome = () => {
+    startPlacement();
+    applyWelcomeName();
+  };
+
+  const dismissingRef = useRef(false);
+  const dismissCelebration = () => {
+    if (dismissingRef.current) return; // a fast double-tap must not skip a question
+    dismissingRef.current = true;
+    setTimeout(() => { dismissingRef.current = false; }, 400);
+    const rest = (user.celebrations || []).slice(1);
+    if (rest.length) {
+      updateUser({ celebrations: rest });
+      return;
+    }
+    if (user.celebrateReturn === "learn") {
+      updateUser({ celebrations: [], activeTab: "learn" });
+      return;
+    }
+    updateUser({ celebrations: [], activeTab: "train" });
+    setTimeout(() => latest.current.advance(), 0);
+  };
+
+  latest.current = { advance, nextDrill };
+
+  // grade: 1–4 from gradeAnswer(); the memory model decides when it comes back.
+  const updateStats = (id, result, grade = result === "correct" ? 3 : result === "retry" ? 2 : 1) => {
+    const old = user.drillStats?.[id] || { seen: 0, correct: 0, wrong: 0, streak: 0, shown: 0 };
+    const prevMem = user.memory?.[id] || (user.reviewSchedule?.[id]?.interval ? { s: user.reviewSchedule[id].interval, d: 5, last: addDays(-user.reviewSchedule[id].interval, today), reps: 1, lapses: 0 } : null);
+    const mem = updateMemory(prevMem, grade, today);
+    const interval = intervalDays(mem);
+    const nextSched = { interval, nextReview: addDays(interval), lastResult: result, grade };
+    return {
+      drillStats: {
+        ...user.drillStats,
+        [id]: {
+          seen: old.seen + 1,
+          correct: old.correct + (result === "correct" ? 1 : 0),
+          wrong: old.wrong + (result === "wrong" || result === "retry" ? 1 : 0),
+          shown: (old.shown || 0) + (result === "shown" ? 1 : 0),
+          streak: result === "correct" ? old.streak + 1 : 0
+        }
+      },
+      reviewSchedule: { ...user.reviewSchedule, [id]: nextSched },
+      memory: { ...(user.memory || {}), [id]: mem }
+    };
+  };
+
+  // opts.selfReport: "I said it" on a speaking drill when the mic isn't available.
+  const submitAnswer = (answer, showOnly = false, opts = {}) => {
+    if (!current || lockRef.current) return;
+    // A blank submit is never an answer (stops Enter-mashing from marking the next question wrong).
+    if (!showOnly && !normalize(answer)) return;
+    lockRef.current = true;
+    const isSpeak = current.type === "speak";
+    const isFlash = current.type === "flashcard";
+    const speech = isSpeak && !opts.selfReport && !showOnly ? speechScore(answer, current.answers[0]) : null;
+    const result = showOnly ? { ok: false } : opts.selfReport || isFlash ? { ok: true } : speech ? { ok: speech.score >= SPEECH_PASS_SCORE } : checkAnswer(answer, current.answers);
+    const speakAttempts = user.speakTry?.id === current.id ? user.speakTry.attempts : 0;
+    // Speaking scored 3/5 or less: show the score and let them try again (nothing recorded yet).
+    if (speech && !result.ok) {
+      lockRef.current = false;
+      playSound("wrong");
+      buzz([30, 40, 30]);
+      updateUser({ speakTry: { id: current.id, score: speech.score, words: speech.words, heard: answer, attempts: speakAttempts + 1 } });
+      return;
+    }
+    const ok = result.ok;
+    const statsId = current.statsId || current.id;
+    const lvl = user.currentLevel;
+    const inLevel = user.currentFlow === "level";
+    const isTest = inLevel && user.learningStage === "test";
+    const isCheckpoint = inLevel && injectedKind === "checkpoint";
+    const isGraded = isTest || isCheckpoint || injectedKind === "spotcheck" || user.currentFlow === "placement";
+    const retrying = user.firstMiss?.id === current.id;
+
+    // Multiple choice & listening: a wrong first tap gets a second chance — the answer isn't revealed yet.
+    if (!ok && !showOnly && !retrying && !isGraded && current.optionSource) {
+      lockRef.current = false;
+      playSound("wrong");
+      buzz([30, 40, 30]);
+      updateUser({ firstMiss: { id: current.id, chosen: [answer] } });
+      if (current.type === "listening") setTimeout(() => speak(current.prompt), 350);
+      return;
+    }
+
+    const speed = answerSpeed(current, Date.now() - shownAtRef.current);
+    const hinted = hintShown && user.hintUsedId === current.id;
+    const grade = isFlash
+      ? (ok && !showOnly ? 3 : 1)
+      : speech
+        ? (speech.score === 5 && !speakAttempts ? 3 : 2)
+        : gradeAnswer({ ok, shown: showOnly, retry: retrying || (speech && speakAttempts > 0), typo: result.typo, hint: hinted, slow: speed.slow, fast: speed.fast && !opts.selfReport });
+    const statsPatch = updateStats(statsId, ok ? (retrying || (speech && speakAttempts > 0) ? "retry" : "correct") : showOnly ? "shown" : "wrong", grade);
+    // Spot check on an "I know it" word: right = stays known; wrong = back into lessons.
+    const isSpot = injectedKind === "spotcheck";
+    const spotPatch = isSpot
+      ? ok
+        ? { spotChecks: { ...(user.spotChecks || {}), [keyOf(current)]: today } }
+        : { knownKeys: (user.knownKeys || []).filter((k) => k !== keyOf(current)), spotChecks: { ...(user.spotChecks || {}), [keyOf(current)]: today } }
+      : {};
+    const prevProgress = user.levelProgress?.[lvl] || {};
+    const prevTest = prevProgress.test || { asked: 0, correct: 0 };
+    const countsForTest = isTest || isCheckpoint;
+    const testPatch = countsForTest
+      ? { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, checkpoints: (prevProgress.checkpoints || 0) + (isCheckpoint ? 1 : 0), test: { asked: prevTest.asked + 1, correct: prevTest.correct + (ok ? 1 : 0) } } } }
+      : {};
+    const session = user.session || blankSession();
+    const chosen = answer;
+
+    if (ok) {
+      const combo = retrying ? 0 : user.combo + 1;
+      // 10 XP per correct answer, up to +5 for a combo, -3 for a forgiven typo. Flashcards/self-reports earn less.
+      const usedHint = hintShown && user.hintUsedId === current.id;
+      let gained = retrying ? SECOND_TRY_XP : isFlash ? FLASHCARD_XP : opts.selfReport ? SELF_REPORT_XP : speech ? (speech.score === 5 ? SPEAK_XP : SPEAK_XP - 3) : Math.max(5, 10 + Math.min(combo, 5) - (result.typo ? 3 : 0) - (usedHint ? 3 : 0));
+      const wotdBonus = wotd && current.sourceKey === wotd.key && user.wotdDoneDate !== today ? WOTD_XP : 0;
+      gained += wotdBonus;
+      if (doubleXpActive) gained *= 2;
+      const daily = dailyPatch(user, today, { xp: gained, answered: 1, correct: 1 });
+
+      // Word-count milestones
+      const before = countKnown(user.drillStats || {}, user.memory || {});
+      const after = countKnown(statsPatch.drillStats, statsPatch.memory);
+      const newMilestones = WORD_MILESTONES.filter((m) => before < m && after >= m && !(user.milestonesShown || []).includes(m));
+      const celebrations = [
+        ...(user.celebrations || []),
+        ...(daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : []),
+        ...newMilestones.map((m) => ({ type: "words", count: m }))
+      ];
+
+      let nextStage = null;
+      let levelPatch = testPatch;
+      if (inLevel && !isTest && STAGES.includes(user.learningStage)) {
+        if (stageComplete(stageStats(user.learningStage, statsPatch.drillStats))) {
+          nextStage = nextStageAfter(user.learningStage, statsPatch.drillStats);
+          if (nextStage === "test") {
+            // Keep any checkpoint answers already banked.
+            levelPatch = { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, test: prevProgress.test || { asked: 0, correct: 0 } } } };
+          }
+        }
+      }
+
+      const notes = [
+        retrying ? "🔁 It'll come back tomorrow so it sticks." : "",
+        result.typo ? `You wrote: ${answer}` : "",
+        speech ? `We heard: "${answer}"${speakAttempts ? ` (attempt ${speakAttempts + 1})` : ""}` : "",
+        current.explanation,
+        wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
+        isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
+        isSpot ? "🔍 Still know it — it stays out of your lessons." : "",
+        nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
+        !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${grade === 4 ? " — quick and sure 💨" : grade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
+      ].filter(Boolean);
+
+      updateUser({
+        ...statsPatch,
+        ...spotPatch,
+        ...levelPatch,
+        ...daily.patch,
+        score: user.score + gained,
+        coins: user.coins + 1 + daily.bonusCoins,
+        combo,
+        bestCombo: Math.max(user.bestCombo || 0, combo),
+        session: { ...session, answered: session.answered + 1, correct: session.correct + 1, xp: session.xp + gained, bestCombo: Math.max(session.bestCombo, combo), types: [...(session.types || []), current.type].slice(-40) },
+        recentResults: [...(user.recentResults || []), true].slice(-SUPPORT_WINDOW),
+        knownHistory: after > before ? { ...(user.knownHistory || {}), [today]: ((user.knownHistory || {})[today] || 0) + (after - before) } : user.knownHistory,
+        ...(user.currentFlow === "placement" ? { placement: { ...user.placement, results: { ...(user.placement?.results || {}), [current.id]: true } } } : {}),
+        wrongIds: retrying ? user.wrongIds : user.wrongIds.filter((id) => id !== statsId),
+        celebrations,
+        milestonesShown: [...(user.milestonesShown || []), ...newMilestones],
+        ...(wotdBonus ? { wotdDoneDate: today } : {}),
+        feedback: { ok: true, chosen, speech: speech ? { score: speech.score, words: speech.words } : null, text: `${retrying ? "Got it on the second try" : isFlash ? "Nice" : speech ? `${SPEECH_SCORE_LABELS[speech.score]} — ${speech.score}/5` : isSpeak ? "Said it — nice" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " ⚡" : ""}${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
+        lastCorrectAnswer: current.answers[0],
+        learningStage: nextStage || user.learningStage
+      });
+      playSound(daily.goalHit ? "level-up" : "correct");
+      buzz(daily.goalHit ? [40, 30, 40, 30, 80] : 25);
+      if (user.autoPlayAnswer) speak(answerPair(current).idn);
+      setDraftInput("");
+      // Speaking results (score bar + coloured words) stay up until Next is tapped; everything else moves on automatically.
+      // Every result stays on screen until Next is tapped (or Enter on a typed answer).
+    } else {
+      if (!showOnly) {
+        playSound("wrong");
+        buzz([30, 40, 30]);
+      }
+      const daily = dailyPatch(user, today, { answered: 1 });
+      const recentIds = [current.id, ...(user.recentIds || [])].filter(Boolean).slice(0, 8);
+      // A combo shield keeps a combo of 3+ alive through one mistake.
+      const shieldUsed = !showOnly && !isFlash && (user.comboShields || 0) > 0 && user.combo >= 3;
+      updateUser({
+        ...statsPatch,
+        ...spotPatch,
+        ...testPatch,
+        daily: daily.patch.daily,
+        answeredHistory: daily.patch.answeredHistory,
+        recentResults: isSpeak || isFlash ? user.recentResults : [...(user.recentResults || []), false].slice(-SUPPORT_WINDOW),
+        ...(user.currentFlow === "placement" ? { placement: { ...user.placement, results: { ...(user.placement?.results || {}), [current.id]: false } } } : {}),
+        combo: shieldUsed ? user.combo : 0,
+        comboShields: shieldUsed ? user.comboShields - 1 : user.comboShields,
+        session: { ...session, answered: session.answered + 1, types: [...(session.types || []), current.type].slice(-40) },
+        // Speaking misses aren't "weak words" — the mic often mishears.
+        wrongIds: isSpeak || user.wrongIds.includes(statsId) ? user.wrongIds : [...user.wrongIds, statsId],
+        recentIds,
+        feedback: {
+          ok: false,
+          chosen,
+          text: isFlash ? "No worries — it'll come back soon" : isSpeak ? "Not quite — try once more" : showOnly ? "Answer shown" : "Not quite",
+          explanation: [
+            isSpot ? "🔍 Moved back into your lessons so it sticks." : "",
+            shieldUsed ? `🛡️ Combo shield used — your x${user.combo} combo is safe` : "",
+            isFlash ? "" : isSpeak ? (answer ? `We heard: "${answer}"` : "") : showOnly ? "" : `You ${current.optionSource ? "chose" : "wrote"}: ${answer || "—"}`,
+            `Correct: ${current.answers[0]}`,
+            isSpeak ? "Listen again, then say it slowly. Or tap Next to move on." : showOnly ? "Added to your weak items for extra practice." : current.optionSource || isFlash ? "" : diffHint(answer, current.answers[0]),
+            current.explanation && current.explanation.includes("\n") ? current.explanation.split("\n").slice(1).join("\n") : ""
+          ].filter(Boolean).join("\n")
+        },
+        lastCorrectAnswer: current.answers[0]
+      });
+    }
+  };
+
+  const startVoice = (onText) => {
+    const env = voiceEnvRef.current || voiceEnvironment();
+    // Tap again while listening = stop.
+    if (recording && recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch { /* already stopped */ }
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR || !env.supported) return setVoiceMessage(VOICE_HELP[env.reason] || "Voice input isn't available here — type your answer instead.");
+    const fail = (reason) => {
+      clearTimeout(voiceWatchdogRef.current);
+      setRecording(false);
+      setVoiceMessage(VOICE_HELP[reason] || "Couldn't use the mic. Try again, or tap \"I said it out loud\".");
+    };
+    try {
+      // iPhone: speech playing at the same time can stop the mic from starting.
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      const rec = new SR();
+      rec.lang = "id-ID";
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      let started = false;
+      let gotResult = false;
+      const markStarted = () => {
+        started = true;
+        clearTimeout(voiceWatchdogRef.current);
+      };
+      rec.onstart = markStarted;
+      rec.onaudiostart = markStarted;
+      rec.onresult = (event) => {
+        markStarted();
+        gotResult = true;
+        const heard = event.results?.[0]?.[0]?.transcript || "";
+        if (typeof onText === "function") onText(heard);
+        else setDraftInput(heard);
+      };
+      rec.onerror = (event) => {
+        const code = event?.error || "";
+        if (code === "aborted") return;
+        if (code === "service-not-allowed" && env.ios) return fail(env.standalone ? "ios-standalone" : "service-not-allowed-ios");
+        if (code === "not-allowed" && env.ios && env.standalone) return fail("ios-standalone");
+        fail(code || "no-start");
+      };
+      rec.onend = () => {
+        clearTimeout(voiceWatchdogRef.current);
+        setRecording(false);
+        if (started && !gotResult && typeof onText === "function") setVoiceMessage(VOICE_HELP["no-speech"]);
+      };
+      recognitionRef.current = rec;
+      setVoiceMessage("");
+      setRecording(true);
+      rec.start();
+      // Some iPhones never fire any event when the mic can't start — don't leave the button stuck.
+      clearTimeout(voiceWatchdogRef.current);
+      voiceWatchdogRef.current = setTimeout(() => {
+        if (started) return;
+        try { rec.abort(); } catch { /* ignore */ }
+        fail(env.ios && env.standalone ? "ios-standalone" : "no-start");
+      }, 4000);
+    } catch (e) {
+      fail(env.ios && env.standalone ? "ios-standalone" : e?.name === "NotAllowedError" ? "not-allowed" : "no-start");
+    }
+  };
+
+  const addPhrase = () => {
+    const idn = draftPhrase.idn.trim();
+    const eng = draftPhrase.eng.trim();
+    if (!idn || !eng) return updateUser({ feedback: { ok: false, text: "Missing word", explanation: "Add both the Bahasa and the English." } });
+    if (user.phrasebook.some((x) => normalize(x.idn) === normalize(idn))) return updateUser({ feedback: { ok: false, text: "Already in your words", explanation: `"${idn}" is already saved.` } });
+    updateUser({ phrasebook: [{ id: Date.now(), idn, eng, note: draftPhrase.note || "" }, ...user.phrasebook], feedback: { ok: true, text: "Added to your words ✓", explanation: "It'll appear in your reviews and flashcards." } });
+    setDraftPhrase({ idn: "", eng: "", note: "" });
+  };
+
+  const buyFreeze = () => {
+    if ((user.streakFreezes || 0) >= MAX_STREAK_FREEZES || user.coins < STREAK_FREEZE_COST) return;
+    updateUser({ coins: user.coins - STREAK_FREEZE_COST, streakFreezes: (user.streakFreezes || 0) + 1 });
+    playSound("correct");
+  };
+  const buyDoubleXp = () => {
+    if (user.coins < DOUBLE_XP_COST) return;
+    const start = Math.max(Date.now(), user.doubleXpUntil || 0);
+    updateUser({ coins: user.coins - DOUBLE_XP_COST, doubleXpUntil: start + DOUBLE_XP_MINUTES * 60000 });
+    setNowMs(Date.now());
+    playSound("correct");
+  };
+  const buyShield = () => {
+    if (user.coins < COMBO_SHIELD_COST || (user.comboShields || 0) >= MAX_COMBO_SHIELDS) return;
+    updateUser({ coins: user.coins - COMBO_SHIELD_COST, comboShields: (user.comboShields || 0) + 1 });
+    playSound("correct");
+  };
+
+  const completeMission = () => {
+    if (!mission || user.missionDoneDate === today) return;
+    const daily = dailyPatch(user, today, { xp: MISSION_XP });
+    const celebrations = [{ type: "mission", title: mission.title }, ...(daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : [])];
+    updateUser({ ...daily.patch, missionDoneDate: today, score: user.score + MISSION_XP, coins: user.coins + MISSION_COINS + daily.bonusCoins, celebrations, celebrateReturn: "learn", activeTab: "celebrate" });
+    playSound("level-up");
+    buzz([40, 30, 40, 30, 80]);
+  };
+
+  const skipWotd = () => {
+    if (!wotd) return;
+    const keys = user.wotdSkip?.date === today ? user.wotdSkip.keys : [];
+    updateUser({ wotdSkip: { date: today, keys: [...keys, wotd.key] } });
+  };
+
+  const toggleStar = (key) => {
+    const starred = user.starredWords || [];
+    updateUser({ starredWords: starred.includes(key) ? starred.filter((k) => k !== key) : [...starred, key] });
+  };
+  const practiseWords = (keys) => {
+    if (!keys.length) return;
+    startFlow("focus", null, { focusKeys: keys });
+  };
+  const startFlashcards = (entries) => {
+    const stats = user.drillStats || {};
+    // Unknown and learning words first, then a few known ones to keep them fresh.
+    const order = { new: 0, learning: 1, known: 2, mastered: 3 };
+    const deck = shuffle(entries).sort((a, b) => order[statusOf(a, stats)] - order[statusOf(b, stats)]).slice(0, SESSION_LENGTH).map((e) => e.key);
+    if (!deck.length) return;
+    startFlow("flashcards", null, { flashDeck: deck });
+  };
+  const deleteCustom = (id) => {
+    updateUser({ phrasebook: user.phrasebook.filter((x) => x.id !== id), starredWords: (user.starredWords || []).filter((k) => k !== `pb:${id}`) });
+  };
+
+  // Shareable milestone image (Web Share on phones, download elsewhere).
+  const shareMilestone = async (count) => {
+    try {
+      const c = document.createElement("canvas");
+      c.width = 1080;
+      c.height = 1080;
+      const g = c.getContext("2d");
+      const grad = g.createLinearGradient(0, 0, 1080, 1080);
+      grad.addColorStop(0, "#06111f");
+      grad.addColorStop(1, "#065f46");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 1080, 1080);
+      g.textAlign = "center";
+      g.fillStyle = "#a7f3d0";
+      g.font = "bold 54px Arial";
+      g.fillText("BALI BAHASA", 540, 200);
+      g.fillStyle = "#ffffff";
+      g.font = "bold 260px Arial";
+      g.fillText(String(count), 540, 560);
+      g.font = "bold 72px Arial";
+      g.fillText("words of Bahasa Indonesia", 540, 680);
+      g.fillStyle = "#fde68a";
+      g.font = "bold 56px Arial";
+      g.fillText(`🔥 ${user.dayStreak || 0}-day streak`, 540, 820);
+      g.fillStyle = "#94a3b8";
+      g.font = "40px Arial";
+      g.fillText(activeProfile, 540, 940);
+      const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
+      const file = new File([blob], "bali-bahasa-milestone.png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], text: `I know ${count} words of Bahasa Indonesia! 🇮🇩` });
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "bali-bahasa-milestone.png";
+        a.click();
+      }
+    } catch {
+      /* share cancelled */
+    }
+  };
+
+  /* ---------- small render helpers ---------- */
+
+  const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: "linear-gradient(90deg,#34d399,#10b981)", transition: "width .4s" });
+  const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL}</div>;
+  // Colour-coded 1–5 pronunciation score, with each word marked heard / nearly / missed.
+  const renderSpeechScore = (score, words = [], compact = false) => {
+    const color = SPEECH_SCORE_COLORS[score];
+    const wordColor = { exact: "#86efac", close: "#fde047", miss: "#fca5a5" };
+    return (
+      <div style={{ marginTop: compact ? 6 : 10 }} aria-label={`Pronunciation score ${score} out of 5`}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 4, flex: 1 }}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <div key={n} style={{ height: compact ? 8 : 12, borderRadius: 999, background: n <= score ? color : "rgba(255,255,255,.12)" }} />
+            ))}
+          </div>
+          <strong style={{ color, minWidth: compact ? 34 : 120, textAlign: "right", fontSize: compact ? 13 : 15 }}>{score}/5{compact ? "" : ` · ${SPEECH_SCORE_LABELS[score]}`}</strong>
+        </div>
+        {!compact && words.length ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, justifyContent: "center", marginTop: 10 }}>
+            {words.map((w, i) => (
+              <span key={`${w.word}-${i}`} style={{ padding: "3px 8px", borderRadius: 8, fontWeight: 800, color: "#0f172a", background: wordColor[w.hit] }}>
+                {w.word}{w.hit === "miss" ? " ✗" : w.hit === "close" ? " ~" : ""}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  // Shown after every answer: the Bahasa (big) and the English, each with its own voice.
+  const renderAnswerCard = (drill) => {
+    const pair = answerPair(drill);
+    if (!pair.idn) return null;
+    return (
+      <div style={{ ...styles.item, marginTop: 14, borderColor: "rgba(134,239,172,.35)" }} aria-label="Answer">
+        <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800 }}>ANSWER</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+          <div style={{ flex: 1, fontSize: 24, fontWeight: 900, color: "#86efac", lineHeight: 1.2 }}>{pair.idn}</div>
+          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn)} aria-label="Hear the Bahasa">🔊</button>
+          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn, SLOW_RATE)} aria-label="Hear the Bahasa slowly">🐢</button>
+        </div>
+        {pair.eng ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+            <div style={{ flex: 1, fontSize: 16, color: "#e2e8f0" }}>{pair.eng}</div>
+            <button style={{ ...styles.button, minWidth: 44, minHeight: 36, padding: 0, fontSize: 12 }} onClick={() => speak(pair.eng.replace(/\s*\([^)]*\)/g, ""), NORMAL_RATE, "en")} aria-label="Hear the English">🔊 EN</button>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderFeedback = (fb = user.feedback, hideLines = []) =>
+    fb ? (
+      <div style={{ marginTop: 14, ...(fb.ok ? styles.good : styles.bad) }}>
+        <strong>{fb.text}</strong>
+        {fb.speech ? renderSpeechScore(fb.speech.score, fb.speech.words) : null}
+        {(() => {
+          const text = String(fb.explanation || "").split("\n").filter((l) => l && !hideLines.includes(l) && !(hideLines.length && l.startsWith("Correct: "))).join("\n");
+          return text ? <div style={{ marginTop: 6, color: "#d6deea", lineHeight: 1.45 }}>{text}</div> : null;
+        })()}
+      </div>
+    ) : null;
+
+  const renderRing = (value, goal, size = 92) => {
+    const pct = Math.min(1, goal ? value / goal : 0);
+    const r = (size - 12) / 2;
+    const c = 2 * Math.PI * r;
+    return (
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${value} of ${goal} XP today`}>
+        <circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(255,255,255,.12)" strokeWidth="9" fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={pct >= 1 ? "#facc15" : "#34d399"} strokeWidth="9" fill="none" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ transition: "stroke-dashoffset .6s" }} />
+        <text x="50%" y="47%" textAnchor="middle" fill="#fff" fontSize="20" fontWeight="900">{pct >= 1 ? "✓" : value}</text>
+        <text x="50%" y="67%" textAnchor="middle" fill="#94a3b8" fontSize="11">{pct >= 1 ? "goal hit" : `/ ${goal} XP`}</text>
+      </svg>
+    );
+  };
+
+  const renderStreakBadge = () => (
+    <div style={{ textAlign: "center" }}>
+      <div style={{ fontSize: 30, filter: goalMetToday ? "none" : "grayscale(1) opacity(.55)" }}>🔥</div>
+      <div style={{ fontWeight: 900, fontSize: 20 }}>{user.dayStreak || 0}</div>
+      <div style={{ ...styles.muted, fontSize: 11 }}>day streak</div>
+    </div>
+  );
+
+  const renderWeekBars = () => {
+    const days = Array.from({ length: 7 }, (_, i) => addDays(i - 6, today));
+    const max = Math.max(dailyGoal, ...days.map((d) => user.history?.[d] || 0));
+    return (
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 6, alignItems: "end", height: 110, marginTop: 10 }}>
+        {days.map((d) => {
+          const xp = d === today ? dailyXp : user.history?.[d] || 0;
+          const hit = xp >= dailyGoal;
+          return (
+            <div key={d} style={{ textAlign: "center" }}>
+              <div style={{ height: 80, display: "flex", alignItems: "flex-end" }}>
+                <div style={{ width: "100%", height: `${Math.max(4, (xp / max) * 80)}px`, borderRadius: 8, background: hit ? "#facc15" : "rgba(52,211,153,.6)" }} title={`${xp} XP`} />
+              </div>
+              <div style={{ ...styles.muted, fontSize: 11, marginTop: 4 }}>{parseKey(d).toLocaleDateString(undefined, { weekday: "narrow" })}</div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  /* ---------- screens (called as functions, not <Components/>, so inputs keep focus) ---------- */
+
+  const renderTraining = () => {
+    if (!current) {
+      return (
+        <div style={styles.card}>
+          <button style={styles.button} onClick={exitTraining}>← Exit</button>
+          <p style={{ ...styles.text, marginTop: 14 }}>Nothing to practise here right now.</p>
+        </div>
+      );
+    }
+    const fb = user.feedback;
+    const answered = Boolean(fb);
+    const isTyping = ["word-id-en", "word-en-id", "typing"].includes(current.type);
+    const isBuilder = current.type === "builder";
+    const isListening = current.type === "listening";
+    const isSpeak = current.type === "speak";
+    const isFlash = current.type === "flashcard";
+    const answerIsBahasa = current.type === "typing" || current.type === "word-en-id";
+    const audioText = isListening || current.type === "word-id-en" || current.type === "word-choice" ? current.prompt : current.type === "conversation" ? current.theySay : null;
+    const showText = !isListening || textRevealed || answered;
+    const isSign = current.display === "sign" && (current.type === "word-choice" || current.type === "word-id-en" || isFlash);
+    const inputPlaceholder = current.type === "word-id-en" ? "Type English meaning" : "Type Bahasa Indonesia";
+    const builderIdx = user.builderAnswer.filter((i) => Number.isInteger(i) && i < currentTiles.length);
+    const builderText = builderIdx.map((i) => currentTiles[i]).join(" ");
+
+    const inLevel = user.currentFlow === "level";
+    const s = inLevel ? stageStats(user.learningStage) : null;
+    const barValue = inLevel && s?.target ? (s.done / s.target) * 100 : ((user.session?.answered || 0) / sessionLen) * 100;
+    const barLabel = inLevel
+      ? user.learningStage === "test" ? `Test ${s.done}/${TEST_LENGTH} · ${s.correct || 0} correct` : `${STAGE_LABELS[user.learningStage]} · ${Math.min(s.done, s.target)}/${s.target}`
+      : `Session ${user.session?.answered || 0}/${sessionLen}`;
+
+    const onEnter = (e) => {
+      if (e.key !== "Enter") return;
+      if (answered) advance();
+      else submitAnswer(draftInput);
+    };
+
+    const missed = user.firstMiss?.id === current.id ? user.firstMiss.chosen : [];
+    const optionStyle = (option) => {
+      if (!answered) return missed.includes(option) ? { ...styles.choice, ...styles.choiceWrong, opacity: 0.5, textDecoration: "line-through" } : styles.choice;
+      if (normalize(option) === normalize(current.answers[0])) return { ...styles.choice, ...styles.choiceRight };
+      if (option === fb.chosen && !fb.ok) return { ...styles.choice, ...styles.choiceWrong };
+      return { ...styles.choice, opacity: 0.6 };
+    };
+
+    return (
+      <div style={styles.card}>
+        <div style={styles.row}>
+          <button style={styles.button} onClick={exitTraining}>← Exit</button>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {adaptiveMode !== "steady" ? <span style={{ ...styles.combo, background: adaptiveMode === "stretch" ? "rgba(16,185,129,.18)" : "rgba(250,204,21,.16)", color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a", borderColor: "transparent" }} title={adapt.about}>{adapt.icon} {adapt.label}</span> : null}
+            {doubleXpActive ? <span style={styles.combo}>⚡ 2x</span> : null}
+            {user.combo >= 3 ? <span style={styles.combo}>🔥 x{user.combo}{user.comboShields ? " 🛡️" : ""}</span> : null}
+            <span style={styles.badge}>{inLevel ? `Level ${user.currentLevel}` : current.category}</span>
+          </div>
+        </div>
+
+        <div style={{ ...styles.progress, marginTop: 14 }}><div style={progressFill(barValue)} /></div>
+        <div style={{ ...styles.row, marginTop: 6 }}>
+          <span style={{ ...styles.muted, fontSize: 12 }}>{barLabel}</span>
+          <span style={{ ...styles.muted, fontSize: 12 }}>🎯 {Math.min(dailyXp, dailyGoal)}/{dailyGoal} XP</span>
+        </div>
+
+        {injectedKind ? (
+          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
+            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "style" ? `🔀 One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "dialogue" ? `🎧 Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
+              const p = AFFIX_BY_ID.get(current.affixId);
+              if (!p) return "🧱 Word building";
+              const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`affix-mean-${p.id}-`) || id.startsWith(`affix-build-${p.id}-`));
+              return met ? `🧱 Word building · ${p.affix} = ${p.meaning}` : `🧱 New pattern · ${p.affix} = ${p.meaning}. ${p.tip}`;
+            })() : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
+          </div>
+        ) : null}
+        {knownNote ? <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>{knownNote}</div> : null}
+        {supportMode && !answered ? (
+          <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>🤝 Support mode — free hints on typed answers until your accuracy picks up. You've got this.</div>
+        ) : null}
+        {current.id === `word-choice-${wotd?.key}` || current.id === `word-id-en-${wotd?.key}` || current.id === `word-en-id-${wotd?.key}` ? (
+          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>⭐ Word of the day{user.wotdDoneDate === today ? " — bonus collected" : ` — +${WOTD_XP} XP bonus`}</div>
+        ) : null}
+
+        <div style={{ ...styles.muted, marginTop: 14 }}>
+          {current.instruction}
+          {current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
+          {current.register === "vulgar" ? <span style={styles.smallBadge}>offensive</span> : null}
+        </div>
+
+        {current.type === "conversation" ? (
+          <div style={{ ...styles.item, marginTop: 12 }}>
+            <div style={styles.muted}>{current.scenario}</div>
+            {current.theySay ? (
+              <>
+                <div style={{ ...styles.muted, marginTop: 6 }}>{current.speaker ? `${current.speaker[0].toUpperCase()}${current.speaker.slice(1)} says:` : "They say:"}</div>
+                <h2 style={{ margin: "6px 0 0", fontSize: 23 }}>{current.theySay}</h2>
+                {answered && current.theySayEng ? <div style={{ ...styles.muted, marginTop: 4 }}>({current.theySayEng})</div> : null}
+              </>
+            ) : (
+              <h2 style={{ margin: "6px 0 0", fontSize: 21 }}>{current.prompt}</h2>
+            )}
+          </div>
+        ) : isSpeak ? (
+          <div style={{ ...styles.item, marginTop: 12, textAlign: "center" }}>
+            <h2 style={{ fontSize: 27, lineHeight: 1.15, margin: "6px 0 4px" }}>{current.prompt}</h2>
+            <div style={styles.muted}>{current.promptEng}</div>
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(current.prompt)}>{audioPlayed ? "🔊 Listen again" : "🔊 Listen"}</button>
+              <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">🐢 Slow</button>
+            </div>
+            {!answered && user.speakTry?.id === current.id ? (
+              <div style={{ ...styles.bad, marginTop: 12, textAlign: "left" }}>
+                <strong>{user.speakTry.score}/5 — say it again to pass (4 or 5 needed)</strong>
+                {renderSpeechScore(user.speakTry.score, user.speakTry.words)}
+                <div style={{ color: "#d6deea", marginTop: 8, fontSize: 14 }}>We heard: "{user.speakTry.heard}"</div>
+                <div style={{ color: "#d6deea", marginTop: 4, fontSize: 13 }}>
+                  {user.speakTry.attempts >= 3 ? "Tip: tap 🐢 Slow and copy the rhythm word by word — or Skip and come back to it later." : "Red words weren't heard. Listen again and say them clearly."}
+                </div>
+              </div>
+            ) : null}
+            {!answered ? (
+              <>
+                {voiceSupported ? (
+                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening… tap to stop" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
+                ) : null}
+                <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
+                {!voiceSupported && voiceEnvRef.current.reason && VOICE_HELP[voiceEnvRef.current.reason] && !voiceMessage ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>🎤 {VOICE_HELP[voiceEnvRef.current.reason]}</div> : null}
+                {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
+              </>
+            ) : null}
+          </div>
+        ) : isFlash ? (
+          <div style={{ ...styles.item, marginTop: 12, textAlign: "center", minHeight: 170 }}>
+            {isSign ? <div style={{ ...styles.sign, ...(SIGN_COLORS[current.signColor] || SIGN_COLORS.white) }}>{current.prompt}</div> : <h2 style={{ fontSize: 34, margin: "18px 0 6px" }}>{current.prompt}</h2>}
+            <button style={{ ...styles.button, marginTop: 4 }} onClick={() => speak(current.prompt)}>🔊</button>
+            {textRevealed || answered ? (
+              <>
+                <div style={{ fontSize: 22, fontWeight: 800, color: "#86efac", marginTop: 12 }}>{current.answers[0]}</div>
+                {current.note ? <div style={{ ...styles.muted, marginTop: 6 }}>{current.note}</div> : null}
+                {!answered ? (
+                  <div style={{ ...styles.grid2, marginTop: 14 }}>
+                    <button style={{ ...styles.button, ...styles.warn }} onClick={() => submitAnswer("", true)}>😅 Not yet</button>
+                    <button style={styles.primary} onClick={() => submitAnswer(current.answers[0])}>✅ Know it</button>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => setTextRevealed(true)}>Flip card</button>
+            )}
+          </div>
+        ) : isListening ? (
+          <div style={{ ...styles.item, marginTop: 12, textAlign: "center" }}>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button style={{ ...styles.primary, flex: 1 }} onClick={() => speak(current.prompt, current.lines ? DIALOGUE_RATE : NORMAL_RATE)}>{audioPlayed ? "🔊 Play again" : "🔊 Play"}</button>
+              <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">🐢 Slow</button>
+            </div>
+            {current.lines ? (
+              showText ? (
+                <div style={{ textAlign: "left", marginTop: 12, display: "grid", gap: 6 }}>
+                  {current.lines.map(([who, idn, eng], i) => (
+                    <div key={i} style={{ fontSize: 15 }}>
+                      <span style={{ ...styles.muted, fontSize: 12 }}>{who}</span>
+                      <div style={{ fontWeight: 700 }}>{idn}</div>
+                      {answered ? <div style={{ ...styles.muted, fontSize: 13 }}>{eng}</div> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  <div style={{ ...styles.muted, fontSize: 13, marginTop: 10 }}>🎧 {current.lines.length} lines at normal speed — listen first, read only if you're stuck.</div>
+                  <button style={{ ...styles.button, marginTop: 8 }} onClick={() => setTextRevealed(true)}>Show transcript</button>
+                </>
+              )
+            ) : showText ? <h2 style={{ fontSize: 25, lineHeight: 1.15, margin: "14px 0 4px" }}>{current.prompt}</h2> : <button style={{ ...styles.button, marginTop: 10 }} onClick={() => setTextRevealed(true)}>Show text</button>}
+          </div>
+        ) : isSign ? (
+          <div style={{ ...styles.sign, ...(SIGN_COLORS[current.signColor] || SIGN_COLORS.white) }}>{current.prompt}</div>
+        ) : (
+          <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>
+        )}
+
+        {isTyping && answered ? renderAnswerCard(current) : null}
+        {isTyping && answered ? (
+          !fb.ok ? (
+            practiceOpen ? (
+              <div style={{ ...styles.item, marginTop: 4 }}>
+                <div style={{ ...styles.muted, fontSize: 13, marginBottom: 6 }}>✍️ Type it out once — it helps it stick (not scored)</div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input style={styles.input} value={practiceInput} autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Type the answer" aria-label="Practise typing the answer"
+                    onChange={(e) => { setPracticeInput(e.target.value); setPracticeResult(null); }}
+                    onKeyDown={(e) => { if (e.key !== "Enter") return; if (practiceResult) advance(); else setPracticeResult(checkAnswer(practiceInput, current.answers).ok); }} />
+                  <button style={{ ...styles.button, minWidth: 70 }} onClick={() => setPracticeResult(checkAnswer(practiceInput, current.answers).ok)}>Check</button>
+                </div>
+                {practiceResult === true ? <div style={{ color: "#86efac", marginTop: 8, fontWeight: 800 }}>✓ Got it — that's the one.</div> : null}
+                {practiceResult === false ? <div style={{ color: "#fda4af", marginTop: 8 }}>Not quite — {diffHint(practiceInput, current.answers[0])}</div> : null}
+              </div>
+            ) : (
+              <button style={{ ...styles.button, width: "100%", marginTop: 4 }} onClick={() => setPracticeOpen(true)}>✍️ Practise typing it</button>
+            )
+          ) : null
+        ) : isTyping ? (
+          <>
+            <div style={{ display: "flex", gap: 8 }}>
+              <input style={styles.input} value={draftInput} readOnly={answered} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftInput(e.target.value)} onKeyDown={onEnter} placeholder={inputPlaceholder} />
+              {voiceSupported && answerIsBahasa && !answered ? <button style={{ ...styles.button, minWidth: 52, ...(recording ? styles.active : {}) }} onClick={startVoice} aria-label="Answer by voice">🎤</button> : null}
+            </div>
+            {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
+            {hintShown && !answered ? <div style={{ ...styles.banner, marginTop: 8, letterSpacing: 1.5, fontFamily: "monospace", fontSize: 16 }}>💡 {hintFor(current.answers[0])}</div> : null}
+            {!answered ? (
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button style={{ ...styles.primary, flex: 1 }} onClick={() => submitAnswer(draftInput)}>Check</button>
+                {!hintShown && (supportMode || (user.hintTokens || 0) > 0) ? (
+                  <button style={{ ...styles.button, minWidth: 92 }} onClick={revealHint}>💡 Hint{supportMode ? "" : ` (${user.hintTokens})`}</button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : isBuilder ? (
+          <>
+            <div style={{ ...styles.item, minHeight: 58, marginBottom: 10, marginTop: 12 }}>
+              {builderIdx.length ? builderIdx.map((tileIdx, pos) => (
+                <button key={`a-${tileIdx}`} style={{ ...styles.button, margin: 4 }} disabled={answered} onClick={() => updateUser({ builderAnswer: builderIdx.filter((_, p) => p !== pos) })}>{currentTiles[tileIdx]}</button>
+              )) : <div style={styles.muted}>Tap words below to build the sentence.</div>}
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {currentTiles.map((w, i) => {
+                const used = builderIdx.includes(i);
+                return <button key={`t-${i}`} style={{ ...styles.button, opacity: used ? 0.25 : 1 }} disabled={used || answered} onClick={() => updateUser({ builderAnswer: [...builderIdx, i] })}>{w}</button>;
+              })}
+            </div>
+            {!answered ? <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} disabled={!builderIdx.length} onClick={() => submitAnswer(builderText)}>Check Sentence</button> : null}
+          </>
+        ) : isSpeak || isFlash ? null : (
+          <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+            {missed.length && !answered ? (
+              <div style={{ ...styles.bad, padding: "10px 12px" }}>
+                <strong>Not quite — try once more.</strong>
+                <div style={{ color: "#d6deea", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try 🐢 Slow) and pick another answer." : "Have another look and pick again."}</div>
+              </div>
+            ) : null}
+            {currentOptions.map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option)}>{option}</button>)}
+            {audioText && !isListening ? (
+              <div style={{ display: "flex", gap: 8 }}>
+                <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(audioText)}>🔊 Play Audio</button>
+                <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(audioText, SLOW_RATE)} aria-label="Play slowly">🐢</button>
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        <div style={{ ...(isSpeak || isFlash ? {} : styles.grid2), display: "grid", marginTop: 12, gap: 8 }}>
+          {isSpeak || isFlash ? null : <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>}
+          {(() => {
+            if (answered) return <button style={styles.primary} onClick={advance}>Next →</button>;
+            const graded = (inLevel && user.learningStage === "test") || injectedKind === "checkpoint" || injectedKind === "spotcheck" || user.currentFlow === "placement";
+            return graded
+              ? <button style={styles.button} onClick={nextDrill}>Skip</button>
+              : <button style={styles.button} onClick={markKnown} title="Never show this as a learning item again">I know it ✓</button>;
+          })()}
+        </div>
+        {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
+        {answered && !isTyping ? renderAnswerCard(current) : null}
+        {renderFeedback(user.feedback, answered ? [answerPair(current).line] : [])}
+        {answered && current.breakdown?.length ? (
+          <details style={{ marginTop: 12 }}>
+            <summary style={{ color: "#86efac", fontWeight: 800 }}>Breakdown</summary>
+            <div style={{ display: "grid", gap: 6, marginTop: 10 }}>{current.breakdown.map(([p, m]) => <div key={`${p}-${m}`}><strong style={{ color: "#86efac" }}>{p}</strong> = {m}</div>)}</div>
+          </details>
+        ) : null}
+      </div>
+    );
+  };
+
+  // Multi-select chips for "What do you need Indonesian for?"
+  const renderPriorityChips = () => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {PRIORITY_OPTIONS.map((o) => {
+        const on = (user.priorities || []).includes(o.id);
+        return (
+          <button key={o.id} aria-pressed={on} style={{ ...styles.button, minHeight: 38, padding: "0 12px", fontSize: 13, ...(on ? styles.active : {}) }}
+            onClick={() => updateUser({ priorities: on ? user.priorities.filter((x) => x !== o.id) : [...(user.priorities || []), o.id] })}>
+            {on ? "✓ " : ""}{o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // Daily goal: four everyday goals plus Fast track for people who want real progress quickly.
+  const renderGoalPicker = () => (
+    <>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8 }}>
+        {DAILY_GOAL_OPTIONS.filter((g) => g !== FAST_TRACK_GOAL).map((g) => (
+          <button key={g} style={{ ...styles.button, padding: "6px 2px", minWidth: 0, fontSize: 13, ...(dailyGoal === g ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: g })}>{GOAL_LABELS[g]}<div style={{ fontSize: 11, opacity: 0.7 }}>~{goalMinutes(g)} min</div></button>
+        ))}
+      </div>
+      <button style={{ ...styles.button, width: "100%", marginTop: 8, padding: "8px 10px", textAlign: "left", ...(dailyGoal === FAST_TRACK_GOAL ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: FAST_TRACK_GOAL })}>
+        <strong>🚀 Fast track · ~{goalMinutes(FAST_TRACK_GOAL)} min a day</strong>
+        <div style={{ fontSize: 12, opacity: 0.8, fontWeight: 500 }}>The pace of people who learn fastest — two or three long lessons a day.</div>
+      </button>
+      <p style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>{GOAL_LABELS[dailyGoal] || "Custom"}: {dailyGoal} XP — about {Math.ceil(dailyGoal / AVG_XP_PER_ANSWER)} correct answers, roughly {goalMinutes(dailyGoal)} minutes a day. Hitting it keeps your streak alive.</p>
+    </>
+  );
+
+  const renderLearn = () => {
+    const stage = user.learningStage;
+    const hour = new Date().getHours();
+    const xpLeft = Math.max(0, dailyGoal - dailyXp);
+    const atRisk = !goalMetToday && (user.dayStreak || 0) > 0 && hour >= 17;
+    const stepStage = stage === "intro" ? "word-choice" : stage;
+    const stepNo = STAGES.indexOf(stepStage) + 1;
+    const fixFirst = stage === "test" && user.lastTestFailed && weakItems.length > 0;
+    const testNeed = testNeeded(user.levelProgress?.[user.currentLevel]?.testFails || 0);
+    const mainLabel = fixFirst
+      ? `🎯 Fix your mistakes first (${weakItems.length})`
+      : stage === "test" ? (user.lastTestFailed ? "▶ Retake the Level Test" : "▶ Take the Level Test")
+        : stage === "mastered" ? "▶ Start today's practice" : "▶ Start today's lesson";
+    const mainSub = fixFirst
+      ? "Then retake the test"
+      : stage === "test" ? `${TEST_LENGTH} questions · pass with ${testNeed}`
+        : `${lessonLen} questions · about ${Math.round((lessonLen * SECONDS_PER_ANSWER) / 60)} min`;
+    const missionDone = user.missionDoneDate === today;
+    const lessonStage = stage !== "test" && !fixFirst;
+    const dueNow = dueItems.filter((x) => x.topicId !== "phrasebook").length;
+    const revisePlanned = Math.min(dueNow, Math.round(lessonLen * REVIEW_SHARE[adaptiveMode]));
+    return (
+      <>
+        <div style={{ ...styles.row, padding: "0 4px" }}>
+          <span style={{ ...styles.muted, fontSize: 14 }}>{hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam"}, {activeProfile} 👋</span>
+          {Object.keys(profiles).length > 1 ? <button style={{ ...styles.button, minHeight: 32, fontSize: 12, padding: "0 10px" }} onClick={() => setShowProfileManager(true)}>Switch learner</button> : null}
+        </div>
+
+        <div style={styles.hero}>
+          <div style={{ ...styles.row, alignItems: "center" }}>
+            {renderRing(dailyXp, dailyGoal)}
+            <div style={{ flex: 1, paddingLeft: 8 }}>
+              <div style={{ ...styles.muted, fontSize: 13 }}>Level {user.currentLevel}</div>
+              <h1 style={{ ...styles.title, fontSize: 24, margin: "2px 0 0" }}>{levelInfo.title}</h1>
+            </div>
+            {renderStreakBadge()}
+          </div>
+          <div style={{ ...styles.progress, marginTop: 16 }}><div style={progressFill(levelFraction * 100)} /></div>
+          <div style={{ ...styles.muted, marginTop: 8, fontSize: 14 }}>
+            {stage === "mastered" ? "All 6 levels complete 🏆" : stage === "test" ? "Last step: the Level Test" : `Step ${stepNo} of ${STAGES.length}: ${STAGE_LABELS[stepStage]}`}
+          </div>
+          {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a" }}>{adapt.icon} {adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
+          {atRisk ? <div style={{ color: "#fde68a", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
+          <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 64, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : () => startLevel()}>
+            <div style={{ fontSize: 18 }}>{mainLabel}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.85, marginTop: 2 }}>{mainSub}</div>
+          </button>
+          {fixFirst ? <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => startLevel()}>Retake Level Test</button> : null}
+          {(stage === "word-choice" || stage === "intro") && adaptiveMode === "stretch" ? (
+            <button style={{ ...styles.button, width: "100%", marginTop: 8, fontSize: 13 }} onClick={() => startLevel({ skipChoice: true })}>🚀 You're doing well — skip multiple choice, go straight to typing</button>
+          ) : null}
+          {lessonStage ? (
+            <>
+              <div role="group" aria-label="Lesson length" style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                {LESSON_LENGTHS.map((o) => (
+                  <button key={o.n} aria-pressed={lessonLen === o.n} style={{ ...styles.button, flex: 1, minHeight: 36, fontSize: 13, padding: "0 6px", ...(lessonLen === o.n ? styles.active : {}) }} onClick={() => updateUser({ lessonLength: o.n })}>
+                    {o.min} min
+                  </button>
+                ))}
+              </div>
+              <div style={{ ...styles.muted, fontSize: 13, marginTop: 10, lineHeight: 1.5 }}>
+                <strong style={{ color: "#e2e8f0" }}>In this lesson:</strong>{" "}
+                {revisePlanned ? `🔁 ${revisePlanned} to revise (${dueNow} due) · ` : ""}
+                ✨ {stage === "mastered" ? "practice across all topics" : `new: ${STAGE_LABELS[stepStage]}`} · 🔀 mixed styles 👆 🎧 🗣️ {stage === "word-choice" || stage === "word-typing" || stage === "intro" ? "" : "🧩 "}✍️
+              </div>
+            </>
+          ) : null}
+          {stage === "intro" ? (
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ ...styles.muted, cursor: "pointer", fontSize: 14 }}>👀 Preview this level's words</summary>
+              <div style={{ ...styles.grid2, marginTop: 10 }}>{levelWords.slice(0, 16).map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: "#86efac" }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
+            </details>
+          ) : null}
+        </div>
+
+        {renderFeedback()}
+
+        {wotd || mission ? (
+          <div style={styles.card}>
+            <div style={{ ...styles.muted, fontSize: 13, fontWeight: 800, marginBottom: 8 }}>TODAY'S BONUSES</div>
+            {wotd ? (
+              <div style={{ ...styles.item, marginBottom: mission ? 8 : 0 }}>
+                <div style={styles.row}>
+                  <div>
+                    <div style={{ ...styles.muted, fontSize: 12 }}>⭐ Word of the day {user.wotdDoneDate === today ? "· bonus collected ✓" : `· +${WOTD_XP} XP`}</div>
+                    <div style={{ fontSize: 20, fontWeight: 900, color: "#86efac" }}>{wotd.idn} <span style={{ ...styles.muted, fontSize: 14, fontWeight: 600 }}>— {wotd.eng}</span></div>
+                  </div>
+                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(wotd.idn)} aria-label="Hear the word of the day">🔊</button>
+                </div>
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <button style={{ ...styles.button, flex: 1, minHeight: 38 }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
+                  <button style={{ ...styles.button, flex: 1, minHeight: 38 }} onClick={skipWotd}>{user.wotdDoneDate === today ? "↻ Another word" : "I know it — next"}</button>
+                </div>
+              </div>
+            ) : null}
+            {mission ? (
+              <div style={{ ...styles.item, opacity: missionDone ? 0.7 : 1 }}>
+                <div style={{ ...styles.muted, fontSize: 12 }}>🌴 Real-world mission · +{MISSION_XP} XP</div>
+                <div style={{ fontWeight: 800, marginTop: 2 }}>{mission.title}</div>
+                <div style={{ ...styles.row, marginTop: 6 }}>
+                  <div><strong style={{ color: "#86efac" }}>{mission.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{mission.eng}</div></div>
+                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(mission.idn)} aria-label="Hear the mission phrase">🔊</button>
+                </div>
+                {mission.tip ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 12 }}>💡 {mission.tip}</div> : null}
+                {missionDone
+                  ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>✓ Done today — bagus!</div>
+                  : <button style={{ ...styles.button, width: "100%", marginTop: 8, minHeight: 38 }} onClick={completeMission}>I did it ✅</button>}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </>
+    );
+  };
+
+  const renderSessionSummary = () => {
+    const s = user.lastSession || { ...blankSession(), accuracy: 0, bonus: 0 };
+    const pct = Math.round((s.accuracy || 0) * 100);
+    return (
+      <div style={styles.card}>
+        <div style={{ fontSize: 54, textAlign: "center" }}>{pct >= 90 ? "🏆" : pct >= 70 ? "🎉" : "💪"}</div>
+        <h1 style={{ textAlign: "center", margin: "6px 0" }}>Session complete</h1>
+        <div style={{ ...styles.grid3, marginTop: 14 }}>
+          <div style={styles.stat}><strong style={{ fontSize: 22 }}>+{s.xp}</strong><div style={styles.muted}>XP</div></div>
+          <div style={styles.stat}><strong style={{ fontSize: 22 }}>{pct}%</strong><div style={styles.muted}>Accuracy</div></div>
+          <div style={styles.stat}><strong style={{ fontSize: 22 }}>{s.bestCombo}</strong><div style={styles.muted}>Best combo</div></div>
+        </div>
+        <div style={{ ...styles.row, marginTop: 16, justifyContent: "center", gap: 24 }}>
+          {renderRing(dailyXp, dailyGoal, 84)}
+          {renderStreakBadge()}
+        </div>
+        {(s.types || []).length ? (
+          <div style={{ ...styles.item, marginTop: 14, fontSize: 14, textAlign: "center" }}>
+            {s.reviews ? `🔁 ${s.reviews} revised · ` : ""}{s.answered} answered · styles:{" "}
+            {[...new Set((s.types || []).map((t) => STYLE_ICONS[t] || "•"))].map((icon) => <span key={icon} style={{ marginLeft: 4 }}>{icon}</span>)}
+          </div>
+        ) : null}
+        {s.bonus ? <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>Accuracy bonus: +{s.bonus} 🪙</div> : null}
+        {!goalMetToday ? <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>{Math.max(0, dailyGoal - dailyXp)} XP to today's goal — one more round?</p> : <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>Daily goal done. Anything more is a bonus 💪</p>}
+        {(() => {
+          const flow = s.flow || user.currentFlow;
+          if (!ONE_PASS_FLOWS.has(flow)) return <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow(flow)}>Keep Going</button>;
+          const done = new Set(user.passDone || []);
+          const left = getPool(flow).filter((d) => !done.has(d.id)).length;
+          return left ? (
+            <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow(flow, null, { passDone: user.passDone })}>Keep Going ({left} left)</button>
+          ) : (
+            <>
+              <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>Round complete — you've practised every item ✓</div>
+              <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => startFlow(flow)}>Practise these again</button>
+            </>
+          );
+        })()}
+        <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => updateUser({ activeTab: "learn" })}>Done for now</button>
+      </div>
+    );
+  };
+
+  const renderLevelComplete = () => {
+    const info = user.lastUnlocked || {};
+    const completed = levelRoadmap.find((l) => l.level === info.completedLevel) || levelRoadmap[0];
+    const next = info.isLast ? null : levelRoadmap.find((l) => l.level === info.nextLevel);
+    return (
+      <div style={styles.card}>
+        <div style={{ fontSize: 58, textAlign: "center" }}>🎉</div>
+        <h1 style={{ textAlign: "center" }}>Level {completed.level} Complete</h1>
+        <p style={{ ...styles.text, textAlign: "center" }}>{completed.capability}</p>
+        <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>+{LEVEL_COMPLETE_COINS} 🪙 · {info.wordCount || 0} words · {info.phraseCount || 0} phrases</div>
+        <div style={{ ...styles.item, marginTop: 14 }}><strong>Words learned:</strong><div style={{ ...styles.muted, marginTop: 6 }}>{(info.learnedWords || []).join(" · ")}</div></div>
+        {next ? (
+          <>
+            <div style={{ ...styles.item, marginTop: 14 }}><strong>Unlocked: Level {next.level} — {next.title}</strong><div style={styles.muted}>{next.capability}</div></div>
+            <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => updateUser({ activeTab: "learn", learningStage: "intro", feedback: null })}>Start Next Level</button>
+          </>
+        ) : (
+          <>
+            <div style={{ ...styles.item, marginTop: 14 }}><strong>You've finished every level 🏆</strong><div style={styles.muted}>Keep your streak alive with reviews, weak items, and topic packs.</div></div>
+            <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => updateUser({ activeTab: "learn" })}>Continue Practice</button>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderPlacementResult = () => {
+    const pl = user.placement || {};
+    const items = pl.items || [];
+    const res = pl.results || {};
+    const passed = pl.passed || 0;
+    return (
+      <div style={{ ...styles.card, textAlign: "center" }}>
+        <div style={{ fontSize: 58 }}>{passed ? "🚀" : "🌱"}</div>
+        <h1 style={{ margin: "6px 0" }}>{passed ? `Starting at Level ${passed + 1}` : "Starting at Level 1"}</h1>
+        <p style={styles.text}>You got {pl.score || 0} of {items.length} right.</p>
+        <div style={{ display: "grid", gap: 8, marginTop: 14, textAlign: "left" }}>
+          {Array.from({ length: PLACEMENT_LEVELS }, (_, i) => i + 1).map((lvl) => {
+            const mine = items.filter((x) => x.level === lvl);
+            const c = mine.filter((x) => res[x.id]).length;
+            const skip = lvl <= passed;
+            return (
+              <div key={lvl} style={{ ...styles.item, display: "flex", justifyContent: "space-between" }}>
+                <span><strong>Level {lvl}</strong> · {levelRoadmap[lvl - 1].title}</span>
+                <span style={{ color: skip ? "#86efac" : "#94a3b8" }}>{c}/{mine.length} {skip ? "✓ skipped" : ""}</span>
+              </div>
+            );
+          })}
+        </div>
+        <p style={{ ...styles.muted, fontSize: 13, marginTop: 12 }}>{passed ? "Skipped levels stay open for practice in Topics and reviews." : "No problem — Level 1 moves quickly if you already know some words."}</p>
+        <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => updateUser({ activeTab: "learn" })}>Let's go</button>
+      </div>
+    );
+  };
+
+  const renderRoleplay = () => {
+    if (!rp) return renderTopics();
+    const turns = rp.chain.turns || [];
+    const userTurns = turns.filter((t) => t.speaker === "user").length;
+    const waiting = rp.awaiting !== null ? turns[rp.awaiting] : null;
+    const bubble = (m, i) => {
+      const mine = m.you;
+      return (
+        <div key={i} style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
+          <div style={{ maxWidth: "82%", borderRadius: 18, padding: "10px 12px", background: mine ? (m.ok ? "rgba(16,185,129,.22)" : "rgba(244,63,94,.18)") : "rgba(255,255,255,.08)", border: `1px solid ${mine ? (m.ok ? "rgba(52,211,153,.35)" : "rgba(251,113,133,.35)") : "rgba(255,255,255,.1)"}` }}>
+            <div style={{ ...styles.muted, fontSize: 11, textTransform: "capitalize" }}>{mine ? "You" : m.speaker}</div>
+            <div style={{ fontWeight: 800 }}>{m.idn}</div>
+            <div style={{ ...styles.muted, fontSize: 12 }}>{m.eng}</div>
+            {mine && m.score ? renderSpeechScore(m.score, [], true) : null}
+            {mine && !m.ok ? <div style={{ fontSize: 12, color: "#fda4af", marginTop: 4 }}>You {m.said && rp.chain ? "said" : "chose"}: {m.said || "—"}</div> : null}
+            {!mine ? (
+              <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn)}>🔊</button>
+                <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn, SLOW_RATE)}>🐢</button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      );
+    };
+    return (
+      <div style={styles.card}>
+        <div style={styles.row}>
+          <button style={styles.button} onClick={exitRoleplay}>← Exit</button>
+          <span style={styles.badge}>🎭 {rp.chain.category}</span>
+        </div>
+        <h2 style={{ margin: "14px 0 4px" }}>{rp.chain.title}</h2>
+        <div style={{ ...styles.muted, fontSize: 13 }}>Your lines: {rp.total}/{userTurns} · {rp.correct} right</div>
+        <div style={{ display: "grid", gap: 8, marginTop: 14 }}>{rp.log.map(bubble)}</div>
+        {waiting ? (
+          <div style={{ ...styles.item, marginTop: 14 }}>
+            <div style={styles.row}>
+              <strong>Your turn</strong>
+              {rp.showIntent ? <span style={{ ...styles.muted, fontSize: 13 }}>💡 {waiting.eng}</span> : <button style={{ ...styles.button, minHeight: 32, fontSize: 12 }} onClick={() => setRp({ ...rp, showIntent: true })}>💡 What should I say?</button>}
+            </div>
+            <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+              {rp.options.map((o) => <button key={o} style={styles.choice} onClick={() => answerRoleplay(o)}>{o}</button>)}
+            </div>
+            {voiceSupported ? (
+              <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerRoleplay(heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
+                {recording ? "🎙️ Listening… tap to stop" : "🎤 Or say your reply"}
+              </button>
+            ) : null}
+            {rp.heardMsg ? <div style={{ ...styles.muted, marginTop: 6 }}>{rp.heardMsg}</div> : null}
+            {voiceMessage ? <div style={{ ...styles.muted, marginTop: 6 }}>{voiceMessage}</div> : null}
+            {rp.lastScore ? (
+              <div style={{ ...styles.bad, marginTop: 10 }}>
+                <strong>{rp.lastScore.score}/5 — say it again (4 or 5 needed), or tap a reply</strong>
+                {renderSpeechScore(rp.lastScore.score, rp.lastScore.words)}
+                <div style={{ color: "#d6deea", marginTop: 6, fontSize: 13 }}>We heard: "{rp.lastScore.heard}"</div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {rp.finished ? (
+          <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>
+            <div style={{ fontSize: 40 }}>{rp.correct === rp.total ? "🏆" : "👏"}</div>
+            <strong>Role-play complete — {rp.correct}/{rp.total} replies right</strong>
+            <div style={{ marginTop: 4 }}>+{rp.xp || 0} XP · +{rp.correct} 🪙</div>
+            <div style={{ ...styles.grid2, marginTop: 12 }}>
+              <button style={styles.button} onClick={() => startRoleplay(rp.chain)}>Play again</button>
+              <button style={styles.primary} onClick={exitRoleplay}>Done</button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderTopics = () => (
+    <>
+      <div style={styles.card}>
+        <h2 style={{ marginTop: 0 }}>Practice Topic</h2>
+        <p style={styles.text}>Optional practice when you need a specific situation.</p>
+        <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+          {[...allTopics].sort((a, b) => (prioritySet.has(b.id) ? 1 : 0) - (prioritySet.has(a.id) ? 1 : 0)).map((topic) => (
+            <button key={topic.id} style={{ ...styles.choice, ...(user.selectedTopicId === topic.id ? styles.active : {}) }} onClick={() => updateUser({ selectedTopicId: topic.id })}>
+              <strong>{prioritySet.has(topic.id) ? "⭐ " : ""}{topic.label}</strong>
+              {topic.recogniseOnly ? <span style={styles.smallBadge}>recognise only</span> : null}
+              {topic.optional ? <span style={styles.smallBadge}>optional</span> : null}
+              <div style={styles.muted}>{topic.description}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={styles.card}>
+        <h3>Training Style</h3>
+        <div style={styles.grid2}>
+          <button style={styles.primary} onClick={() => startFlow("topic-words")}>Words First</button>
+          <button style={styles.button} onClick={() => startFlow("topic")}>Phrases</button>
+          <button style={styles.button} onClick={() => startFlow("topic-builder")}>Builder</button>
+          <button style={styles.button} onClick={() => startFlow("topic-listening")}>Listening</button>
+          <button style={styles.button} onClick={() => startFlow("topic-choice")}>Multiple Choice</button>
+          <button style={styles.button} onClick={() => startFlow("topic-flash")}>🃏 Flashcards</button>
+          <button style={styles.button} onClick={() => startFlow("topic-speak")}>🗣️ Speaking</button>
+        </div>
+        {renderFeedback()}
+      </div>
+      <div style={styles.card}>
+        <h3 style={{ marginTop: 0 }}>🎧 Dialogues</h3>
+        <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>Short real-life exchanges at normal speed. Listen to the whole thing, then answer two questions.</p>
+        <div style={{ display: "grid", gap: 8 }}>
+          {DIALOGUES.map((d) => {
+            const done = content.dialogue.filter((x) => x.dialogueId === d.id && (user.drillStats?.[x.id]?.correct || 0) >= 1).length;
+            return (
+              <button key={d.id} style={{ ...styles.choice, display: "flex", justifyContent: "space-between", alignItems: "center" }} onClick={() => startFlow("dialogue", null, { dialogueFocus: d.id })}>
+                <span><strong>{d.title}</strong><div style={{ ...styles.muted, fontSize: 12 }}>Level {d.level} · {d.lines.length} lines{done ? ` · ${done}/${d.questions.length} ✓` : ""}</div></span>
+                <span>▶</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div style={styles.card}>
+        <h3 style={{ marginTop: 0 }}>🧱 Word Building</h3>
+        <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>A few prefixes and suffixes turn one word into many. Learn the pattern once and you can work out words you've never seen.</p>
+        <div style={{ display: "grid", gap: 8 }}>
+          {WORD_BUILDING.map((p) => {
+            const stats = user.drillStats || {};
+            const ids = content.affix.filter((d) => d.affixId === p.id);
+            const right = ids.filter((d) => (stats[d.id]?.correct || 0) >= 1).length;
+            const open = user.affixFocus === p.id;
+            return (
+              <div key={p.id} style={{ ...styles.choice, ...(open ? styles.active : {}) }}>
+                <button style={{ all: "unset", cursor: "pointer", display: "block", width: "100%" }} aria-expanded={open} onClick={() => updateUser({ affixFocus: open ? null : p.id })}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <strong>{p.affix}</strong>
+                    <span style={{ ...styles.muted, fontSize: 12 }}>Level {p.level} · {right}/{ids.length}</span>
+                  </div>
+                  <div style={styles.muted}>{p.meaning}</div>
+                </button>
+                {open ? (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ fontSize: 13, marginBottom: 8 }}>💡 {p.tip}</div>
+                    <div style={{ ...styles.grid2, gap: 6 }}>
+                      {p.examples.map(([root, rootEng, word, eng]) => (
+                        <div key={word} style={{ ...styles.item, fontSize: 13 }}>
+                          <span style={styles.muted}>{root} ({rootEng}) →</span> <strong style={{ color: "#86efac" }}>{word}</strong>
+                          <div style={styles.muted}>{eng}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <button style={{ ...styles.primary, width: "100%", marginTop: 10 }} onClick={() => startFlow("affix", null, { affixFocus: p.id })}>Practise {p.affix}</button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div style={styles.card}>
+        <h3 style={{ marginTop: 0 }}>🎭 Role-play</h3>
+        <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>Play a whole conversation, turn by turn. Tap or say your replies.</p>
+        <div style={{ display: "grid", gap: 8 }}>
+          {[...allChains].sort((a, b) => (a.topicId === user.selectedTopicId ? -1 : 0) - (b.topicId === user.selectedTopicId ? -1 : 0)).map((c) => (
+            <button key={c.id} style={{ ...styles.choice, display: "flex", justifyContent: "space-between", alignItems: "center" }} onClick={() => startRoleplay(c)}>
+              <span><strong>{c.title}</strong><div style={{ ...styles.muted, fontSize: 12 }}>{c.category} · {(c.turns || []).filter((t) => t.speaker === "user").length} replies</div></span>
+              <span>▶</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={styles.card}>
+        <h3>Survival Packs</h3>
+        <div style={{ display: "grid", gap: 8 }}>
+          {survivalPacks.map((pack) => (
+            <button key={pack.id} style={{ ...styles.choice, ...(user.selectedPackId === pack.id ? styles.active : {}) }} onClick={() => updateUser({ selectedPackId: pack.id })}>
+              <strong>{pack.label}</strong><div style={styles.muted}>{pack.description}</div>
+            </button>
+          ))}
+        </div>
+        <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => startFlow("pack")}>Start Selected Pack</button>
+      </div>
+    </>
+  );
+
+  // Example phrases that use a word (whole-word match).
+  const examplesFor = (idn) => {
+    const target = normalize(idn);
+    if (!target) return [];
+    const re = new RegExp(`(^| )${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`);
+    return allPhrases.filter((p) => !p.ageGate && normalize(p.idn) !== target && re.test(normalize(p.idn))).slice(0, 3);
+  };
+
+  const renderWords = () => {
+    const stats = user.drillStats || {};
+    const starred = new Set(user.starredWords || []);
+    const q = normalize(wordQuery);
+    const withStatus = bankEntries.map((e) => ({ ...e, status: statusOf(e, stats) }));
+    // Topic + search narrow the list first; the status chips then count and filter within that.
+    const scoped = withStatus.filter((e) => {
+      if (wordTopic === "mine" && !e.custom) return false;
+      if (wordTopic !== "all" && wordTopic !== "mine" && e.topicId !== wordTopic) return false;
+      if (q && !normalize(e.idn).includes(q) && !normalize(e.eng).includes(q)) return false;
+      return true;
+    });
+    const filtered = scoped.filter((e) => {
+      if (wordFilter === "starred" && !starred.has(e.key)) return false;
+      if (["new", "learning", "known", "mastered"].includes(wordFilter) && e.status !== wordFilter) return false;
+      return true;
+    });
+    const counts = scoped.reduce((acc, e) => ({ ...acc, [e.status]: (acc[e.status] || 0) + 1 }), {});
+    const allCounts = withStatus.reduce((acc, e) => ({ ...acc, [e.status]: (acc[e.status] || 0) + 1 }), {});
+    const nextMilestone = WORD_MILESTONES.find((m) => m > wordsKnown) || null;
+    const prevMilestone = [...WORD_MILESTONES].reverse().find((m) => m <= wordsKnown) || 0;
+    const chip = (id, label) => (
+      <button key={id} style={{ ...styles.button, minHeight: 34, padding: "0 10px", fontSize: 12, ...(wordFilter === id ? styles.active : {}) }} onClick={() => { setWordFilter(id); setWordLimit(40); }}>{label}</button>
+    );
+    return (
+      <>
+        <div style={styles.hero}>
+          <div style={styles.row}>
+            <div>
+              <div style={styles.pill}>📖 Your word bank</div>
+              <h1 style={{ ...styles.title, fontSize: 40, margin: "10px 0 0" }}>{wordsKnown}</h1>
+              <div style={styles.muted}>words known · {allCounts.mastered || 0} mastered</div>
+            </div>
+            <div style={{ textAlign: "right", ...styles.muted, fontSize: 13 }}>
+              {nextMilestone ? <>Next milestone<br /><strong style={{ color: "#fff", fontSize: 20 }}>{nextMilestone}</strong></> : "All milestones done 🏆"}
+            </div>
+          </div>
+          {nextMilestone ? <div style={{ ...styles.progress, marginTop: 12 }}><div style={progressFill(((wordsKnown - prevMilestone) / (nextMilestone - prevMilestone)) * 100)} /></div> : null}
+          <div style={{ ...styles.grid2, marginTop: 14 }}>
+            <button style={{ ...styles.button, opacity: starred.size ? 1 : 0.5 }} disabled={!starred.size} onClick={() => practiseWords([...starred])}>⭐ Practise starred ({starred.size})</button>
+            <button style={styles.primary} onClick={() => startFlashcards(filtered.filter((e) => !e.recogniseOnly || e.display === "sign"))}>🃏 Flashcards</button>
+          </div>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>Flashcards use the words in your current filter, unknown words first.</div>
+        </div>
+
+        <div style={styles.grid2}>
+          <button style={{ ...styles.choice, opacity: dueItems.length ? 1 : 0.55 }} onClick={() => startFlow("review")}>
+            <div style={{ fontSize: 20 }}>🔁</div><strong>{dueItems.length} due</strong><div style={{ ...styles.muted, fontSize: 13 }}>Reviews</div>
+          </button>
+          <button style={{ ...styles.choice, opacity: weakItems.length ? 1 : 0.55 }} onClick={() => startFlow("weak")}>
+            <div style={{ fontSize: 20 }}>🎯</div><strong>{weakItems.length} weak</strong><div style={{ ...styles.muted, fontSize: 13 }}>Fix mistakes</div>
+          </button>
+        </div>
+        {user.activeTab === "words" && user.feedback && !user.feedback.chosen ? renderFeedback() : null}
+
+        <div style={styles.card}>
+          <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
+            <h3 style={{ margin: 0 }}>➕ Add a word you heard</h3>
+            <span style={styles.muted}>{showAddWord ? "▲" : customEntries.length ? `${customEntries.length} saved ▼` : "▼"}</span>
+          </button>
+          {showAddWord ? (
+          <>
+          <p style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>Words from real conversations stick best. They're practised both ways and come back for review.</p>
+          <div style={{ display: "grid", gap: 8 }}>
+            <input style={styles.input} value={draftPhrase.idn} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, idn: e.target.value })} placeholder="Bahasa: Bisa antar anak ke sekolah?" />
+            <input style={styles.input} value={draftPhrase.eng} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, eng: e.target.value })} placeholder="English: Can you take the kids to school?" />
+            <input style={styles.input} value={draftPhrase.note} onChange={(e) => setDraftPhrase({ ...draftPhrase, note: e.target.value })} placeholder="Note (optional): who said it, where" />
+            <button style={styles.primary} onClick={addPhrase}>Add to my words</button>
+          </div>
+          </>
+          ) : null}
+          {customEntries.length ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => practiseWords(customEntries.map((e) => e.key))}>Practise my words ({customEntries.length})</button> : null}
+          {user.activeTab === "words" ? renderFeedback() : null}
+        </div>
+
+        <div style={styles.card}>
+          <input style={styles.input} value={wordQuery} onChange={(e) => { setWordQuery(e.target.value); setWordLimit(40); }} placeholder="🔍 Search Bahasa or English" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          <select style={{ ...styles.input, marginTop: 8 }} value={wordTopic} onChange={(e) => { setWordTopic(e.target.value); setWordLimit(40); }} aria-label="Topic">
+            <option value="all">All topics</option>
+            <option value="mine">My words ({customEntries.length})</option>
+            {allTopics.filter((t) => (t.coreWords || []).length).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+            {chip("all", `All ${scoped.length}`)}
+            {chip("starred", `⭐ ${scoped.filter((e) => starred.has(e.key)).length}`)}
+            {chip("new", `New ${counts.new || 0}`)}
+            {chip("learning", `Learning ${counts.learning || 0}`)}
+            {chip("known", `Known ${counts.known || 0}`)}
+            {chip("mastered", `Mastered ${counts.mastered || 0}`)}
+          </div>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 10 }}>{filtered.length} word{filtered.length === 1 ? "" : "s"}</div>
+          <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+            {filtered.slice(0, wordLimit).map((e) => {
+              const open = openWord === e.key;
+              const st = WORD_STATUS[e.status];
+              return (
+                <div key={e.key} style={{ ...styles.item, padding: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 12 }}>
+                    <button style={{ flex: 1, textAlign: "left", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setOpenWord(open ? "" : e.key)} aria-expanded={open}>
+                      <strong style={{ color: "#86efac", fontSize: 16 }}>{e.idn}</strong>
+                      {e.custom ? <span style={styles.smallBadge}>mine</span> : null}
+                      <div style={{ ...styles.muted, fontSize: 14 }}>{e.eng}</div>
+                    </button>
+                    <span style={{ fontSize: 11, fontWeight: 800, color: st.color, border: `1px solid ${st.color}55`, borderRadius: 999, padding: "3px 8px" }}>{st.label}</span>
+                    <button style={{ ...styles.button, minHeight: 38, minWidth: 40, padding: 0, ...(starred.has(e.key) ? styles.warn : {}) }} onClick={() => toggleStar(e.key)} aria-label={starred.has(e.key) ? "Unstar" : "Star"}>{starred.has(e.key) ? "★" : "☆"}</button>
+                  </div>
+                  {open ? (
+                    <div style={{ padding: "0 12px 12px", borderTop: "1px solid rgba(255,255,255,.08)" }}>
+                      {e.note ? <div style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>{e.note}</div> : null}
+                      <div style={{ ...styles.muted, marginTop: 8, fontSize: 12 }}>{e.custom ? "Added by you" : e.category}</div>
+                      {(() => {
+                        const ex = e.custom ? [] : examplesFor(e.idn);
+                        return ex.length ? (
+                          <div style={{ marginTop: 10 }}>
+                            <div style={{ ...styles.muted, fontSize: 12 }}>Used in:</div>
+                            {ex.map((p) => <div key={itemKey(p)} style={{ marginTop: 4, fontSize: 14 }}><strong>{p.idn}</strong> <span style={styles.muted}>— {p.eng}</span></div>)}
+                          </div>
+                        ) : null;
+                      })()}
+                      <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                        <button style={styles.button} onClick={() => speak(e.idn)}>🔊 Hear it</button>
+                        <button style={{ ...styles.button, flex: 1, ...styles.active }} onClick={() => practiseWords([e.key])}>Practise this word</button>
+                        {e.custom ? <button style={{ ...styles.button, ...styles.warn }} onClick={() => deleteCustom(e.id)}>Delete</button> : null}
+                      </div>
+                      {knownSet.has(e.key) ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
+                          <span style={{ ...styles.muted, fontSize: 12, flex: 1 }}>You marked this "I know it", so it's left out of lessons.</span>
+                          <button style={{ ...styles.button, minHeight: 36, fontSize: 12 }} onClick={() => unmarkKnown(e.key)}>↩ Learn it again</button>
+                        </div>
+                      ) : null}
+                      <div>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {filtered.length > wordLimit ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => setWordLimit(wordLimit + 60)}>Show more ({filtered.length - wordLimit} left)</button> : null}
+          {!filtered.length ? <div style={{ ...styles.muted, marginTop: 10 }}>No words match. Try another filter.</div> : null}
+        </div>
+      </>
+    );
+  };
+
+  const confetti = (
+    <div aria-hidden="true" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 30 }}>
+      <style>{"@keyframes bbFall{0%{transform:translateY(-12vh) rotate(0deg);opacity:1}100%{transform:translateY(112vh) rotate(600deg);opacity:.9}}"}</style>
+      {Array.from({ length: 36 }, (_, i) => (
+        <span key={i} style={{ position: "absolute", top: 0, left: `${(i * 37) % 100}%`, fontSize: 18 + ((i * 7) % 14), animation: `bbFall ${2.4 + ((i * 13) % 20) / 10}s linear ${((i * 11) % 15) / 10}s 2 both` }}>
+          {["🎉", "✨", "🌺", "🔥", "⭐", "🥥"][i % 6]}
+        </span>
+      ))}
+    </div>
+  );
+
+  const renderCelebrate = () => {
+    const c = (user.celebrations || [])[0];
+    if (!c) return renderLearn();
+    return (
+      <div style={{ ...styles.card, textAlign: "center", padding: 24 }}>
+        {confetti}
+        {c.type === "goal" ? (
+          <>
+            <div style={{ fontSize: 64 }}>🎯</div>
+            <h1 style={{ margin: "8px 0" }}>Daily goal reached!</h1>
+            <div style={{ display: "flex", justifyContent: "center", gap: 24, margin: "16px 0" }}>
+              {renderRing(dailyXp, dailyGoal, 96)}
+              <div style={{ textAlign: "center" }}><div style={{ fontSize: 44 }}>🔥</div><div style={{ fontWeight: 900, fontSize: 28 }}>{c.streak}</div><div style={styles.muted}>day streak</div></div>
+            </div>
+            <div style={styles.good}>+{c.coins} 🪙 goal bonus</div>
+            <p style={{ ...styles.text, marginTop: 12 }}>{c.streak >= 7 ? "A whole week or more — luar biasa (amazing)!" : c.streak >= 3 ? "You're building a real habit. Keep it going tomorrow!" : "Come back tomorrow to grow your streak."}</p>
+          </>
+        ) : c.type === "words" ? (
+          <>
+            <div style={{ fontSize: 64 }}>📖</div>
+            <h1 style={{ margin: "8px 0" }}>{c.count} words!</h1>
+            <p style={styles.text}>You now know {c.count} words of Bahasa Indonesia. That's a real milestone.</p>
+            <button style={{ ...styles.button, width: "100%", marginTop: 14 }} onClick={() => shareMilestone(c.count)}>📤 Share your milestone</button>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: 64 }}>🌴</div>
+            <h1 style={{ margin: "8px 0" }}>Mission complete!</h1>
+            <p style={styles.text}>{c.title}</p>
+            <div style={{ ...styles.good, marginTop: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS} 🪙</div>
+            <p style={{ ...styles.text, marginTop: 12 }}>Real conversations are where Bahasa sticks. Bagus!</p>
+          </>
+        )}
+        <button style={{ ...styles.primary, width: "100%", marginTop: 16 }} onClick={dismissCelebration}>{(user.celebrations || []).length > 1 ? "Next" : "Continue"}</button>
+      </div>
+    );
+  };
+
+  const weekStats = () => {
+    const d = parseKey(today);
+    const monday = addDays(-((d.getDay() + 6) % 7), today);
+    const inWeek = (obj) => Object.entries(obj || {}).filter(([k]) => k >= monday && k <= today);
+    const xpDays = inWeek(user.history);
+    const answers = inWeek(user.answeredHistory).reduce((sum, [, v]) => sum + (v || 0), 0);
+    const best = xpDays.reduce((b, [k, v]) => (v > (b?.[1] || 0) ? [k, v] : b), null);
+    return {
+      xp: xpDays.reduce((sum, [, v]) => sum + (v || 0), 0),
+      answers,
+      minutes: Math.round((answers * SECONDS_PER_ANSWER) / 60),
+      newWords: inWeek(user.knownHistory).reduce((sum, [, v]) => sum + (v || 0), 0),
+      daysPractised: xpDays.filter(([, v]) => v > 0).length,
+      bestDay: best ? best[0] : null
+    };
+  };
+
+  const shareWeek = async () => {
+    const w = weekStats();
+    try {
+      const c = document.createElement("canvas");
+      c.width = 1080;
+      c.height = 1080;
+      const g = c.getContext("2d");
+      const grad = g.createLinearGradient(0, 0, 1080, 1080);
+      grad.addColorStop(0, "#06111f");
+      grad.addColorStop(1, "#0e7490");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 1080, 1080);
+      g.textAlign = "center";
+      g.fillStyle = "#a7f3d0";
+      g.font = "bold 54px Arial";
+      g.fillText("MY WEEK IN BAHASA", 540, 170);
+      const cells = [[`${w.xp}`, "XP"], [`${w.minutes}`, "minutes"], [`${w.newWords}`, "new words"], [`${w.daysPractised}/7`, "days"]];
+      cells.forEach(([big, small], i) => {
+        const x = i % 2 ? 760 : 320;
+        const y = i < 2 ? 420 : 720;
+        g.fillStyle = "#ffffff";
+        g.font = "bold 150px Arial";
+        g.fillText(big, x, y);
+        g.fillStyle = "#cbd5e1";
+        g.font = "48px Arial";
+        g.fillText(small, x, y + 70);
+      });
+      g.fillStyle = "#fde68a";
+      g.font = "bold 56px Arial";
+      g.fillText(`🔥 ${user.dayStreak || 0}-day streak · ${activeProfile}`, 540, 960);
+      const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
+      const file = new File([blob], "bali-bahasa-week.png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], text: `My week in Bahasa Indonesia: ${w.xp} XP, ${w.newWords} new words 🇮🇩` });
+      else downloadBlob(blob, "bali-bahasa-week.png");
+    } catch {
+      /* share cancelled */
+    }
+  };
+
+  const weeklyRace = () => {
+    const d = parseKey(today);
+    const monday = addDays(-((d.getDay() + 6) % 7), today);
+    return Object.entries(profiles)
+      .map(([name, p]) => ({
+        name,
+        streak: p?.dayStreak || 0,
+        xp: Object.entries(p?.history || {}).filter(([k]) => k >= monday && k <= today).reduce((sum, [, v]) => sum + (v || 0), 0)
+      }))
+      .sort((a, b) => b.xp - a.xp);
+  };
+
+  const renderProfile = () => {
+    const rankLevel = user.completedLevels?.length || 0;
+    return (
+      <>
+        <div style={styles.card}>
+          <h2 style={{ marginTop: 0 }}>{activeProfile}</h2>
+          <div style={styles.grid3}>
+            <div style={styles.stat}><strong>{user.dayStreak || 0}</strong><div style={styles.muted}>Day streak</div></div>
+            <div style={styles.stat}><strong>{user.bestDayStreak || 0}</strong><div style={styles.muted}>Best streak</div></div>
+            <div style={styles.stat}><strong>{user.score}</strong><div style={styles.muted}>Total XP</div></div>
+            <div style={styles.stat}><strong>{wordsKnown}</strong><div style={styles.muted}>Words known</div></div>
+            <div style={styles.stat}><strong>{rankLevel}/{levelRoadmap.length}</strong><div style={styles.muted}>Levels done</div></div>
+            <div style={styles.stat}><strong>{user.bestCombo || 0}</strong><div style={styles.muted}>Best combo</div></div>
+          </div>
+        </div>
+
+        <div style={styles.card}>
+          <div style={styles.row}>
+            <h3 style={{ margin: 0 }}>This week</h3>
+            <button style={{ ...styles.button, minHeight: 34, fontSize: 12 }} onClick={shareWeek}>📤 Share</button>
+          </div>
+          {(() => {
+            const w = weekStats();
+            return (
+              <div style={{ ...styles.grid3, marginTop: 10 }}>
+                <div style={styles.stat}><strong>{w.xp}</strong><div style={{ ...styles.muted, fontSize: 12 }}>XP</div></div>
+                <div style={styles.stat}><strong>{w.minutes}</strong><div style={{ ...styles.muted, fontSize: 12 }}>minutes</div></div>
+                <div style={styles.stat}><strong>{w.newWords}</strong><div style={{ ...styles.muted, fontSize: 12 }}>new words</div></div>
+                <div style={styles.stat}><strong>{w.answers}</strong><div style={{ ...styles.muted, fontSize: 12 }}>answers</div></div>
+                <div style={styles.stat}><strong>{w.daysPractised}/7</strong><div style={{ ...styles.muted, fontSize: 12 }}>days</div></div>
+                <div style={styles.stat}><strong>{w.bestDay ? parseKey(w.bestDay).toLocaleDateString(undefined, { weekday: "short" }) : "—"}</strong><div style={{ ...styles.muted, fontSize: 12 }}>best day</div></div>
+              </div>
+            );
+          })()}
+          {renderWeekBars()}
+          <h3>Daily goal</h3>
+          {renderGoalPicker()}
+        </div>
+
+        <div style={styles.card}>
+          <div style={styles.row}><h3 style={{ margin: 0 }}>🛍️ Coin shop</h3><span style={styles.pill}>🪙 {user.coins}</span></div>
+          <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+            {[
+              { icon: "🧊", name: "Streak freeze", desc: `Protects your streak for one missed day. Own ${user.streakFreezes || 0}/${MAX_STREAK_FREEZES}.`, cost: STREAK_FREEZE_COST, disabled: (user.streakFreezes || 0) >= MAX_STREAK_FREEZES, onBuy: buyFreeze },
+              { icon: "⚡", name: `Double XP · ${DOUBLE_XP_MINUTES} min`, desc: doubleXpActive ? `Active — ${Math.max(1, Math.ceil((user.doubleXpUntil - nowMs) / 60000))} min left. Buying adds more time.` : "Every answer earns twice the XP. Great before a long session.", cost: DOUBLE_XP_COST, disabled: false, onBuy: buyDoubleXp },
+              { icon: "🛡️", name: "Combo shield", desc: `Saves a combo of 3+ from one mistake. Own ${user.comboShields || 0}/${MAX_COMBO_SHIELDS}.`, cost: COMBO_SHIELD_COST, disabled: (user.comboShields || 0) >= MAX_COMBO_SHIELDS, onBuy: buyShield },
+              { icon: "💡", name: "Hint token", desc: `Shows the first letter of each word on a typed answer. Own ${user.hintTokens || 0}/${MAX_HINT_TOKENS}.`, cost: HINT_TOKEN_COST, disabled: (user.hintTokens || 0) >= MAX_HINT_TOKENS, onBuy: buyHints }
+            ].map((item) => (
+              <div key={item.name} style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
+                <div style={{ fontSize: 26 }}>{item.icon}</div>
+                <div style={{ flex: 1 }}><strong>{item.name}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{item.desc}</div></div>
+                <button style={{ ...styles.button, minWidth: 74, opacity: item.disabled || user.coins < item.cost ? 0.45 : 1 }} disabled={item.disabled || user.coins < item.cost} onClick={item.onBuy}>{item.cost} 🪙</button>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {Object.keys(profiles).length > 1 ? (
+          <div style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>🏁 This week's race</h3>
+            <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>XP earned since Monday. Resets every week.</p>
+            {weeklyRace().map((r, i) => (
+              <div key={r.name} style={{ ...styles.item, marginTop: 8, display: "flex", alignItems: "center", gap: 10, ...(r.name === activeProfile ? styles.active : {}) }}>
+                <div style={{ fontSize: 22, width: 30 }}>{["🥇", "🥈", "🥉"][i] || `${i + 1}.`}</div>
+                <div style={{ flex: 1 }}><strong>{r.name}</strong><div style={{ ...styles.muted, fontSize: 12 }}>🔥 {r.streak}-day streak</div></div>
+                <strong>{r.xp} XP</strong>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>🏁 Weekly race</h3>
+            <p style={{ ...styles.muted, margin: 0, fontSize: 13 }}>Add a second learner under Switch Profile to race each other on XP every week.</p>
+          </div>
+        )}
+
+        <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>🧠 How your lessons adapt</h3>
+          <div style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
+            <div style={{ fontSize: 26 }}>{adapt.icon}</div>
+            <div><strong>{adapt.label} mode</strong><div style={{ ...styles.muted, fontSize: 13 }}>{adapt.about}</div></div>
+          </div>
+          {(() => {
+            const mem = Object.entries(user.memory || {}).filter(([id]) => id.startsWith("word-") || id.startsWith("phrase-") || id.startsWith("pb-"));
+            if (!mem.length) return <p style={{ ...styles.muted, fontSize: 13 }}>After a few lessons you'll see how well your words are sticking.</p>;
+            const avg = Math.round((mem.reduce((sum, [, m]) => sum + retrievability(m, today), 0) / mem.length) * 100);
+            const due = mem.filter(([, m]) => retrievability(m, today) < DESIRED_RETENTION).length;
+            return (
+              <div style={{ ...styles.grid2, marginTop: 10 }}>
+                <div style={styles.stat}><strong>{avg}%</strong><div style={{ ...styles.muted, fontSize: 12 }}>predicted recall today</div></div>
+                <div style={styles.stat}><strong>{due}</strong><div style={{ ...styles.muted, fontSize: 12 }}>fading — due for review</div></div>
+              </div>
+            );
+          })()}
+          <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
+          {renderPriorityChips()}
+          <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>Reviews come just before you'd forget each word. Mostly right → lessons speed up. Struggling → more practice and hints.</p>
+        </div>
+
+        <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>🎨 Themes</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(130px,1fr))", gap: 8 }}>
+            {Object.entries(THEMES).map(([id, t]) => {
+              const owned = (user.ownedThemes || ["night"]).includes(id);
+              const active = (user.theme || "night") === id;
+              return (
+                <button key={id} style={{ ...styles.button, padding: 8, minHeight: 76, textAlign: "left", background: t.bg, ...(active ? { border: "2px solid #34d399" } : {}), opacity: !owned && user.coins < t.cost ? 0.55 : 1 }} disabled={!owned && user.coins < t.cost} onClick={() => chooseTheme(id)}>
+                  <strong style={{ fontSize: 13 }}>{t.name}</strong>
+                  <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>{active ? "✓ In use" : owned ? "Owned · tap to use" : `${t.cost} 🪙`}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>⏰ Daily reminder</h3>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <label style={{ ...styles.muted, fontSize: 14 }} htmlFor="reminder-time">Remind me at</label>
+            <input id="reminder-time" type="time" style={{ ...styles.input, width: 130, minHeight: 44 }} value={user.reminderTime || "19:00"} onChange={(e) => updateUser({ reminderTime: e.target.value || "19:00", notifiedDate: "" })} />
+          </div>
+          <button style={{ ...styles.primary, width: "100%", marginTop: 10 }} onClick={downloadReminder}>📅 Add daily reminder to my calendar</button>
+          <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>Works on every phone: your calendar alerts you every day at this time.</p>
+          <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={toggleInAppNotify}>{user.notifyInApp ? "🔔 App notifications: On" : "🔕 App notifications: Off"}</button>
+          <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>Notifies you at reminder time if the app is open (even in a background tab) and today's goal isn't done.</p>
+        </div>
+
+        <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>💾 Backup & restore</h3>
+          <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>Progress is saved only on this phone. Save a backup now and then — and before changing phones or clearing your browser.</p>
+          <div style={styles.grid2}>
+            <button style={styles.primary} onClick={exportBackup}>📤 Save backup</button>
+            <button style={styles.button} onClick={() => importRef.current?.click()}>📥 Restore</button>
+          </div>
+          {importInput}
+          {backupMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{backupMessage}</div> : null}
+        </div>
+
+        <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>Settings</h3>
+          <div style={{ display: "grid", gap: 8 }}>
+            <button style={styles.button} onClick={() => setShowProfileManager(true)}>Switch Profile</button>
+            <button style={styles.button} onClick={() => updateUser({ muted: !user.muted })}>{user.muted ? "Unmute Sounds" : "Mute Sounds & Vibration"}</button>
+            <button style={styles.button} onClick={() => updateUser({ autoPlayAnswer: !user.autoPlayAnswer })}>{user.autoPlayAnswer ? "Auto-play Answer: On" : "Auto-play Answer: Off"}</button>
+            <button style={styles.button} onClick={() => updateUser({ showMature: !user.showMature })}>{user.showMature ? "18+ vulgar words: Shown" : "18+ vulgar words: Hidden"}</button>
+            <button style={{ ...styles.button, ...styles.warn }} onClick={() => {
+              if (!window.confirm(`Reset all progress for ${activeProfile}? This cannot be undone.`)) return;
+              setProfiles((prev) => ({ ...prev, [activeProfile]: blankUser() }));
+              setShowProfileManager(true);
+            }}>Reset Profile</button>
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  const renderBottomNav = () => (
+    <div style={styles.bottomNav}>
+      <div style={styles.navInner}>
+        {[["learn", "🏠", "Home"], ["words", "📖", "Words"], ["topics", "📚", "Topics"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => (
+          <button key={tab} style={{ ...styles.navBtn, ...(user.activeTab === tab ? styles.navActive : {}) }} onClick={() => updateUser({ activeTab: tab, feedback: null })}>
+            <div style={{ fontSize: 20 }}>{icon}</div>{label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  const addProfile = () => {
+    const n = newProfileName.trim();
+    if (!n) return;
+    if (profiles[n]) {
+      setProfileMessage(`"${n}" already exists — tap it above to continue.`);
+      return;
+    }
+    setProfiles((prev) => ({ ...prev, [n]: blankUser() }));
+    setActiveProfile(n);
+    setNewProfileName("");
+    setProfileMessage("");
+    setShowProfileManager(false);
+  };
+
+  /* ---------- top-level routing ---------- */
+
+  if (showProfileManager) {
+    return (
+      <div style={{ ...styles.page, background: themeBg }}>
+        <div style={styles.wrap}>
+          <div style={styles.hero}>
+            <div style={styles.pill}>Bali Bahasa</div>
+            <h1 style={styles.title}>Who's learning?</h1>
+            <p style={styles.text}>Each profile keeps separate levels, streaks, and phrasebook items.</p>
+          </div>
+          <div style={styles.card}>
+            {Object.keys(profiles).map((name) => (
+              <button key={name} style={{ ...styles.choice, width: "100%", marginBottom: 8 }} onClick={() => { setActiveProfile(name); setShowProfileManager(false); setProfileMessage(""); }}>
+                {name}
+                <div style={styles.muted}>Level {profiles[name]?.currentLevel || 1} · 🔥 {profiles[name]?.dayStreak || 0} day streak</div>
+              </button>
+            ))}
+            <div style={{ display: "flex", gap: 8 }}>
+              <input style={styles.input} value={newProfileName} onChange={(e) => setNewProfileName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addProfile()} placeholder="New profile" />
+              <button style={styles.primary} onClick={addProfile}>Add</button>
+            </div>
+            {profileMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{profileMessage}</div> : null}
+          </div>
+          {footer}
+        </div>
+      </div>
+    );
   }
-];
 
-// Short dialogues played at normal speed — listen to the whole exchange, then answer.
-// lines: [speaker, Indonesian, English]; questions: [question, answer, [wrong answers]]
-export const dialogues = [
-  {
-    id: "dlg01", title: "Lunch at the warung", level: 1, topicId: "warung_food",
-    lines: [
-      ["Ibu", "Selamat siang. Mau makan apa?", "Good afternoon. What would you like to eat?"],
-      ["Tony", "Nasi goreng satu, ya. Tidak pedas.", "One fried rice, please. Not spicy."],
-      ["Ibu", "Minumnya apa?", "And to drink?"],
-      ["Tony", "Es teh manis satu.", "One sweet iced tea."],
-      ["Ibu", "Baik. Tunggu sebentar, ya.", "OK. Just a moment."]
-    ],
-    questions: [
-      ["What does Tony order to eat?", "Fried rice, not spicy", ["Fried noodles, spicy", "Chicken satay", "Fried rice, extra spicy"]],
-      ["What does he order to drink?", "Sweet iced tea", ["Coffee with milk", "Water", "Iced orange juice"]]
-    ]
-  },
-  {
-    id: "dlg02", title: "Morning, neighbour", level: 1, topicId: "address_politeness",
-    lines: [
-      ["Pak Budi", "Selamat pagi, Mas. Apa kabar?", "Good morning. How are you?"],
-      ["Tony", "Baik, Pak. Bapak bagaimana?", "Good, thanks. And you, sir?"],
-      ["Pak Budi", "Baik juga. Mau ke mana?", "Good too. Where are you off to?"],
-      ["Tony", "Ke pantai, Pak. Sampai nanti!", "To the beach. See you later!"]
-    ],
-    questions: [
-      ["How is Pak Budi?", "He's well too", ["He's sick", "He's tired", "He's very busy"]],
-      ["Where is Tony going?", "To the beach", ["To the market", "Home", "To work"]]
-    ]
-  },
-  {
-    id: "dlg03", title: "Paying up", level: 2, topicId: "money_payments",
-    lines: [
-      ["Tony", "Semuanya berapa, Bu?", "How much is everything?"],
-      ["Ibu", "Lima puluh ribu.", "Fifty thousand."],
-      ["Tony", "Bisa pakai QRIS?", "Can I pay with QRIS?"],
-      ["Ibu", "Bisa. Tunai juga boleh.", "Yes. Cash is fine too."],
-      ["Tony", "Pakai QRIS saja. Terima kasih.", "I'll just use QRIS. Thank you."]
-    ],
-    questions: [
-      ["How much is it?", "50,000 rupiah", ["15,000 rupiah", "500,000 rupiah", "5,000 rupiah"]],
-      ["How does Tony pay?", "With QRIS", ["In cash", "By card", "He doesn't pay yet"]]
-    ]
-  },
-  {
-    id: "dlg04", title: "Finding an ATM", level: 2, topicId: "directions_locations",
-    lines: [
-      ["Tony", "Permisi, Pak. ATM di mana?", "Excuse me. Where's an ATM?"],
-      ["Bapak", "Lurus saja, lalu belok kiri. Di sebelah apotek.", "Go straight, then turn left. It's next to the pharmacy."],
-      ["Tony", "Jauh, Pak?", "Is it far?"],
-      ["Bapak", "Tidak, dekat. Lima menit jalan kaki.", "No, it's close. Five minutes on foot."]
-    ],
-    questions: [
-      ["Where is the ATM?", "Straight, then left, next to the pharmacy", ["Straight, then right, next to the bank", "Behind the market", "Across from the hotel"]],
-      ["How far is it?", "Five minutes on foot", ["Fifteen minutes by car", "Very far", "Right here"]]
-    ]
-  },
-  {
-    id: "dlg05", title: "At the pharmacy", level: 2, topicId: "emergency_health",
-    lines: [
-      ["Apoteker", "Ada yang bisa dibantu?", "Can I help you?"],
-      ["Tony", "Perut saya sakit dan saya diare.", "My stomach hurts and I have diarrhoea."],
-      ["Apoteker", "Sudah berapa hari?", "For how many days?"],
-      ["Tony", "Dari kemarin.", "Since yesterday."],
-      ["Apoteker", "Ini obatnya. Minum tiga kali sehari, setelah makan.", "Here's the medicine. Take it three times a day, after meals."]
-    ],
-    questions: [
-      ["What's the problem?", "Stomach ache and diarrhoea", ["Headache and fever", "A bad cough", "A mosquito bite"]],
-      ["How should the medicine be taken?", "Three times a day, after meals", ["Once a day, before bed", "Twice a day, before meals", "Every hour"]]
-    ]
-  },
-  {
-    id: "dlg06", title: "Where's my Gojek?", level: 3, topicId: "ride_apps",
-    lines: [
-      ["Driver", "Halo, Pak. Saya sudah di depan Indomaret.", "Hello. I'm already in front of Indomaret."],
-      ["Tony", "Oh, saya di seberang jalan. Pakai baju biru.", "Oh, I'm across the road. Wearing a blue shirt."],
-      ["Driver", "Oke, saya putar balik, ya. Dua menit.", "OK, I'll turn around. Two minutes."],
-      ["Tony", "Siap, saya tunggu.", "Sure, I'll wait."]
-    ],
-    questions: [
-      ["Where is the driver?", "In front of Indomaret", ["Across the road", "At the airport", "Behind the villa"]],
-      ["What will the driver do?", "Turn around and arrive in two minutes", ["Cancel the trip", "Wait at Indomaret", "Call back in ten minutes"]]
-    ]
-  },
-  {
-    id: "dlg07", title: "Where are you from?", level: 3, topicId: "social_smalltalk",
-    lines: [
-      ["Andi", "Mas dari mana?", "Where are you from?"],
-      ["Tony", "Saya dari Australia, dari Perth.", "I'm from Australia, from Perth."],
-      ["Andi", "Sudah lama di Bali?", "Have you been in Bali long?"],
-      ["Tony", "Baru tiga bulan. Saya tinggal di Canggu.", "Only three months. I live in Canggu."],
-      ["Andi", "Wah, bahasa Indonesianya bagus!", "Wow, your Indonesian is good!"]
-    ],
-    questions: [
-      ["How long has Tony been in Bali?", "Three months", ["Three years", "Three weeks", "Thirteen months"]],
-      ["Where does he live?", "Canggu", ["Perth", "Ubud", "Seminyak"]]
-    ]
-  },
-  {
-    id: "dlg08", title: "Guests arriving", level: 4, topicId: "villa_staff",
-    lines: [
-      ["Tony", "Bu Sari, tamu datang jam dua siang.", "Sari, the guests arrive at two this afternoon."],
-      ["Bu Sari", "Baik, Pak. Kamarnya sudah bersih.", "OK. The room is already clean."],
-      ["Tony", "Terima kasih. Tolong siapkan handuk dan air minum juga.", "Thanks. Please get towels and drinking water ready too."],
-      ["Bu Sari", "Siap, Pak. AC-nya dinyalakan sekarang?", "Will do. Shall I turn the AC on now?"],
-      ["Tony", "Nyalakan jam satu saja, ya.", "Just turn it on at one o'clock."]
-    ],
-    questions: [
-      ["When do the guests arrive?", "2 pm", ["1 pm", "12 noon", "2 am"]],
-      ["What should Bu Sari do at one o'clock?", "Turn on the AC", ["Clean the room", "Buy drinking water", "Pick up the guests"]]
-    ]
-  },
-  {
-    id: "dlg09", title: "No water", level: 4, topicId: "problems_help",
-    lines: [
-      ["Tony", "Pak, air di kamar mandi tidak keluar.", "There's no water coming out in the bathroom."],
-      ["Pak Joko", "Oh, mungkin pompanya mati. Saya cek sekarang.", "Oh, maybe the pump is off. I'll check now."],
-      ["Tony", "Terima kasih. Kira-kira berapa lama?", "Thanks. About how long?"],
-      ["Pak Joko", "Kalau rusak, saya panggil tukang. Mungkin besok pagi.", "If it's broken, I'll call a repairman. Maybe tomorrow morning."]
-    ],
-    questions: [
-      ["What's the problem?", "No water in the bathroom", ["The AC is broken", "The power is off", "The toilet is blocked"]],
-      ["If the pump is broken, what happens?", "A repairman comes, maybe tomorrow morning", ["It's fixed in ten minutes", "Tony changes rooms", "Nothing until next week"]]
-    ]
-  },
-  {
-    id: "dlg10", title: "Bargaining for T-shirts", level: 5, topicId: "shopping_bargaining",
-    lines: [
-      ["Tony", "Kaos ini berapa, Bu?", "How much is this T-shirt?"],
-      ["Ibu", "Seratus lima puluh ribu.", "One hundred and fifty thousand."],
-      ["Tony", "Wah, mahal. Seratus ribu boleh?", "Wow, that's expensive. Would you take a hundred?"],
-      ["Ibu", "Tidak bisa. Seratus dua puluh, ya?", "Can't do that. A hundred and twenty?"],
-      ["Tony", "Oke, seratus dua puluh. Saya ambil dua.", "OK, a hundred and twenty. I'll take two."]
-    ],
-    questions: [
-      ["What was the first price?", "150,000", ["100,000", "120,000", "50,000"]],
-      ["What did they agree on?", "120,000 each, and he takes two", ["100,000 each, and he takes one", "150,000 for two", "120,000 for both"]]
-    ]
-  },
-  {
-    id: "dlg11", title: "Booking a massage", level: 5, topicId: "appointments_services",
-    lines: [
-      ["Tony", "Halo, bisa pijat jam empat sore?", "Hi, can I get a massage at four this afternoon?"],
-      ["Spa", "Maaf, jam empat sudah penuh. Jam lima bisa.", "Sorry, four o'clock is full. Five is possible."],
-      ["Tony", "Oke, jam lima. Untuk dua orang, ya.", "OK, five then. For two people."],
-      ["Spa", "Baik. Atas nama siapa?", "Sure. What name is it under?"],
-      ["Tony", "Atas nama Tony.", "Under Tony."]
-    ],
-    questions: [
-      ["Why can't they book at four?", "It's fully booked", ["The spa is closed", "It's too early", "There's no hot water"]],
-      ["What did Tony book?", "A massage at five for two people", ["A massage at four for one person", "A massage at five for one person", "A haircut at five"]]
-    ]
-  },
-  {
-    id: "dlg12", title: "Renting a scooter", level: 6, topicId: "transport_driver",
-    lines: [
-      ["Tony", "Sewa motor per hari berapa?", "How much to rent a scooter per day?"],
-      ["Mas", "Delapan puluh ribu. Kalau seminggu, lima ratus ribu.", "Eighty thousand. For a week, five hundred thousand."],
-      ["Tony", "Helmnya ada dua?", "Are there two helmets?"],
-      ["Mas", "Ada. Bensinnya isi sendiri, ya.", "Yes. You fill up the petrol yourself, OK?"]
-    ],
-    questions: [
-      ["How much for a week?", "500,000", ["80,000", "560,000", "800,000"]],
-      ["What about petrol?", "You fill it up yourself", ["It's included", "The tank is already full", "The shop fills it every day"]]
-    ]
+  const importInput = <input ref={importRef} type="file" accept="application/json,.json" style={{ display: "none" }} onChange={(e) => importBackup(e.target.files?.[0])} aria-label="Backup file" />;
+
+  if (!user.started) {
+    return (
+      <div style={{ ...styles.page, background: themeBg }}>
+        <div style={styles.wrap}>
+          <div style={styles.hero}>
+            <div style={styles.pill}>Words → Phrases → Conversation</div>
+            <h1 style={styles.title}>Speak useful Bahasa faster</h1>
+            <p style={styles.text}>Short daily lessons: words, then phrases, then real conversations. A few minutes a day keeps your streak alive.</p>
+            <h3 style={{ marginBottom: 8 }}>Your name</h3>
+            <input style={styles.input} value={welcomeName} onChange={(e) => setWelcomeName(e.target.value)} placeholder={activeProfile && activeProfile !== "Tony" ? activeProfile : "e.g. Sarah"} aria-label="Your name" />
+            <h3 style={{ marginBottom: 8 }}>What do you need Indonesian for?</h3>
+            <p style={{ ...styles.muted, fontSize: 13, margin: "0 0 8px" }}>Pick any — these come up more often.</p>
+            {renderPriorityChips()}
+            <h3 style={{ marginBottom: 8 }}>Daily goal</h3>
+            {renderGoalPicker()}
+            <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 60 }} onClick={startFromBeginning}>▶ Start my first lesson</button>
+            <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={startPlacementFromWelcome}>I know some Bahasa — placement test (3 min)</button>
+            <p style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>{PLACEMENT_LEVELS * PLACEMENT_PER_LEVEL} quick questions. Get {PLACEMENT_PASS} of {PLACEMENT_PER_LEVEL} right for a level to skip it.</p>
+          </div>
+          <div style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>Moving from another phone?</h3>
+            <button style={{ ...styles.button, width: "100%" }} onClick={() => importRef.current?.click()}>📥 Restore from a backup file</button>
+            {backupMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{backupMessage}</div> : null}
+          </div>
+          {importInput}
+          {footer}
+        </div>
+      </div>
+    );
   }
-];
 
-const numbers = [
-  ["satu", "one"], ["dua", "two"], ["tiga", "three"], ["empat", "four"], ["lima", "five"],
-  ["enam", "six"], ["tujuh", "seven"], ["delapan", "eight"], ["sembilan", "nine"], ["sepuluh", "ten"],
-  ["sebelas", "eleven"], ["dua belas", "twelve"], ["dua puluh", "twenty"], ["lima puluh", "fifty"],
-  ["seratus", "one hundred"], ["seribu", "one thousand"], ["sepuluh ribu", "ten thousand"], ["seratus ribu", "one hundred thousand"]
-];
+  const tab = user.activeTab;
+  const screen =
+    tab === "train" ? renderTraining()
+      : tab === "level-complete" ? renderLevelComplete()
+        : tab === "session-summary" ? renderSessionSummary()
+          : tab === "topics" ? renderTopics()
+            : tab === "words" || tab === "phrasebook" ? renderWords()
+            : tab === "celebrate" ? renderCelebrate()
+            : tab === "roleplay" ? renderRoleplay()
+            : tab === "placement-result" ? renderPlacementResult()
+              : tab === "profile" ? renderProfile()
+                : renderLearn();
+  const focus = ["train", "level-complete", "session-summary", "celebrate", "roleplay", "placement-result"].includes(tab);
 
-/* ------------------------------------------------------------------ */
-/* Existing topics (fixed)                                             */
-/* ------------------------------------------------------------------ */
-
-const coreBasicsPhrases = [
-  makePhrase("core001", "Nama saya Tony", "My name is Tony", 1, ["intro"], "Nama saya + name", [["nama", "name"], ["saya", "I / my"]]),
-  makePhrase("core002", "Saya dari Australia", "I am from Australia", 1, ["intro"], "Saya dari + place", [["dari", "from"]]),
-  makePhrase("core003", "Saya tinggal di Sanur", "I live in Sanur", 1, ["intro", "location"], "Saya tinggal di + place", [["tinggal", "live"], ["di", "in / at"]]),
-  makePhrase("core004", "Kamu dari mana?", "Where are you from?", 1, ["question"], "Kamu dari mana?", [["dari mana", "from where"]]),
-  makePhrase("core005", "Kamu tinggal di mana?", "Where do you live?", 1, ["question"], "Kamu tinggal di mana?", [["di mana", "where"]]),
-  makePhrase("core006", "Saya tidak tahu", "I do not know", 1, ["core"], "Saya tidak tahu", [["tidak", "not"], ["tahu", "know"]]),
-  makePhrase("core007", "Saya belum tahu", "I do not know yet", 2, ["core"], "Saya belum tahu", [["belum", "not yet"]]),
-  makePhrase("core008", "Bisa bantu saya?", "Can you help me?", 1, ["help"], "Bisa + verb?", [["bisa", "can"], ["bantu", "help"]]),
-  makePhrase("core009", "Tolong ulangi", "Please repeat", 1, ["classroom", "help"], "Tolong + verb", [["tolong", "please"], ["ulangi", "repeat"]]),
-  makePhrase("core010", "Pelan-pelan ya", "Slowly please", 1, ["listening"], "Pelan-pelan ya", [["pelan-pelan", "slowly"], ["ya", "softener — 'okay?'"]]),
-  makePhrase("core011", "Apa artinya?", "What does it mean?", 1, ["learning"], "Apa artinya?", [["arti", "meaning"], ["-nya", "its / the"]]),
-  makePhrase("core012", "Bagaimana cara bilang ini?", "How do you say this?", 3, ["learning"], "Bagaimana cara bilang + object", [["bagaimana", "how"], ["cara", "way"], ["bilang", "say"]]),
-  makePhrase("core013", "Saya sedang belajar Bahasa Indonesia", "I am learning Indonesian", 2, ["learning"], "Saya sedang + verb", [["sedang", "currently"]]),
-  makePhrase("core014", "Saya mengerti sedikit", "I understand a little", 2, ["learning"], "Saya mengerti + amount", [["mengerti", "understand"], ["sedikit", "a little"]]),
-  makePhrase("core015", "Saya belum mengerti", "I do not understand yet", 2, ["learning"], "Saya belum + verb", [["belum", "not yet"], ["mengerti", "understand"]]),
-  makePhrase("core016", "Apa ini?", "What is this?", 1, ["question"], "Apa + ini/itu?", [["apa", "what"], ["ini", "this"]]),
-  makePhrase("core017", "Siapa namanya?", "What is his / her name?", 2, ["question"], "Siapa + namanya?", [["siapa", "who"], ["namanya", "his / her name"]]),
-  makePhrase("core018", "Kapan?", "When?", 1, ["question"], "Kapan?", [["kapan", "when"]]),
-  makePhrase("core019", "Kenapa?", "Why?", 1, ["question"], "Kenapa?", [["kenapa", "why"]])
-];
-
-const warungPhrases = [
-  makePhrase("food001", "Mau makan di mana?", "Where do you want to eat?", 1, ["food", "question"], "Mau + verb + di mana?"),
-  makePhrase("food002", "Saya mau pesan makanan", "I want to order food", 1, ["food", "ordering"], "Saya mau + verb + object", [["pesan", "order"], ["makanan", "food"]]),
-  makePhrase("food003", "Mau pesan apa?", "What would you like to order?", 1, ["food", "question"], "Mau pesan apa?"),
-  makePhrase("food004", "Yang enak apa?", "What is good?", 1, ["food", "recommendation"], "Yang enak apa?", [["yang", "the one that"]]),
-  makePhrase("food005", "Yang paling enak apa?", "What is the best?", 2, ["food", "recommendation"], "Yang paling + adjective + apa?", [["paling", "most"]]),
-  makePhrase("food006", "Pedas tidak?", "Is it spicy?", 1, ["food", "question"], "Adjective + tidak?"),
-  makePhrase("food007", "Jangan terlalu pedas", "Not too spicy please", 2, ["food", "preference"], "Jangan terlalu + adjective", [["jangan", "don't"], ["terlalu", "too"]]),
-  makePhrase("food008", "Sedikit pedas saja", "Just a little spicy", 2, ["food", "preference"], "Sedikit + adjective + saja", [["saja", "just / only"]]),
-  makePhrase("food009", "Tidak pakai sambal", "No sambal", 2, ["food", "preference"], "Tidak pakai + noun", [["pakai", "with / use"]]),
-  makePhrase("food010", "Tanpa gula", "Without sugar", 2, ["drink", "preference"], "Tanpa + noun", [["tanpa", "without"], ["gula", "sugar"]]),
-  makePhrase("food011", "Pakai es?", "With ice?", 2, ["drink", "question"], "Pakai + noun?"),
-  makePhrase("food012", "Makan di sini", "Eat here", 1, ["food"], "Makan di sini"),
-  makePhrase("food013", "Bungkus ya", "Takeaway please", 2, ["food", "takeaway"], "Bungkus ya"),
-  makePhrase("food014", "Berapa semuanya?", "How much is everything?", 2, ["payment"], "Berapa semuanya?"),
-  makePhrase("food015", "Bisa bayar pakai kartu?", "Can I pay by card?", 2, ["payment"], "Bisa bayar pakai + method?"),
-  makePhrase("food016", "Bisa bayar tunai?", "Can I pay cash?", 2, ["payment"], "Bisa bayar + method?"),
-  makePhrase("food017", "Ada menu bahasa Inggris?", "Is there an English menu?", 2, ["food", "question"], "Ada + noun?"),
-  makePhrase("food018", "Saya alergi kacang", "I am allergic to peanuts", 3, ["food", "health"], "Saya alergi + noun"),
-  makePhrase("food019", "Saya tidak makan babi", "I do not eat pork", 2, ["food", "preference"], "Saya tidak makan + noun"),
-  makePhrase("food020", "Ini sudah termasuk pajak?", "Does this include tax?", 3, ["payment", "question"], "Ini sudah termasuk + noun?"),
-  makePhrase("food021", "Minta bon", "The bill, please", 2, ["payment"], "Minta + noun", [["minta", "ask for"], ["bon", "bill"]]),
-  makePhrase("food022", "Enak sekali!", "Very tasty!", 1, ["food"], "Adjective + sekali", [["sekali", "very"]]),
-  ...buildPatternPhrases("foodMau", "Saya mau ___", "I want ___", [...foodItems, ...drinks], 1, ["food", "ordering", "pattern:saya_mau"]),
-  ...buildPatternPhrases("foodAda", "Ada ___?", "Do you have ___?", [...foodItems, ...drinks], 2, ["food", "question", "pattern:ada"])
-];
-
-const transportPhrases = [
-  makePhrase("trans001", "Bisa jemput kami?", "Can you pick us up?", 2, ["driver", "pickup"], "Bisa + verb + object?"),
-  makePhrase("trans002", "Bisa jemput kami jam tujuh?", "Can you pick us up at seven?", 2, ["driver", "pickup", "time"], "Bisa jemput + person + time?"),
-  makePhrase("trans003", "Saya kirim lokasi sekarang", "I will send the location now", 2, ["driver", "location"], "Saya kirim + object + time"),
-  makePhrase("trans004", "Di mana lokasinya?", "Where is the location?", 1, ["location"], "Di mana + noun?"),
-  makePhrase("trans005", "Berapa lama ke sana?", "How long to get there?", 2, ["transport", "time"], "Berapa lama ke + place?"),
-  makePhrase("trans006", "Macet ya?", "Bad traffic, huh?", 2, ["transport", "spoken"], "Macet ya?"),
-  makePhrase("trans007", "Kita berangkat sekarang", "We leave now", 2, ["transport"], "Kita + verb + time"),
-  makePhrase("trans008", "Tolong tunggu sebentar", "Please wait a moment", 1, ["driver", "polite"], "Tolong + verb + duration"),
-  makePhrase("trans009", "Bisa langsung ke villa?", "Can we go directly to the villa?", 3, ["driver", "villa"], "Bisa langsung ke + place?"),
-  makePhrase("trans010", "Berapa ongkosnya?", "How much is the fare?", 1, ["payment"], "Berapa + noun-nya?", [["ongkos", "fare / cost"]]),
-  makePhrase("trans011", "Tolong pelan-pelan", "Please go slowly", 2, ["driver", "safety"], "Tolong + adverb"),
-  makePhrase("trans012", "Tolong hati-hati", "Please be careful", 2, ["driver", "safety"], "Tolong + adjective"),
-  makePhrase("trans013", "Bisa berhenti di sini?", "Can you stop here?", 2, ["driver"], "Bisa + verb + location?"),
-  makePhrase("trans014", "Kita hampir sampai?", "Are we almost there?", 2, ["driver", "question"], "Kita hampir + verb?"),
-  makePhrase("trans015", "Lewat jalan mana?", "Which road are we taking?", 3, ["driver", "question"], "Lewat jalan mana?"),
-  makePhrase("trans016", "Isi penuh", "Fill it up", 2, ["scooter", "fuel"], "Isi penuh", [["isi", "fill"], ["penuh", "full"]]),
-  makePhrase("trans017", "Ban saya bocor", "My tyre is flat", 2, ["scooter", "problem"], "Noun + saya + problem", [["ban", "tyre"], ["bocor", "leaking / flat"]]),
-  makePhrase("trans018", "Bengkel di mana?", "Where is a repair shop?", 2, ["scooter"], "Noun + di mana?", [["bengkel", "repair shop"]]),
-  makePhrase("trans019", "Boleh parkir di sini?", "Can I park here?", 2, ["scooter", "parking"], "Boleh + verb + di sini?"),
-  makePhrase("trans020", "Berapa parkirnya?", "How much is parking?", 2, ["scooter", "parking"], "Berapa + noun-nya?"),
-  makePhrase("trans021", "Saya punya SIM internasional", "I have an international driving licence", 3, ["scooter", "police"], "Saya punya + noun"),
-  makePhrase("trans022", "Saya sewa motor", "I am renting a scooter", 2, ["scooter"], "Saya sewa + noun", [["sewa", "rent"], ["motor", "scooter / motorbike"]]),
-  ...buildPatternPhrases("goTo", "Saya mau ke ___", "I want to go to ___", places, 1, ["transport", "pattern:saya_mau_ke"]),
-  ...buildPatternPhrases("fromPlace", "Saya dari ___", "I have just come from ___", places, 2, ["transport", "location", "pattern:saya_dari"]),
-  ...buildPatternPhrases("howLong", "Berapa lama ke ___?", "How long to ___?", places, 2, ["transport", "time", "pattern:berapa_lama"])
-];
-
-const villaPhrases = [
-  makePhrase("villa001", "Cleaning jam berapa?", "What time is cleaning?", 1, ["villa", "cleaning"], "Noun + jam berapa?"),
-  makePhrase("villa002", "Besok cleaning jam sebelas pagi", "Cleaning tomorrow at eleven in the morning", 2, ["villa", "cleaning"], "Time + activity + time"),
-  makePhrase("villa003", "Tolong matikan AC kalau keluar", "Please turn off the AC when going out", 2, ["villa", "instruction"], "Tolong + verb + kalau + action", [["kalau", "if / when"], ["keluar", "go out"]]),
-  makePhrase("villa005", "Kunci di mana?", "Where is the key?", 1, ["villa", "question"], "Noun + di mana?"),
-  makePhrase("villa006", "Tamu sudah datang", "The guests have arrived", 2, ["villa", "guests"], "Subject + sudah + verb"),
-  makePhrase("villa007", "Tamunya sudah datang belum?", "Have the guests arrived yet?", 3, ["villa", "guests"], "Subject + sudah + verb + belum?"),
-  makePhrase("villa008", "Tolong siapkan kamar", "Please prepare the room", 2, ["villa", "instruction"], "Tolong + verb + object"),
-  makePhrase("villa009", "Tolong cek semuanya", "Please check everything", 2, ["villa", "instruction"], "Tolong + verb + object"),
-  makePhrase("villa010", "Tolong kirim foto setelah selesai", "Please send a photo after finishing", 3, ["villa", "whatsapp"], "Tolong + verb + object + time"),
-  makePhrase("villa011", "Saya akan datang sebentar lagi", "I will come soon", 2, ["villa", "message"], "Saya akan + verb + time"),
-  makePhrase("villa012", "Bisa datang sekarang?", "Can you come now?", 2, ["villa", "request"], "Bisa + verb + time?"),
-  makePhrase("villa013", "Jangan lupa kunci pintu", "Do not forget to lock the door", 2, ["villa", "instruction"], "Jangan lupa + verb + object"),
-  makePhrase("villa014", "Tolong kabari saya", "Please update me", 2, ["villa", "whatsapp"], "Tolong kabari + person"),
-  makePhrase("villa015", "Sudah selesai belum?", "Is it finished yet?", 2, ["villa", "question"], "Sudah + adjective + belum?"),
-  ...buildPatternPhrases("villaTask", "Tolong ___", "Please ___", staffTasks, 1, ["villa", "instruction", "pattern:tolong"]),
-  ...buildPatternPhrases("villaCan", "Bisa ___ sekarang?", "Can you ___ now?", staffTasks.slice(0, 8), 2, ["villa", "request", "pattern:bisa"]),
-  ...buildPatternPhrases("villaProblem", "Ada masalah, ___", "There is a problem, ___", problems, 2, ["villa", "problem", "pattern:ada_masalah"])
-];
-
-const shoppingPhrases = [
-  makePhrase("shop001", "Ini berapa?", "How much is this?", 1, ["shopping", "price"], "Ini berapa?"),
-  makePhrase("shop002", "Berapa harganya?", "How much is the price?", 1, ["shopping", "price"], "Berapa harganya?"),
-  makePhrase("shop003", "Bisa kurang?", "Can you lower the price?", 2, ["shopping", "bargaining"], "Bisa + verb?"),
-  makePhrase("shop004", "Mahal sekali", "Very expensive", 2, ["shopping", "bargaining"], "Adjective + sekali"),
-  makePhrase("shop005", "Saya lihat dulu", "I will just look first", 2, ["shopping", "polite_refusal"], "Saya + verb + dulu", [["dulu", "first"]]),
-  makePhrase("shop006", "Ada warna lain?", "Do you have another colour?", 2, ["shopping", "question"], "Ada + noun + lain?", [["lain", "other"]]),
-  makePhrase("shop007", "Ada ukuran lain?", "Do you have another size?", 2, ["shopping", "question"], "Ada + noun + lain?"),
-  makePhrase("shop008", "Saya mau yang ini", "I want this one", 1, ["shopping", "choosing"], "Saya mau yang + demonstrative"),
-  makePhrase("shop009", "Saya tidak jadi", "I changed my mind", 2, ["shopping", "polite_refusal"], "Saya tidak jadi"),
-  makePhrase("shop010", "Nanti saya kembali", "I will come back later", 2, ["shopping", "polite_refusal"], "Nanti saya + verb"),
-  makePhrase("shop011", "Boleh coba?", "May I try it?", 2, ["shopping", "question"], "Boleh + verb?"),
-  makePhrase("shop012", "Ada yang lebih murah?", "Is there a cheaper one?", 2, ["shopping", "question"], "Ada yang lebih + adjective?", [["lebih", "more"]]),
-  makePhrase("shop013", "Terlalu mahal untuk saya", "Too expensive for me", 3, ["shopping", "bargaining"], "Terlalu + adjective + untuk saya"),
-  makePhrase("shop014", "Harga pas berapa?", "What is the final price?", 3, ["shopping", "bargaining"], "Harga pas berapa?"),
-  makePhrase("shop015", "Saya bayar sekarang", "I will pay now", 1, ["shopping", "payment"], "Saya bayar + time"),
-  makePhrase("shop016", "Tidak, terima kasih", "No, thank you", 1, ["shopping", "polite_refusal"], "Tidak, terima kasih"),
-  makePhrase("shop017", "Sudah punya, terima kasih", "I already have one, thanks", 2, ["shopping", "polite_refusal"], "Sudah punya", [["punya", "have / own"]]),
-  makePhrase("shop018", "Ada yang lebih besar?", "Is there a bigger one?", 2, ["shopping", "question"], "Ada yang lebih + adjective?"),
-  makePhrase("shop019", "Ada yang lebih kecil?", "Is there a smaller one?", 2, ["shopping", "question"], "Ada yang lebih + adjective?")
-];
-
-const problemPhrases = [
-  makePhrase("prob001", "Ada masalah", "There is a problem", 2, ["problem"], "Ada + noun"),
-  makePhrase("prob002", "Ini tidak bisa", "This does not work", 1, ["problem"], "Ini tidak bisa"),
-  makePhrase("prob003", "Tidak jalan", "It is not working", 2, ["problem"], "Tidak jalan"),
-  makePhrase("prob004", "Ini rusak", "This is broken", 2, ["problem"], "Ini + adjective"),
-  makePhrase("prob005", "Tolong bantu sekarang", "Please help now", 2, ["urgent"], "Tolong + verb + time"),
-  makePhrase("prob008", "Bisa datang cepat?", "Can you come quickly?", 3, ["urgent"], "Bisa + verb + adverb?"),
-  makePhrase("prob009", "Ini darurat", "This is an emergency", 2, ["emergency"], "Ini + noun/adjective"),
-  makePhrase("prob010", "Saya butuh bantuan", "I need help", 2, ["problem"], "Saya butuh + noun"),
-  makePhrase("prob011", "Bisa telepon saya?", "Can you call me?", 2, ["problem", "phone"], "Bisa + verb + person?"),
-  makePhrase("prob012", "Tolong kirim lokasi", "Please send the location", 2, ["problem", "location"], "Tolong + verb + object"),
-  makePhrase("prob013", "Kapan bisa diperbaiki?", "When can it be fixed?", 3, ["problem"], "Kapan bisa di- + verb?", [["diperbaiki", "be fixed"]]),
-  makePhrase("prob014", "Tolong panggil tukang", "Please call a tradesman", 2, ["problem"], "Tolong panggil + person", [["panggil", "call"], ["tukang", "tradesman"]]),
-  ...problems.map((p, i) => makePhrase(`probX${String(i + 1).padStart(3, "0")}`, `${p.idn[0].toUpperCase()}${p.idn.slice(1)}`, `${p.eng[0].toUpperCase()}${p.eng.slice(1)}`, 2, ["problem", "villa"], "Problem phrase", [[p.idn, p.eng]]))
-];
-
-const timeNumberPhrases = [
-  makePhrase("time001", "Jam berapa?", "What time?", 1, ["time"], "Jam berapa?"),
-  makePhrase("time002", "Berapa lama?", "How long?", 2, ["time"], "Berapa lama?"),
-  makePhrase("time003", "Besok pagi", "Tomorrow morning", 1, ["time"], "Day + time"),
-  makePhrase("time004", "Nanti sore", "Later this afternoon", 2, ["time"], "Nanti + time"),
-  makePhrase("time005", "Hari ini", "Today", 1, ["time"], "Time phrase"),
-  makePhrase("time006", "Minggu depan", "Next week", 2, ["time"], "Time phrase"),
-  makePhrase("time007", "Bulan depan", "Next month", 2, ["time"], "Time phrase"),
-  makePhrase("time008", "Sebentar lagi", "Soon", 2, ["time"], "Time phrase"),
-  makePhrase("time009", "Terlambat sedikit", "A little late", 2, ["time"], "Adjective + amount"),
-  makePhrase("time010", "Tepat waktu", "On time", 2, ["time"], "Time phrase"),
-  makePhrase("time012", "Lusa", "The day after tomorrow", 2, ["time"], "Time phrase"),
-  makePhrase("time013", "Jam setengah delapan", "Half past seven", 3, ["time"], "Jam setengah + NEXT hour", [["setengah delapan", "half to eight = 7:30"]], { note: "Careful: 'setengah delapan' means half-way TO eight, i.e. 7:30." }),
-  ...buildPatternPhrases("timeAt", "Saya datang ___", "I will come ___", times, 2, ["time", "pattern:saya_datang"]),
-  ...buildPatternPhrases("timeCan", "Bisa ___?", "How about ___?", times, 2, ["time", "pattern:bisa"])
-];
-
-const socialPhrases = [
-  makePhrase("soc001", "Apa kabar?", "How are you?", 1, ["social", "greeting"], "Apa kabar?"),
-  makePhrase("soc002", "Baik, terima kasih", "Good, thank you", 1, ["social", "reply"], "Baik, terima kasih"),
-  makePhrase("soc003", "Sudah makan?", "Have you eaten yet?", 1, ["social", "daily"], "Sudah + verb?", [], { note: "A common friendly greeting, not an invitation." }),
-  makePhrase("soc004", "Belum, nanti", "Not yet, later", 1, ["social", "reply"], "Belum, nanti"),
-  makePhrase("soc005", "Sudah lama tinggal di Bali?", "Have you lived in Bali for a long time?", 3, ["social", "question"], "Sudah lama + verb + place?"),
-  makePhrase("soc006", "Belum lama", "Not long yet", 2, ["social", "reply"], "Belum + adjective"),
-  makePhrase("soc007", "Kerja apa?", "What work do you do?", 2, ["work", "question"], "Kerja apa?"),
-  makePhrase("soc008", "Saya kerja online", "I work online", 2, ["work", "reply"], "Saya kerja + method"),
-  makePhrase("soc009", "Keluarga kamu di mana?", "Where is your family?", 3, ["family", "question"], "Noun + kamu + di mana?"),
-  makePhrase("soc010", "Anak kamu berapa?", "How many children do you have?", 3, ["family", "question"], "Noun + kamu + berapa?"),
-  makePhrase("soc011", "Saya punya dua anak", "I have two children", 2, ["family"], "Saya punya + number + noun"),
-  makePhrase("soc012", "Bali sangat indah", "Bali is very beautiful", 2, ["social"], "Subject + sangat + adjective"),
-  makePhrase("soc013", "Saya suka tinggal di Bali", "I like living in Bali", 2, ["social"], "Saya suka + verb"),
-  makePhrase("soc014", "Cuaca panas hari ini", "The weather is hot today", 2, ["weather"], "Noun + adjective + time"),
-  makePhrase("soc015", "Hujan sebentar lagi", "It will rain soon", 2, ["weather"], "Weather + time"),
-  makePhrase("soc016", "Mau ke mana?", "Where are you going?", 1, ["social", "greeting"], "Mau ke mana?", [], { note: "A friendly greeting. 'Jalan-jalan' (just wandering) is a fine answer." }),
-  makePhrase("soc017", "Jalan-jalan saja", "Just wandering around", 1, ["social", "reply"], "Jalan-jalan saja"),
-  makePhrase("soc018", "Sudah menikah?", "Are you married?", 2, ["family", "question"], "Sudah + verb?", [], { note: "Personal questions like this are normal small talk in Indonesia." }),
-  ...buildPatternPhrases("socAlready", "Sudah ___?", "Have you ___ yet?", verbs.slice(1, 8), 1, ["social", "pattern:sudah"], "past"),
-  ...buildPatternPhrases("socWant", "Mau ___?", "Do you want to ___?", verbs.slice(0, 10), 1, ["social", "pattern:mau"], "base")
-];
-
-const directionsPhrases = [
-  makePhrase("dir001", "Di mana toilet?", "Where is the toilet?", 1, ["direction"], "Di mana + noun?"),
-  makePhrase("dir002", "Di mana pintu masuk?", "Where is the entrance?", 2, ["direction"], "Di mana + noun?"),
-  makePhrase("dir003", "Di mana pintu keluar?", "Where is the exit?", 2, ["direction"], "Di mana + noun?"),
-  makePhrase("dir004", "Belok kiri", "Turn left", 1, ["direction"], "Direction phrase"),
-  makePhrase("dir005", "Belok kanan", "Turn right", 1, ["direction"], "Direction phrase"),
-  makePhrase("dir006", "Jalan lurus", "Go straight", 1, ["direction"], "Direction phrase"),
-  makePhrase("dir007", "Di depan", "In front", 1, ["direction"], "Location phrase"),
-  makePhrase("dir008", "Di belakang", "Behind", 1, ["direction"], "Location phrase"),
-  makePhrase("dir009", "Di sebelah kiri", "On the left side", 2, ["direction"], "Location phrase"),
-  makePhrase("dir010", "Di sebelah kanan", "On the right side", 2, ["direction"], "Location phrase"),
-  makePhrase("dir011", "Dekat sini?", "Is it near here?", 1, ["direction"], "Adjective + sini?"),
-  makePhrase("dir012", "Jauh dari sini?", "Is it far from here?", 2, ["direction"], "Jauh dari + place?"),
-  makePhrase("dir013", "Di seberang jalan", "Across the road", 2, ["direction"], "Location phrase"),
-  makePhrase("dir014", "Di pojok", "On the corner", 2, ["direction"], "Location phrase"),
-  makePhrase("dir015", "Setelah lampu merah, belok kiri", "After the traffic lights, turn left", 3, ["direction"], "Setelah + place, + direction"),
-  makePhrase("dir016", "Masuk gang", "Go into the lane", 2, ["direction"], "Masuk + place", [["gang", "small lane / alley"]]),
-  ...buildPatternPhrases("wherePlace", "Di mana ___?", "Where is ___?", places, 1, ["direction", "pattern:di_mana"])
-];
-
-const whatsappPhrases = [
-  makePhrase("wa001", "Halo, selamat pagi", "Hello, good morning", 1, ["whatsapp", "greeting"], "Greeting"),
-  makePhrase("wa002", "Maaf baru balas", "Sorry for the late reply", 2, ["whatsapp"], "Maaf baru + verb"),
-  makePhrase("wa003", "Saya cek dulu", "I will check first", 2, ["whatsapp"], "Saya + verb + dulu"),
-  makePhrase("wa004", "Saya kabari nanti", "I will update you later", 2, ["whatsapp"], "Saya kabari + time"),
-  makePhrase("wa005", "Bisa kirim foto?", "Can you send a photo?", 2, ["whatsapp"], "Bisa + verb + object?"),
-  makePhrase("wa006", "Bisa kirim lokasi?", "Can you send the location?", 2, ["whatsapp"], "Bisa + verb + object?"),
-  makePhrase("wa007", "Saya sudah kirim", "I already sent it", 2, ["whatsapp"], "Saya sudah + verb"),
-  makePhrase("wa008", "Saya belum terima", "I have not received it yet", 3, ["whatsapp"], "Saya belum + verb"),
-  makePhrase("wa009", "Tolong balas kalau sudah selesai", "Please reply when finished", 3, ["whatsapp"], "Tolong + verb + kalau + condition"),
-  makePhrase("wa010", "Terima kasih banyak", "Thank you very much", 1, ["whatsapp", "polite"], "Terima kasih + amount"),
-  makePhrase("wa011", "Baik, saya tunggu", "Okay, I will wait", 2, ["whatsapp"], "Baik, saya + verb"),
-  makePhrase("wa012", "Tidak apa-apa", "No problem / It is okay", 1, ["whatsapp"], "Fixed phrase"),
-  makePhrase("wa013", "Sampai nanti", "See you later", 1, ["whatsapp"], "Fixed phrase"),
-  makePhrase("wa014", "Sampai besok", "See you tomorrow", 1, ["whatsapp"], "Fixed phrase"),
-  makePhrase("wa015", "Saya sedang di jalan", "I am on the way", 2, ["whatsapp", "transport"], "Saya sedang + location/activity")
-];
-
-const appointmentPhrases = [
-  makePhrase("appt001", "Bisa buat janji?", "Can I make an appointment?", 2, ["appointment"], "Bisa + verb + noun?"),
-  makePhrase("appt002", "Ada waktu besok?", "Is there time tomorrow?", 2, ["appointment"], "Ada waktu + time?"),
-  makePhrase("appt003", "Jam berapa tersedia?", "What time is available?", 3, ["appointment"], "Jam berapa + adjective?"),
-  makePhrase("appt004", "Saya mau booking", "I want to book", 2, ["appointment"], "Saya mau + verb"),
-  makePhrase("appt005", "Bisa ubah jadwal?", "Can we change the schedule?", 3, ["appointment"], "Bisa + verb + object?"),
-  makePhrase("appt006", "Saya terlambat sedikit", "I am a little late", 2, ["appointment"], "Saya + adjective + amount"),
-  makePhrase("appt007", "Saya datang tepat waktu", "I will come on time", 2, ["appointment"], "Saya datang + time phrase"),
-  makePhrase("appt008", "Bisa mulai sekarang?", "Can we start now?", 2, ["appointment"], "Bisa + verb + time?"),
-  makePhrase("appt009", "Bisa selesai jam lima?", "Can it finish at five?", 3, ["appointment"], "Bisa selesai + time?"),
-  makePhrase("appt010", "Konfirmasi untuk besok", "Confirming for tomorrow", 3, ["appointment", "whatsapp"], "Konfirmasi untuk + time"),
-  makePhrase("appt011", "Saya mau pijat satu jam", "I want a one-hour massage", 2, ["appointment", "spa"], "Saya mau + service + duration", [["pijat", "massage"]]),
-  makePhrase("appt012", "Saya mau potong rambut", "I want a haircut", 2, ["appointment"], "Saya mau + service", [["potong rambut", "haircut"]])
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Forms of address & politeness                                 */
-/* ------------------------------------------------------------------ */
-
-const addressWords = [
-  makeWord("adr001", "Pak", "Sir / Mr", "address", 1, ["address"], { note: "Short for Bapak. For men older than you or in a service role." }),
-  makeWord("adr002", "Bu", "Ma'am / Mrs", "address", 1, ["address"], { note: "Short for Ibu. For women older than you or in a service role." }),
-  makeWord("adr003", "Mas", "young man (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young men in shops and cafés." }),
-  makeWord("adr004", "Mbak", "young woman (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young women in shops and cafés." }),
-  makeWord("adr007", "Kak", "older sibling (polite, any gender)", "address", 2, ["address"], { note: "Short for Kakak. Common, friendly, and safe with young adults." }),
-  makeWord("adr008", "Dik", "younger person", "address", 2, ["address"], { note: "Short for Adik. For children or someone clearly younger." }),
-  makeWord("adr009", "permisi", "excuse me", "politeness", 1, ["polite"], { note: "To get attention or to pass by someone." }),
-  makeWord("adr010", "silakan", "please (go ahead)", "politeness", 1, ["polite"], { note: "Offering: 'silakan duduk' = please sit. Different from 'tolong' (asking for help)." }),
-  makeWord("adr011", "sama-sama", "you're welcome", "politeness", 1, ["polite"]),
-  makeWord("adr012", "selamat", "safe / congratulations", "politeness", 2, ["polite"], { note: "Used in greetings: selamat pagi, selamat datang." }),
-];
-
-const addressPhrases = [
-  makePhrase("adrp001", "Selamat pagi", "Good morning", 1, ["greeting"], "Selamat + time of day", [], { note: "Until about 11am." }),
-  makePhrase("adrp002", "Selamat siang", "Good day", 1, ["greeting"], "Selamat + time of day", [], { note: "About 11am–3pm." }),
-  makePhrase("adrp003", "Selamat sore", "Good afternoon", 1, ["greeting"], "Selamat + time of day", [], { note: "About 3pm–6pm." }),
-  makePhrase("adrp004", "Selamat malam", "Good evening", 1, ["greeting"], "Selamat + time of day"),
-  makePhrase("adrp005", "Permisi, Pak", "Excuse me, sir", 1, ["polite"], "Permisi + address"),
-  makePhrase("adrp006", "Terima kasih, Bu", "Thank you, ma'am", 1, ["polite"], "Terima kasih + address"),
-  makePhrase("adrp007", "Silakan masuk", "Please come in", 1, ["polite"], "Silakan + verb"),
-  makePhrase("adrp008", "Silakan duduk", "Please sit down", 1, ["polite"], "Silakan + verb"),
-  makePhrase("adrp009", "Selamat datang", "Welcome", 1, ["greeting"], "Fixed phrase"),
-  makePhrase("adrp010", "Selamat makan", "Enjoy your meal", 1, ["polite"], "Selamat + activity"),
-  makePhrase("adrp011", "Hati-hati di jalan", "Take care on the road", 2, ["polite"], "Fixed phrase", [], { note: "A warm goodbye when someone is leaving." }),
-  makePhrase("adrp012", "Sampai jumpa", "See you", 1, ["greeting"], "Fixed phrase"),
-  makePhrase("adrp013", "Maaf mengganggu", "Sorry to bother you", 2, ["polite"], "Maaf + verb"),
-  makePhrase("adrp014", "Boleh saya tanya?", "May I ask something?", 2, ["polite"], "Boleh saya + verb?"),
-  makePhrase("adrp015", "Numpang lewat", "Excuse me, coming through", 2, ["polite"], "Fixed phrase"),
-  makePhrase("adrp016", "Maaf, saya tidak mengerti", "Sorry, I do not understand", 1, ["polite"], "Maaf, saya tidak + verb"),
-  makePhrase("adrp017", "Mas, minta tolong ya", "Could you help me please? (to a young man)", 2, ["polite"], "Address + minta tolong ya", [["minta tolong", "ask for help"]]),
-  makePhrase("adrp018", "Terima kasih, Mbak", "Thank you (to a young woman)", 1, ["polite"], "Terima kasih + address")
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Emergency & health                                             */
-/* ------------------------------------------------------------------ */
-
-const emergencyWords = [
-  makeWord("emw001", "polisi", "police", "noun", 1, ["emergency"]),
-  makeWord("emw002", "ambulans", "ambulance", "noun", 1, ["emergency"]),
-  makeWord("emw003", "rumah sakit", "hospital", "noun", 1, ["emergency"]),
-  makeWord("emw004", "klinik", "clinic", "noun", 1, ["health"]),
-  makeWord("emw005", "dokter", "doctor", "noun", 1, ["health"]),
-  makeWord("emw006", "kecelakaan", "accident", "noun", 1, ["emergency"]),
-  makeWord("emw007", "kebakaran", "fire", "noun", 2, ["emergency"]),
-  makeWord("emw008", "darurat", "emergency", "noun", 1, ["emergency"]),
-  makeWord("emw009", "obat", "medicine", "noun", 1, ["health"]),
-  makeWord("emw010", "resep", "prescription", "noun", 2, ["health"]),
-  makeWord("emw011", "demam", "fever", "noun", 1, ["health"]),
-  makeWord("emw012", "pusing", "dizzy / headache", "adjective", 1, ["health"]),
-  makeWord("emw013", "mual", "nauseous", "adjective", 2, ["health"]),
-  makeWord("emw014", "muntah", "vomit", "verb", 2, ["health"]),
-  makeWord("emw015", "diare", "diarrhoea", "noun", 1, ["health"], { note: "Hello, Bali belly." }),
-  makeWord("emw016", "batuk", "cough", "noun", 2, ["health"]),
-  makeWord("emw017", "luka", "wound / injured", "noun", 2, ["health"]),
-  makeWord("emw018", "berdarah", "bleeding", "adjective", 2, ["health"]),
-  makeWord("emw019", "patah", "broken (bone)", "adjective", 2, ["health"]),
-  makeWord("emw020", "digigit", "bitten", "verb", 2, ["health"]),
-  makeWord("emw021", "alergi", "allergic / allergy", "noun", 1, ["health"]),
-  makeWord("emw022", "sakit perut", "stomach ache", "noun", 1, ["health"]),
-  makeWord("emw023", "sakit kepala", "headache", "noun", 1, ["health"]),
-  makeWord("emw024", "sakit gigi", "toothache", "noun", 2, ["health"]),
-  makeWord("emw025", "dicuri", "stolen", "verb", 2, ["emergency"]),
-  makeWord("emw026", "kecopetan", "pickpocketed", "verb", 3, ["emergency"]),
-  makeWord("emw027", "sakit", "sick / painful", "adjective", 1, ["health"]),
-  makeWord("emw028", "gatal", "itchy", "adjective", 2, ["health"])
-];
-
-const emergencyPhrases = [
-  makePhrase("emp001", "Tolong!", "Help!", 1, ["emergency"], "Fixed phrase"),
-  makePhrase("emp002", "Panggil polisi", "Call the police", 1, ["emergency"], "Panggil + noun", [["panggil", "call"]], { note: "Emergency numbers: 112 (general), 110 (police)." }),
-  makePhrase("emp003", "Panggil ambulans", "Call an ambulance", 1, ["emergency"], "Panggil + noun", [["panggil", "call"]], { note: "Ambulance: 118 or 119. General emergency: 112." }),
-  makePhrase("emp004", "Di mana rumah sakit terdekat?", "Where is the nearest hospital?", 2, ["emergency"], "Di mana + noun + terdekat?", [["terdekat", "nearest"]]),
-  makePhrase("emp005", "Saya perlu dokter", "I need a doctor", 1, ["health"], "Saya perlu + noun"),
-  makePhrase("emp006", "Saya sakit perut", "I have a stomach ache", 1, ["health"], "Saya + symptom"),
-  makePhrase("emp007", "Saya demam", "I have a fever", 1, ["health"], "Saya + symptom"),
-  makePhrase("emp008", "Saya pusing", "I feel dizzy", 1, ["health"], "Saya + symptom"),
-  makePhrase("emp009", "Saya digigit anjing", "I was bitten by a dog", 2, ["health"], "Saya digigit + animal", [], { note: "Rabies exists in Bali — get to a clinic the same day for a vaccine." }),
-  makePhrase("emp010", "Saya digigit monyet", "I was bitten by a monkey", 2, ["health"], "Saya digigit + animal", [], { note: "Also a rabies risk — get it checked the same day." }),
-  makePhrase("emp011", "Saya kena ubur-ubur", "I was stung by a jellyfish", 3, ["health", "beach"], "Saya kena + noun", [["kena", "hit by / affected by"], ["ubur-ubur", "jellyfish"]]),
-  makePhrase("emp012", "Ada kecelakaan", "There has been an accident", 1, ["emergency"], "Ada + noun"),
-  makePhrase("emp013", "Dompet saya dicuri", "My wallet was stolen", 2, ["emergency"], "Noun + saya + dicuri", [["dompet", "wallet"]]),
-  makePhrase("emp014", "HP saya hilang", "I lost my phone", 2, ["emergency"], "Noun + saya + hilang", [["HP", "mobile phone (said 'ha-peh')"]]),
-  makePhrase("emp015", "Saya alergi penisilin", "I am allergic to penicillin", 3, ["health"], "Saya alergi + noun"),
-  makePhrase("emp016", "Berapa kali sehari?", "How many times a day?", 2, ["health"], "Berapa kali + period?", [["kali", "times"], ["sehari", "a day"]]),
-  makePhrase("emp017", "Minum obat ini tiga kali sehari", "Take this medicine three times a day", 3, ["health"], "Minum obat + frequency", [], { note: "Indonesian says 'drink' medicine, not 'take'." }),
-  makePhrase("emp018", "Ada yang bisa bahasa Inggris?", "Does anyone speak English?", 2, ["emergency"], "Ada yang bisa + language?"),
-  makePhrase("emp019", "Saya tidak bisa bernapas", "I cannot breathe", 2, ["emergency"], "Saya tidak bisa + verb"),
-  makePhrase("emp020", "Kaki saya sakit", "My leg hurts", 2, ["health"], "Body part + saya + sakit", [["kaki", "leg / foot"]]),
-  makePhrase("emp021", "Tangan saya luka", "My hand is injured", 2, ["health"], "Body part + saya + luka", [["tangan", "hand / arm"]])
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Road signs & scooter                                           */
-/* ------------------------------------------------------------------ */
-
-const roadSignWords = [
-  sign("rs001", "Dilarang Parkir", "No parking", "red", 1),
-  sign("rs002", "Dilarang Berhenti", "No stopping", "red", 1),
-  sign("rs003", "Dilarang Masuk", "No entry", "red", 1),
-  sign("rs004", "Dilarang Putar Balik", "No U-turn", "red", 2),
-  sign("rs005", "Dilarang Belok Kiri", "No left turn", "red", 2),
-  sign("rs006", "Dilarang Belok Kanan", "No right turn", "red", 2),
-  sign("rs007", "Dilarang Mendahului", "No overtaking", "red", 2),
-  sign("rs008", "Jalan Satu Arah", "One-way street", "blue", 1),
-  sign("rs009", "Belok Kiri Jalan Terus", "Left turn allowed without stopping", "blue", 2, "Common at traffic lights. Some intersections now require stopping — read the signs."),
-  sign("rs010", "Putar Balik", "U-turn", "blue", 1),
-  sign("rs011", "Kurangi Kecepatan", "Reduce speed", "yellow", 1),
-  sign("rs012", "Hati-hati", "Be careful", "yellow", 1),
-  sign("rs013", "Awas", "Watch out", "yellow", 1),
-  sign("rs014", "Tikungan Tajam", "Sharp bend", "yellow", 2),
-  sign("rs015", "Tanjakan Curam", "Steep climb", "yellow", 2),
-  sign("rs016", "Turunan Curam", "Steep descent", "yellow", 2),
-  sign("rs017", "Jalan Licin", "Slippery road", "yellow", 2),
-  sign("rs018", "Jalan Rusak", "Damaged road", "yellow", 2),
-  sign("rs019", "Ada Perbaikan Jalan", "Roadworks ahead", "yellow", 2),
-  sign("rs020", "Jalan Ditutup", "Road closed", "red", 1),
-  sign("rs021", "Pengalihan Arus", "Traffic diversion", "yellow", 3),
-  sign("rs022", "Rawan Kecelakaan", "Accident-prone area", "yellow", 2),
-  sign("rs023", "Rawan Longsor", "Landslide risk", "yellow", 3),
-  sign("rs024", "Hati-hati Banyak Anak Sekolah", "Careful, school children", "yellow", 2),
-  sign("rs025", "Jalur Evakuasi Tsunami", "Tsunami evacuation route", "green", 2, "Follow these signs inland and uphill if the tsunami siren sounds."),
-  sign("rs026", "Titik Kumpul", "Assembly point", "green", 2),
-  sign("rs027", "Gunakan Helm", "Wear a helmet", "blue", 1),
-  sign("rs028", "Parkir Motor", "Scooter parking", "blue", 1),
-  sign("rs029", "Jalan Buntu", "Dead end", "blue", 2),
-  sign("rs030", "Jalan Tol", "Toll road", "green", 2, "Bali's toll road needs an e-toll card. Scooters use a separate lane."),
-  sign("rs031", "Ada Upacara Adat", "Traditional ceremony in progress", "yellow", 2, "Expect road closures and slow traffic. Wait patiently and don't push through."),
-  sign("rs032", "Lajur Kiri", "Left lane", "blue", 3)
-];
-
-const scooterWords = [
-  makeWord("scw001", "lampu merah", "traffic light", "noun", 1, ["scooter"], { note: "Literally 'red light'." }),
-  makeWord("scw002", "bensin", "petrol", "noun", 1, ["scooter"]),
-  makeWord("scw003", "pom bensin", "petrol station", "noun", 1, ["scooter"]),
-  makeWord("scw004", "bengkel", "repair shop", "noun", 2, ["scooter"]),
-  makeWord("scw005", "ban", "tyre", "noun", 1, ["scooter"]),
-  makeWord("scw006", "helm", "helmet", "noun", 1, ["scooter"]),
-  makeWord("scw007", "parkir", "parking / to park", "noun/verb", 1, ["scooter"]),
-  makeWord("scw008", "motor", "scooter / motorbike", "noun", 1, ["scooter"]),
-  makeWord("scw009", "mobil", "car", "noun", 1, ["scooter"]),
-  makeWord("scw010", "SIM", "driving licence", "noun", 2, ["scooter"]),
-  makeWord("scw011", "STNK", "vehicle registration papers", "noun", 3, ["scooter"], { note: "Always carry it with the scooter — police check it." }),
-  makeWord("scw012", "tilang", "traffic fine", "noun", 2, ["scooter"]),
-  makeWord("scw013", "tukang parkir", "parking attendant", "noun", 2, ["scooter"], { note: "Usually 2,000–5,000 rupiah for a scooter." }),
-  makeWord("scw014", "sewa", "rent", "verb", 1, ["scooter"]),
-  makeWord("scw015", "jalan", "road / street / walk", "noun/verb", 1, ["scooter"])
-];
-
-const roadPhrases = [
-  makePhrase("rsp001", "Pertalite lima puluh ribu", "Pertalite, fifty thousand worth", 2, ["scooter", "fuel"], "Fuel type + amount", [], { note: "Pertalite is the standard scooter fuel at Pertamina stations." }),
-  makePhrase("rsp002", "Kenapa saya ditilang?", "Why am I being fined?", 3, ["scooter", "police"], "Kenapa saya di- + verb?"),
-  makePhrase("rsp003", "Ini SIM dan STNK saya", "Here is my licence and registration", 2, ["scooter", "police"], "Ini + noun + saya"),
-  makePhrase("rsp004", "Jalannya ditutup", "The road is closed", 2, ["scooter"], "Noun-nya + ditutup"),
-  makePhrase("rsp005", "Ada jalan lain?", "Is there another road?", 2, ["scooter"], "Ada + noun + lain?")
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Public signs                                                   */
-/* ------------------------------------------------------------------ */
-
-const publicSignWords = [
-  sign("ps001", "Masuk", "Entrance / In", "white", 1),
-  sign("ps002", "Keluar", "Exit / Out", "white", 1),
-  sign("ps003", "Tarik", "Pull", "white", 1),
-  sign("ps004", "Dorong", "Push", "white", 1),
-  sign("ps005", "Buka", "Open", "green", 1),
-  sign("ps006", "Tutup", "Closed", "red", 1),
-  sign("ps007", "Dilarang Merokok", "No smoking", "red", 1),
-  sign("ps008", "Dilarang Berenang", "No swimming", "red", 1, "Take this seriously — Bali's rip currents are strong."),
-  sign("ps009", "Awas Ombak Besar", "Beware of big waves", "yellow", 2),
-  sign("ps010", "Arus Kuat", "Strong current", "yellow", 2),
-  sign("ps011", "Awas Anjing Galak", "Beware of the dog", "red", 1, "'Galak' means fierce. Believe it."),
-  sign("ps012", "Lantai Licin", "Slippery floor", "yellow", 2),
-  sign("ps013", "Pria", "Men", "blue", 1),
-  sign("ps014", "Wanita", "Women", "red", 1),
-  sign("ps015", "Kamar Kecil", "Toilet", "white", 1, "Literally 'small room'."),
-  sign("ps016", "Disewakan", "For rent", "white", 1),
-  sign("ps017", "Dijual", "For sale", "white", 1),
-  sign("ps018", "Dikontrakkan", "For lease (long-term)", "white", 2),
-  sign("ps019", "Kosong", "Vacant / Empty", "green", 1),
-  sign("ps020", "Penuh", "Full", "red", 1),
-  sign("ps021", "Area Pribadi", "Private area", "red", 2),
-  sign("ps022", "Selain Karyawan Dilarang Masuk", "Staff only", "red", 2),
-  sign("ps023", "Harap Tenang", "Please be quiet", "white", 2),
-  sign("ps024", "Harap Antre", "Please queue", "white", 2, "Also spelled 'antri'."),
-  sign("ps025", "Buanglah Sampah pada Tempatnya", "Put rubbish in the bin", "green", 2),
-  sign("ps026", "Wajib Memakai Kain dan Selendang", "Sarong and sash required", "yellow", 2, "At temples. Many lend or rent them at the entrance."),
-  sign("ps027", "Tempat Suci", "Holy place", "yellow", 2),
-  sign("ps028", "Wanita Haid Dilarang Masuk", "Menstruating women may not enter", "yellow", 3, "A common rule at Balinese temple entrances."),
-  sign("ps029", "Harga Pas", "Fixed price", "white", 2, "No bargaining here."),
-  sign("ps030", "Bayar di Kasir", "Pay at the cashier", "white", 2),
-  sign("ps031", "Jam Buka", "Opening hours", "white", 2),
-  sign("ps032", "Sedang Istirahat", "On a break", "yellow", 2),
-  sign("ps033", "Diskon", "Discount / Sale", "red", 1),
-  sign("ps034", "Gratis", "Free", "green", 1)
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Slang & texting                                                */
-/* ------------------------------------------------------------------ */
-
-const slang = (id, idn, eng, level = 2, note = "", extra = {}) => makeWord(id, idn, eng, "slang", level, ["slang"], { register: "slang", ...(note ? { note } : {}), ...extra });
-const texting = (id, idn, eng, full) => makeWord(id, idn, eng, "texting", 2, ["texting"], { register: "slang", recogniseOnly: true, note: `Short for '${full}'.` });
-
-const slangWords = [
-  slang("sl001", "gak", "no / not", 1, "Casual form of 'tidak'. Also nggak, enggak."),
-  slang("sl002", "udah", "already", 1, "Casual form of 'sudah'."),
-  slang("sl003", "belom", "not yet", 2, "Casual form of 'belum'."),
-  slang("sl004", "aja", "just / only", 1, "Casual form of 'saja'."),
-  slang("sl005", "banget", "very / really", 1, "Goes AFTER the word: enak banget = really tasty."),
-  slang("sl006", "dong", "come on / of course (particle)", 2, "Adds emphasis or a gentle push: 'Ayo dong!'"),
-  slang("sl007", "sih", "though / anyway (particle)", 3, "Softens a question or statement: 'Kenapa sih?'"),
-  slang("sl008", "kok", "how come (particle)", 2, "Shows surprise: 'Kok mahal?' = How come it's so expensive?"),
-  slang("sl009", "deh", "okay then (particle)", 3, "Softens a decision: 'Ya udah deh' = okay then, fine."),
-  slang("sl010", "kan", "right? / isn't it?", 2, "Tag question: 'Besok libur, kan?' = Tomorrow's a day off, right?"),
-  slang("sl011", "emang", "really / indeed", 2, "Casual form of 'memang'."),
-  slang("sl012", "gimana", "how", 1, "Casual form of 'bagaimana'."),
-  slang("sl013", "ngapain", "what are you doing / why bother", 2),
-  slang("sl014", "kayak", "like / similar to", 2, "Casual form of 'seperti'."),
-  slang("sl015", "bener", "true / right", 2, "Casual form of 'benar'."),
-  slang("sl016", "cewek", "girl / woman", 2),
-  slang("sl017", "cowok", "guy / man", 2),
-  slang("sl018", "bule", "Westerner / white foreigner", 1, "Very common. Usually neutral or friendly, not an insult."),
-  slang("sl019", "bos", "boss (casual address for a man)", 1, "Drivers and sellers often call you 'bos'."),
-  slang("sl020", "mantap", "awesome / great", 1),
-  slang("sl021", "santai", "relax / chill", 1),
-  slang("sl022", "keren", "cool", 1),
-  slang("sl023", "gue", "I / me (Jakarta slang)", 3, "Jakarta-style. Sounds odd from a foreigner in Bali — recognise it, use 'saya' or 'aku'.", { recogniseOnly: true }),
-  slang("sl024", "lo", "you (Jakarta slang)", 3, "Jakarta-style. Recognise it, don't use it with strangers.", { recogniseOnly: true }),
-  slang("sl025", "ngerti", "understand", 2, "Casual form of 'mengerti'."),
-  slang("sl026", "tau", "know", 1, "Casual form of 'tahu'."),
-  slang("sl027", "pengen", "want", 2, "Casual form of 'ingin'."),
-  slang("sl028", "siap", "ready / will do", 1, "Very common reply to an instruction: 'Siap, Pak!'"),
-  slang("sl029", "capek", "tired", 1),
-  slang("sl030", "ayo", "come on / let's go", 1),
-  texting("tx001", "yg", "which / that", "yang"),
-  texting("tx002", "sdh", "already", "sudah"),
-  texting("tx003", "blm", "not yet", "belum"),
-  texting("tx004", "tdk", "no / not", "tidak"),
-  texting("tx005", "gpp", "no problem", "gak apa-apa"),
-  texting("tx006", "otw", "on the way", "on the way"),
-  texting("tx007", "bsk", "tomorrow", "besok"),
-  texting("tx008", "mksh", "thanks", "makasih"),
-  texting("tx009", "wkwk", "haha", "laughter"),
-  texting("tx010", "sy", "I / me", "saya"),
-  texting("tx011", "dmn", "where", "di mana"),
-  texting("tx012", "jg", "also", "juga"),
-  texting("tx013", "tp", "but", "tapi"),
-  texting("tx014", "utk", "for", "untuk"),
-  texting("tx015", "bgt", "very", "banget"),
-  texting("tx016", "skrg", "now", "sekarang"),
-  texting("tx017", "kalo", "if / when", "kalau")
-];
-
-const slangPhrases = [
-  makePhrase("slp001", "Gak apa-apa", "It's okay / No worries", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
-  makePhrase("slp002", "Udah makan belum?", "Have you eaten yet? (casual)", 1, ["slang"], "Udah + verb + belum?", [], { register: "informal" }),
-  makePhrase("slp003", "Santai aja", "Just relax / No rush", 1, ["slang"], "Santai aja", [], { register: "informal" }),
-  makePhrase("slp004", "Mantap!", "Awesome!", 1, ["slang"], "Fixed phrase", [], { register: "slang" }),
-  makePhrase("slp005", "Siap, bos", "Will do, boss", 1, ["slang"], "Siap + address", [], { register: "slang" }),
-  makePhrase("slp006", "Enak banget", "Really tasty", 1, ["slang"], "Adjective + banget", [], { register: "informal" }),
-  makePhrase("slp007", "Kok mahal?", "How come it's so expensive?", 2, ["slang"], "Kok + adjective?", [], { register: "informal" }),
-  makePhrase("slp008", "Ya udah", "Okay then / Fine", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
-  makePhrase("slp009", "Gimana kabarnya?", "How's it going?", 1, ["slang"], "Gimana + noun?", [], { register: "informal" }),
-  makePhrase("slp010", "Makasih ya", "Thanks", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
-  makePhrase("slp011", "Beneran?", "Really?", 1, ["slang"], "Fixed phrase", [], { register: "informal" }),
-  makePhrase("slp012", "Gak usah", "No need", 1, ["slang"], "Gak usah", [], { register: "informal" }),
-  makePhrase("slp013", "Bentar ya", "Hang on a sec", 1, ["slang"], "Bentar ya", [], { register: "informal", note: "Short for 'sebentar'." }),
-  makePhrase("slp014", "Lagi di mana?", "Where are you right now?", 2, ["slang"], "Lagi + location?", [], { register: "informal" }),
-  makePhrase("slp015", "Lagi otw", "I'm on my way", 2, ["slang"], "Lagi + activity", [], { register: "slang" }),
-  makePhrase("slp016", "Ayo makan", "Let's eat", 1, ["slang"], "Ayo + verb", [], { register: "informal" }),
-  makePhrase("slp017", "Capek banget", "So tired", 1, ["slang"], "Adjective + banget", [], { register: "informal" })
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Swearing & insults (optional, recognise-only)                  */
-/* ------------------------------------------------------------------ */
-
-const swear = (id, idn, eng, severity, note, extra = {}) =>
-  makeWord(id, idn, eng, "swearing", severity >= 2 ? 3 : 2, ["swearing"], {
-    register: severity >= 3 ? "vulgar" : severity >= 1 ? "slang" : "informal",
-    severity,
-    note,
-    ...extra
-  });
-
-const swearWords = [
-  // Severity 0 — mild exclamations. Safe to say yourself.
-  swear("sw001", "aduh", "ouch / oh no", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
-  swear("sw002", "waduh", "uh-oh / yikes", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
-  swear("sw003", "astaga", "oh my God", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
-  swear("sw004", "ya ampun", "oh my gosh", 0, "Mild. Fine to say yourself.", { recogniseOnly: false }),
-  swear("sw005", "sial", "damn", 0, "Mild frustration. Fine about a situation, rude if aimed at a person."),
-  swear("sw006", "sialan", "damn it / damn you", 1, "Rude when said to someone."),
-  swear("sw007", "gila", "crazy / wow", 0, "Can mean 'wow!' or 'you're crazy' — tone decides."),
-  // Severity 1 — insults.
-  swear("sw008", "bodoh", "stupid", 1, "Insulting when aimed at a person."),
-  swear("sw009", "goblok", "idiot", 1, "Rude. Common in traffic arguments."),
-  swear("sw010", "tolol", "idiot / moron", 1, "Rude."),
-  swear("sw011", "bego", "dumb", 1, "Rude but common among friends."),
-  swear("sw012", "brengsek", "jerk / bastard", 2, "Strong insult."),
-  swear("sw013", "kampret", "jerk", 1, "Literally a small bat. Rude but sometimes jokey among friends."),
-  swear("sw014", "kurang ajar", "rude / insolent", 2, "Sounds mild but is a serious accusation of disrespect. If someone says this to you, apologise and de-escalate."),
-  swear("sw015", "anjir", "damn / holy crap", 1, "A softened version of 'anjing'. Young people use it as a casual exclamation."),
-  // Severity 2 — strong.
-  swear("sw016", "bangsat", "bastard", 2, "Strong insult. Expect a fight."),
-  swear("sw017", "bajingan", "scoundrel / bastard", 2, "Strong insult."),
-  swear("sw018", "keparat", "damned / bastard", 2, "Strong insult."),
-  swear("sw019", "anjing", "dog (as an insult)", 2, "Literally 'dog'. One of the most offensive insults in Indonesia — never say it to someone."),
-  swear("sw020", "babi", "pig (as an insult)", 2, "Literally 'pig'. Very offensive as an insult, especially to Muslims."),
-  swear("sw022", "setan", "devil / damn", 1, "Used as a curse: 'Dasar setan!'"),
-  swear("sw023", "tai", "shit", 2, "Crude."),
-  // Severity 3 — vulgar. Hidden unless 18+ is turned on.
-  swear("sw024", "ngentot", "fuck", 3, "Extremely vulgar.", { ageGate: true }),
-  swear("sw025", "kontol", "dick", 3, "Extremely vulgar.", { ageGate: true }),
-  swear("sw026", "memek", "vulgar word for female genitals", 3, "Extremely vulgar.", { ageGate: true }),
-];
-
-const swearPhrases = [
-  makePhrase("swp001", "Dasar bodoh!", "You idiot!", 2, ["swearing"], "Dasar + insult!", [["dasar", "you're such a…"]], { register: "slang", severity: 1, note: "'Dasar' + insult = 'you're such a…!'" }),
-  makePhrase("swp002", "Jangan kurang ajar!", "Don't be rude!", 2, ["swearing"], "Jangan + adjective!", [], { register: "informal", severity: 2, note: "Someone feels disrespected. Time to apologise." }),
-  makePhrase("swp003", "Apa lihat-lihat?", "What are you looking at?", 2, ["swearing"], "Fixed phrase", [], { register: "slang", severity: 1, note: "Confrontational. Look away and move on." }),
-  makePhrase("swp004", "Awas kamu!", "You'll regret this!", 2, ["swearing"], "Awas + person!", [], { register: "informal", severity: 1, note: "A threat. Leave the situation." }),
-  makePhrase("swp005", "Gila kamu!", "You're crazy!", 2, ["swearing"], "Gila + person!", [], { register: "slang", severity: 1 }),
-  // De-escalation — these you SHOULD learn to say.
-  makePhrase("swp006", "Sabar, sabar", "Calm down, be patient", 1, ["de-escalation"], "Fixed phrase", [], { recogniseOnly: false, note: "Use this to calm a heated moment." }),
-  makePhrase("swp007", "Maaf, saya tidak sengaja", "Sorry, I didn't mean to", 1, ["de-escalation"], "Maaf, saya tidak + adverb", [["sengaja", "on purpose"]], { recogniseOnly: false }),
-  makePhrase("swp008", "Saya minta maaf", "I apologise", 1, ["de-escalation"], "Saya minta maaf", [], { recogniseOnly: false }),
-  makePhrase("swp009", "Tenang, Pak", "Calm down, sir", 2, ["de-escalation"], "Tenang + address", [["tenang", "calm"]], { recogniseOnly: false })
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Money & payments                                               */
-/* ------------------------------------------------------------------ */
-
-const moneyWords = [
-  makeWord("mw001", "uang", "money", "noun", 1, ["money"]),
-  makeWord("mw002", "kembalian", "change (money back)", "noun", 1, ["money"]),
-  makeWord("mw003", "uang pas", "exact money", "noun", 2, ["money"]),
-  makeWord("mw004", "uang kecil", "small notes / small change", "noun", 2, ["money"]),
-  makeWord("mw005", "tunai", "cash", "noun", 1, ["money"]),
-  makeWord("mw006", "kartu", "card", "noun", 1, ["money"]),
-  makeWord("mw007", "struk", "receipt", "noun", 2, ["money"]),
-  makeWord("mw008", "QRIS", "QR code payment", "noun", 2, ["money"], { note: "Indonesia's standard QR payment. Most warungs have a QRIS code." }),
-  makeWord("mw009", "ribu", "thousand", "number", 1, ["money"]),
-  makeWord("mw010", "juta", "million", "number", 1, ["money"]),
-  makeWord("mw011", "ratus", "hundred", "number", 1, ["money"]),
-  makeWord("mw012", "setengah", "half", "number", 1, ["money"]),
-  makeWord("mw013", "ongkos", "fare / fee", "noun", 2, ["money"]),
-  makeWord("mw014", "biaya", "cost / charge", "noun", 2, ["money"]),
-  makeWord("mw015", "pajak", "tax", "noun", 2, ["money"]),
-  makeWord("mw016", "saldo", "balance (account)", "noun", 3, ["money"]),
-  makeWord("mw017", "utang", "debt / owe", "noun", 3, ["money"]),
-  makeWord("mw018", "lunas", "paid in full", "adjective", 3, ["money"]),
-  makeWord("mw019", "rb", "thousand (written)", "abbreviation", 2, ["money"], { recogniseOnly: true, note: "Prices are written like 50rb = 50,000." }),
-  makeWord("mw020", "jt", "million (written)", "abbreviation", 2, ["money"], { recogniseOnly: true, note: "1,5jt = 1.5 million. Indonesia uses a comma for decimals." }),
-  makeWord("mw021", "goceng", "five thousand (slang)", "slang", 3, ["money"], { recogniseOnly: true, register: "slang" }),
-  makeWord("mw022", "ceban", "ten thousand (slang)", "slang", 3, ["money"], { recogniseOnly: true, register: "slang" }),
-  makeWord("mw023", "dua ribu", "two thousand", "number", 1, ["money"]),
-  makeWord("mw024", "lima ribu", "five thousand", "number", 1, ["money"]),
-  makeWord("mw025", "dua puluh ribu", "twenty thousand", "number", 1, ["money"]),
-  makeWord("mw026", "lima puluh ribu", "fifty thousand", "number", 1, ["money"]),
-  makeWord("mw027", "dua ratus ribu", "two hundred thousand", "number", 2, ["money"]),
-  makeWord("mw028", "lima ratus ribu", "five hundred thousand", "number", 2, ["money"]),
-  makeWord("mw029", "satu juta", "one million", "number", 2, ["money"])
-];
-
-const moneyPhrases = [
-  makePhrase("mp001", "Ada kembalian?", "Do you have change?", 1, ["money"], "Ada + noun?"),
-  makePhrase("mp002", "Tidak ada uang kecil", "I don't have small change", 2, ["money"], "Tidak ada + noun"),
-  makePhrase("mp003", "Uangnya pas", "It's the exact amount", 2, ["money"], "Noun-nya + adjective"),
-  makePhrase("mp004", "Kembaliannya ambil saja", "Keep the change", 2, ["money"], "Noun-nya + ambil saja"),
-  makePhrase("mp005", "Bisa pakai QRIS?", "Can I pay with QRIS?", 1, ["money"], "Bisa pakai + method?"),
-  makePhrase("mp006", "Bisa transfer?", "Can I pay by bank transfer?", 2, ["money"], "Bisa + verb?"),
-  makePhrase("mp007", "Minta struk ya", "Can I have the receipt please?", 2, ["money"], "Minta + noun + ya"),
-  makePhrase("mp008", "Totalnya berapa?", "What is the total?", 1, ["money"], "Noun-nya + berapa?"),
-  makePhrase("mp009", "Ini uangnya", "Here is the money", 1, ["money"], "Ini + noun-nya"),
-  makePhrase("mp010", "ATM terdekat di mana?", "Where is the nearest ATM?", 2, ["money"], "Noun + terdekat di mana?"),
-  makePhrase("mp011", "Kartunya ditolak", "The card was declined", 3, ["money"], "Noun-nya + di- + verb", [["ditolak", "rejected"]]),
-  makePhrase("mp012", "Ada biaya tambahan?", "Is there an extra fee?", 2, ["money"], "Ada + noun + tambahan?", [["tambahan", "extra"]]),
-  makePhrase("mp013", "Saya bayar setengah dulu", "I will pay half first", 2, ["money"], "Saya bayar + amount + dulu"),
-  makePhrase("mp014", "Bisa bayar besok?", "Can I pay tomorrow?", 2, ["money"], "Bisa bayar + time?"),
-  makePhrase("mp015", "Harganya seratus lima puluh ribu", "The price is one hundred and fifty thousand", 3, ["money", "numbers"], "Harganya + number"),
-  makePhrase("mp016", "Dua puluh lima ribu", "Twenty-five thousand", 2, ["money", "numbers"], "Number + ribu")
-];
-
-/* ------------------------------------------------------------------ */
-/* NEW: Gojek / Grab ride apps                                         */
-/* ------------------------------------------------------------------ */
-
-const rideWords = [
-  makeWord("rw001", "ojek", "motorbike taxi", "noun", 1, ["ride"]),
-  makeWord("rw002", "ojol", "app motorbike taxi", "noun", 2, ["ride"], { note: "Short for 'ojek online' — Gojek, Grab, Maxim." }),
-  makeWord("rw003", "aplikasi", "app", "noun", 1, ["ride"]),
-  makeWord("rw004", "titik jemput", "pickup point", "noun", 2, ["ride"]),
-  makeWord("rw005", "tujuan", "destination", "noun", 2, ["ride"]),
-  makeWord("rw006", "bintang", "star (rating)", "noun", 2, ["ride"]),
-  makeWord("rw007", "batal", "cancel / cancelled", "verb", 2, ["ride"]),
-  makeWord("rw008", "tarif", "fare / rate", "noun", 2, ["ride"]),
-  makeWord("rw009", "jas hujan", "raincoat", "noun", 2, ["ride"], { note: "Ojek drivers usually carry a spare one." }),
-  makeWord("rw010", "gang", "small lane / alley", "noun", 1, ["ride"], { note: "Many Bali villas are down narrow gangs — cars can't fit." }),
-  makeWord("rw011", "posisi", "position / where you are", "noun", 2, ["ride"]),
-  makeWord("rw012", "atas nama", "under the name of", "phrase", 2, ["ride"])
-];
-
-const ridePhrases = [
-  makePhrase("rdp001", "Saya sudah di titik jemput", "I am at the pickup point", 2, ["ride"], "Saya sudah di + place"),
-  makePhrase("rdp002", "Saya tunggu di depan", "I will wait out the front", 1, ["ride"], "Saya tunggu di + place"),
-  makePhrase("rdp003", "Sesuai aplikasi ya", "As per the app, okay?", 2, ["ride"], "Sesuai + noun", [["sesuai", "according to"]]),
-  makePhrase("rdp004", "Bayar tunai ya", "I'll pay cash, okay?", 1, ["ride", "money"], "Bayar + method + ya"),
-  makePhrase("rdp005", "Saya pakai baju merah", "I am wearing a red shirt", 2, ["ride"], "Saya pakai + clothing", [["baju", "shirt / top"], ["merah", "red"]]),
-  makePhrase("rdp006", "Bisa masuk gang?", "Can you come into the lane?", 2, ["ride"], "Bisa masuk + place?"),
-  makePhrase("rdp007", "Mobilnya tidak bisa masuk", "The car cannot get in", 2, ["ride"], "Noun-nya + tidak bisa + verb"),
-  makePhrase("rdp008", "Posisi di mana?", "Where are you now?", 1, ["ride"], "Posisi di mana?", [], { note: "What drivers message you when they arrive." }),
-  makePhrase("rdp009", "Sudah dekat?", "Are you close?", 1, ["ride"], "Sudah + adjective?"),
-  makePhrase("rdp010", "Jangan dibatalkan ya", "Please don't cancel", 2, ["ride"], "Jangan + di- + verb + ya"),
-  makePhrase("rdp011", "Ada jas hujan?", "Do you have a raincoat?", 2, ["ride"], "Ada + noun?"),
-  makePhrase("rdp012", "Turun di sini saja", "I'll get off here", 1, ["ride"], "Turun di + place + saja", [["turun", "get off / go down"]]),
-  makePhrase("rdp013", "Lewat sini lebih cepat", "This way is faster", 2, ["ride"], "Lewat + place + lebih + adjective"),
-  makePhrase("rdp014", "Tolong ikuti maps", "Please follow the map", 2, ["ride"], "Tolong + verb + object"),
-  makePhrase("rdp015", "Atas nama Tony", "Under the name Tony", 1, ["ride"], "Atas nama + name"),
-  makePhrase("rdp016", "Saya kasih bintang lima", "I will give you five stars", 2, ["ride"], "Saya kasih + object", [["kasih", "give"]])
-];
-
-/* ------------------------------------------------------------------ */
-/* Core word lists per topic (each word appears once)                  */
-/* ------------------------------------------------------------------ */
-
-const topicCoreWords = {
-  core_basics: [
-    ...people.map((p, i) => makeWord(`cwP${i}`, p.idn, p.eng, "pronoun/person", 1, ["core"], p.note ? { note: p.note } : {})),
-    ...verbs.map((v, i) => makeWord(`cwV${i}`, v.idn, v.eng, "verb", i < 8 ? 1 : 2, ["verb"])),
-    ...adjectives.map((a, i) => makeWord(`cwA${i}`, a.idn, a.eng, "adjective", i < 8 ? 1 : 2, ["adjective"])),
-    makeWord("cw001", "di", "in / at / on", "preposition", 1, ["core"]),
-    makeWord("cw002", "ke", "to", "preposition", 1, ["core"]),
-    makeWord("cw003", "dari", "from", "preposition", 1, ["core"]),
-    makeWord("cw004", "dan", "and", "connector", 1, ["core"]),
-    makeWord("cw005", "tapi", "but", "connector", 1, ["core"]),
-    makeWord("cw006", "atau", "or", "connector", 2, ["core"]),
-    makeWord("cw007", "karena", "because", "connector", 2, ["core"]),
-    makeWord("cw008", "sudah", "already", "aspect", 1, ["core"]),
-    makeWord("cw009", "belum", "not yet", "aspect", 1, ["core"]),
-    makeWord("cw010", "sedang", "currently", "aspect", 2, ["core"]),
-    makeWord("cw011", "akan", "will", "future marker", 2, ["core"]),
-    makeWord("cw012", "mungkin", "maybe", "adverb", 2, ["core"]),
-    makeWord("cw013", "tolong", "please (asking for help)", "politeness", 1, ["core"]),
-    makeWord("cw014", "maaf", "sorry / excuse me", "politeness", 1, ["core"]),
-    makeWord("cw015", "terima kasih", "thank you", "politeness", 1, ["core"]),
-    makeWord("cw016", "apa", "what", "question", 1, ["question"]),
-    makeWord("cw017", "siapa", "who", "question", 1, ["question"]),
-    makeWord("cw018", "kapan", "when", "question", 1, ["question"]),
-    makeWord("cw019", "kenapa", "why", "question", 1, ["question"]),
-    makeWord("cw020", "bagaimana", "how", "question", 2, ["question"]),
-    makeWord("cw021", "berapa", "how much / how many", "question", 1, ["question"]),
-    makeWord("cw022", "ya", "yes", "core", 1, ["core"]),
-    makeWord("cw023", "tidak", "no / not", "core", 1, ["core"]),
-    makeWord("cw024", "ini", "this", "demonstrative", 1, ["core"]),
-    makeWord("cw025", "itu", "that", "demonstrative", 1, ["core"]),
-    makeWord("cw026", "ada", "there is / have", "core", 1, ["core"]),
-    makeWord("cw027", "bisa", "can", "core", 1, ["core"]),
-    makeWord("cw028", "mau", "want", "core", 1, ["core"]),
-    makeWord("cw029", "perlu", "need", "core", 2, ["core"]),
-    makeWord("cw030", "yang", "which / that / the one", "connector", 2, ["core"]),
-    makeWord("cw031", "kalau", "if / when", "connector", 2, ["core"]),
-    makeWord("cw032", "juga", "also", "adverb", 2, ["core"]),
-    // High-frequency everyday words (v3.3) — taught early via the common-words track.
-    ...commonWords.map(([idn, eng, type, note, sense], i) => makeWord(`cwC${String(i + 1).padStart(2, "0")}`, idn, eng, type, 1, ["core", "common"], { ...(note ? { note } : {}), ...(sense ? { sense } : {}) }))
-  ],
-  warung_food: [
-    ...foodItems.map((f, i) => makeWord(`fwF${i}`, f.idn, f.eng, "food", 1, ["food"])),
-    ...drinks.map((d, i) => makeWord(`fwD${i}`, d.idn, d.eng, "drink", 1, ["drink"])),
-    makeWord("fw001", "pedas", "spicy", "adjective", 1, ["food"]),
-    makeWord("fw002", "manis", "sweet", "adjective", 2, ["food"]),
-    makeWord("fw003", "asin", "salty", "adjective", 2, ["food"]),
-    makeWord("fw004", "bungkus", "takeaway", "verb/noun", 2, ["food"]),
-    makeWord("fw006", "gula", "sugar", "noun", 1, ["food"]),
-    makeWord("fw007", "es", "ice", "noun", 1, ["food"]),
-    makeWord("fw008", "makanan", "food", "noun", 1, ["food"]),
-    makeWord("fw009", "minuman", "drink", "noun", 1, ["food"]),
-    makeWord("fw010", "pesan", "order / message", "verb/noun", 1, ["food"]),
-    makeWord("fw011", "kacang", "peanuts / nuts", "noun", 2, ["food"]),
-    makeWord("fw012", "sayur", "vegetables", "noun", 2, ["food"]),
-    makeWord("fw013", "daging", "meat", "noun", 2, ["food"]),
-    makeWord("fw014", "ikan", "fish", "noun", 1, ["food"]),
-    makeWord("fw015", "ayam", "chicken", "noun", 1, ["food"]),
-    makeWord("fw016", "babi", "pork / pig", "noun", 2, ["food"], { note: "Fine on a menu. As an insult it's very offensive." })
-  ],
-  transport_driver: [
-    makeWord("tw001", "jemput", "pick up", "verb", 2, ["driver"]),
-    makeWord("tw002", "antar", "drop off / take", "verb", 2, ["driver"]),
-    makeWord("tw003", "lokasi", "location", "noun", 1, ["location"]),
-    makeWord("tw004", "alamat", "address", "noun", 2, ["location"]),
-    makeWord("tw005", "macet", "traffic jam", "noun/adjective", 2, ["transport"]),
-    makeWord("tw006", "langsung", "directly", "adverb", 3, ["transport"]),
-    makeWord("tw007", "berangkat", "leave / depart", "verb", 2, ["transport"]),
-    makeWord("tw008", "sampai", "arrive / until", "verb", 2, ["transport"]),
-    makeWord("tw009", "berhenti", "stop", "verb", 2, ["transport"]),
-    makeWord("tw010", "hampir", "almost", "adverb", 2, ["transport"]),
-    ...places.map((p, i) => makeWord(`twP${i}`, p.idn, p.eng, "place", 1, ["place"])),
-    ...scooterWords
-  ],
-  villa_staff: [
-    makeWord("vw001", "kamar", "room", "noun", 1, ["villa"]),
-    makeWord("vw002", "kunci", "key / lock", "noun", 1, ["villa"]),
-    makeWord("vw003", "pintu", "door", "noun", 1, ["villa"]),
-    makeWord("vw004", "AC", "air conditioner", "noun", 1, ["villa"]),
-    makeWord("vw005", "kolam", "pool", "noun", 2, ["villa"]),
-    makeWord("vw007", "sampah", "rubbish", "noun", 2, ["villa"]),
-    makeWord("vw008", "handuk", "towel", "noun", 1, ["villa"]),
-    makeWord("vw009", "seprai", "bed sheet", "noun", 2, ["villa"]),
-    makeWord("vw010", "dapur", "kitchen", "noun", 1, ["villa"]),
-    makeWord("vw011", "kamar mandi", "bathroom", "noun", 1, ["villa"]),
-    makeWord("vw012", "lampu", "light / lamp", "noun", 1, ["villa"]),
-    makeWord("vw013", "bersihkan", "clean (something)", "verb", 2, ["villa"]),
-    makeWord("vw014", "ganti", "change / replace", "verb", 2, ["villa"]),
-    makeWord("vw015", "matikan", "turn off", "verb", 2, ["villa"]),
-    makeWord("vw016", "nyalakan", "turn on", "verb", 2, ["villa"]),
-    makeWord("vw017", "siapkan", "prepare", "verb", 2, ["villa"]),
-    makeWord("vw018", "selesai", "finished / done", "adjective", 1, ["villa"])
-  ],
-  shopping_bargaining: [
-    makeWord("sw001", "harga", "price", "noun", 1, ["shopping"]),
-    makeWord("sw005", "jual", "sell", "verb", 2, ["shopping"]),
-    makeWord("sw006", "warna", "colour", "noun", 2, ["shopping"]),
-    makeWord("sw007", "ukuran", "size", "noun", 2, ["shopping"]),
-    makeWord("sw008", "kurang", "less / lower", "verb/adjective", 2, ["shopping"]),
-    makeWord("sw009", "toko", "shop", "noun", 1, ["shopping"]),
-    makeWord("sw010", "besar", "big", "adjective", 1, ["shopping"]),
-    makeWord("sw011", "kecil", "small", "adjective", 1, ["shopping"]),
-    makeWord("sw012", "coba", "try", "verb", 2, ["shopping"]),
-    makeWord("sw013", "lain", "other / different", "adjective", 2, ["shopping"]),
-    makeWord("sw014", "lebih", "more", "adverb", 2, ["shopping"]),
-    makeWord("sw015", "terlalu", "too (much)", "adverb", 2, ["shopping"])
-  ].map((w) => ({ ...w, id: `shop_${w.id}` })), // keep ids unique vs swearing (sw###)
-  problems_help: [
-    makeWord("pw001", "masalah", "problem", "noun", 1, ["problem"]),
-    makeWord("pw002", "rusak", "broken", "adjective", 1, ["problem"]),
-    makeWord("pw003", "mati", "dead / off / not working", "adjective", 1, ["problem"]),
-    makeWord("pw004", "bocor", "leaking", "adjective", 2, ["problem"]),
-    makeWord("pw005", "hilang", "lost / missing", "adjective", 1, ["problem"]),
-    makeWord("pw006", "mampet", "blocked", "adjective", 2, ["problem"]),
-    makeWord("pw007", "bantuan", "help (noun)", "noun", 2, ["problem"]),
-    makeWord("pw008", "bau", "smell", "noun", 2, ["problem"]),
-    makeWord("pw009", "nyamuk", "mosquito", "noun", 1, ["problem"]),
-    makeWord("pw010", "semut", "ant", "noun", 2, ["problem"]),
-    makeWord("pw011", "listrik", "electricity", "noun", 2, ["problem"]),
-    makeWord("pw012", "air panas", "hot water", "noun", 1, ["problem"]),
-    makeWord("pw013", "tukang", "tradesman / handyman", "noun", 2, ["problem"]),
-    makeWord("pw014", "perbaiki", "fix / repair", "verb", 2, ["problem"]),
-    makeWord("pw015", "panggil", "call (someone over)", "verb", 2, ["problem"])
-  ],
-  time_numbers: [
-    ...numbers.map(([idn, eng], i) => makeWord(`nw${i}`, idn, eng, "number", i < 10 ? 1 : 2, ["number"])),
-    ...times.map((t, i) => makeWord(`twTime${i}`, t.idn, t.eng, "time", 1, ["time"])),
-    makeWord("tn001", "jam", "hour / o'clock", "noun", 1, ["time"]),
-    makeWord("tn002", "menit", "minute", "noun", 1, ["time"]),
-    makeWord("tn003", "hari", "day", "noun", 1, ["time"]),
-    makeWord("tn004", "minggu", "week", "noun", 1, ["time"], { note: "Capitalised, 'Minggu' also means Sunday." }),
-    makeWord("tn005", "bulan", "month / moon", "noun", 1, ["time"]),
-    makeWord("tn006", "tahun", "year", "noun", 1, ["time"]),
-    makeWord("tn007", "pagi", "morning", "noun", 1, ["time"]),
-    makeWord("tn008", "siang", "midday", "noun", 1, ["time"]),
-    makeWord("tn009", "sore", "afternoon", "noun", 1, ["time"]),
-    makeWord("tn010", "malam", "night / evening", "noun", 1, ["time"]),
-    makeWord("tn011", "kemarin", "yesterday", "noun", 1, ["time"]),
-    makeWord("tn012", "besok", "tomorrow", "noun", 1, ["time"]),
-    makeWord("tn013", "sebentar", "a moment", "noun", 1, ["time"])
-  ],
-  social_smalltalk: [
-    makeWord("socw001", "apa kabar", "how are you", "expression", 1, ["social"]),
-    makeWord("socw002", "keluarga", "family", "noun", 1, ["family"]),
-    makeWord("socw003", "anak", "child", "noun", 1, ["family"]),
-    makeWord("socw004", "istri", "wife", "noun", 2, ["family"]),
-    makeWord("socw005", "suami", "husband", "noun", 2, ["family"]),
-    makeWord("socw006", "pekerjaan", "job", "noun", 2, ["work"]),
-    makeWord("socw007", "libur", "holiday / day off", "noun/verb", 2, ["daily"]),
-    makeWord("socw008", "cuaca", "weather", "noun", 2, ["weather"]),
-    makeWord("socw009", "hujan", "rain", "noun/verb", 2, ["weather"]),
-    makeWord("socw010", "suka", "like", "verb", 1, ["social"]),
-    makeWord("socw011", "tinggal", "live / stay", "verb", 1, ["social"]),
-    makeWord("socw012", "menikah", "married", "verb", 2, ["family"]),
-    makeWord("socw013", "indah", "beautiful", "adjective", 2, ["social"]),
-    makeWord("socw014", "senang", "happy", "adjective", 1, ["social"]),
-    makeWord("socw015", "punya", "have / own", "verb", 1, ["social"])
-  ],
-  directions_locations: [
-    makeWord("dw001", "kiri", "left", "direction", 1, ["direction"]),
-    makeWord("dw002", "kanan", "right", "direction", 1, ["direction"]),
-    makeWord("dw003", "lurus", "straight", "direction", 1, ["direction"]),
-    makeWord("dw004", "belok", "turn", "verb", 1, ["direction"]),
-    makeWord("dw005", "depan", "front", "direction", 1, ["direction"]),
-    makeWord("dw006", "belakang", "back / behind", "direction", 1, ["direction"]),
-    makeWord("dw007", "sebelah", "next to / side", "direction", 2, ["direction"]),
-    makeWord("dw008", "seberang", "across / opposite", "direction", 2, ["direction"]),
-    makeWord("dw009", "pojok", "corner", "direction", 2, ["direction"]),
-    makeWord("dw010", "sini", "here", "direction", 1, ["direction"]),
-    makeWord("dw011", "sana", "there", "direction", 1, ["direction"]),
-    makeWord("dw012", "situ", "there (near you)", "direction", 2, ["direction"]),
-    makeWord("dw013", "atas", "up / above", "direction", 2, ["direction"]),
-    makeWord("dw014", "bawah", "down / below", "direction", 2, ["direction"]),
-    makeWord("dw015", "samping", "beside", "direction", 2, ["direction"]),
-    makeWord("dw016", "jalan raya", "main road", "noun", 2, ["direction"])
-  ],
-  whatsapp_messages: [
-    makeWord("waw002", "balas", "reply", "verb", 2, ["whatsapp"]),
-    makeWord("waw003", "foto", "photo", "noun", 1, ["whatsapp"]),
-    makeWord("waw005", "kabari", "update / let know", "verb", 2, ["whatsapp"]),
-    makeWord("waw006", "telepon", "phone / call", "noun/verb", 1, ["whatsapp"]),
-    makeWord("waw007", "terima", "receive", "verb", 2, ["whatsapp"]),
-    makeWord("waw008", "cek", "check", "verb", 1, ["whatsapp"])
-  ],
-  appointments_services: [
-    makeWord("appw001", "janji", "appointment / promise", "noun", 2, ["appointment"]),
-    makeWord("appw002", "jadwal", "schedule", "noun", 2, ["appointment"]),
-    makeWord("appw004", "tersedia", "available", "adjective", 3, ["appointment"]),
-    makeWord("appw005", "konfirmasi", "confirmation", "noun/verb", 3, ["appointment"]),
-    makeWord("appw006", "pijat", "massage", "noun", 1, ["appointment"]),
-    makeWord("appw007", "potong rambut", "haircut", "noun", 2, ["appointment"]),
-    makeWord("appw008", "ubah", "change", "verb", 2, ["appointment"]),
-    makeWord("appw009", "mulai", "start", "verb", 2, ["appointment"]),
-    makeWord("appw010", "terlambat", "late", "adjective", 2, ["appointment"])
-  ],
-  address_politeness: addressWords,
-  emergency_health: emergencyWords,
-  road_signs: roadSignWords,
-  public_signs: publicSignWords,
-  slang_texting: slangWords,
-  swearing: swearWords,
-  money_payments: moneyWords,
-  ride_apps: rideWords
-};
-
-/* ------------------------------------------------------------------ */
-/* Conversation chains                                                 */
-/* ------------------------------------------------------------------ */
-
-const conversations = {
-  warung_food: [
-    {
-      id: "ccFood001",
-      title: "Ordering Fried Rice",
-      level: 1,
-      turns: [
-        { speaker: "staff", idn: "Mau pesan apa?", eng: "What would you like to order?" },
-        { speaker: "user", idn: "Saya mau nasi goreng", eng: "I want fried rice" },
-        { speaker: "staff", idn: "Pedas?", eng: "Spicy?" },
-        { speaker: "user", idn: "Sedikit pedas saja", eng: "Just a little spicy" },
-        { speaker: "staff", idn: "Minum apa?", eng: "What drink?" },
-        { speaker: "user", idn: "Air putih satu", eng: "One water" }
-      ]
-    },
-    {
-      id: "ccFood002",
-      title: "Asking Recommendation",
-      level: 2,
-      turns: [
-        { speaker: "user", idn: "Yang paling enak apa?", eng: "What is the best?" },
-        { speaker: "staff", idn: "Nasi campur enak", eng: "The mixed rice is good" },
-        { speaker: "user", idn: "Oke, saya mau nasi campur", eng: "Okay, I want mixed rice" }
-      ]
-    },
-    {
-      id: "ccFood003",
-      title: "Paying at the Warung",
-      level: 1,
-      turns: [
-        { speaker: "user", idn: "Berapa semuanya?", eng: "How much is everything?" },
-        { speaker: "staff", idn: "Empat puluh lima ribu", eng: "Forty-five thousand" },
-        { speaker: "user", idn: "Bisa pakai QRIS?", eng: "Can I pay with QRIS?" },
-        { speaker: "staff", idn: "Bisa, Pak", eng: "Yes, sir" },
-        { speaker: "user", idn: "Terima kasih, enak sekali", eng: "Thank you, it was delicious" }
-      ]
-    }
-  ],
-  transport_driver: [
-    {
-      id: "ccTrans001",
-      title: "Arrange Pickup",
-      level: 2,
-      turns: [
-        { speaker: "user", idn: "Bisa jemput kami jam tujuh?", eng: "Can you pick us up at seven?" },
-        { speaker: "driver", idn: "Bisa. Lokasinya di mana?", eng: "Sure. Where is the location?" },
-        { speaker: "user", idn: "Saya kirim lokasi sekarang", eng: "I will send the location now" },
-        { speaker: "driver", idn: "Oke, sampai nanti", eng: "Okay, see you later" }
-      ]
-    },
-    {
-      id: "ccTrans002",
-      title: "Traffic Delay",
-      level: 2,
-      turns: [
-        { speaker: "driver", idn: "Maaf, jalan macet", eng: "Sorry, the traffic is bad" },
-        { speaker: "user", idn: "Tidak apa-apa, hati-hati", eng: "No problem, be careful" },
-        { speaker: "driver", idn: "Saya datang sebentar lagi", eng: "I will arrive soon" },
-        { speaker: "user", idn: "Baik, saya tunggu", eng: "Okay, I will wait" }
-      ]
-    },
-    {
-      id: "ccTrans003",
-      title: "Petrol Station",
-      level: 2,
-      turns: [
-        { speaker: "attendant", idn: "Berapa, Pak?", eng: "How much, sir?" },
-        { speaker: "user", idn: "Isi penuh", eng: "Fill it up" },
-        { speaker: "attendant", idn: "Dua puluh lima ribu", eng: "Twenty-five thousand" },
-        { speaker: "user", idn: "Ini uangnya", eng: "Here is the money" }
-      ]
-    }
-  ],
-  villa_staff: [
-    {
-      id: "ccVilla001",
-      title: "Arrange Cleaning",
-      level: 2,
-      turns: [
-        { speaker: "staff", idn: "Besok cleaning jam berapa?", eng: "What time is cleaning tomorrow?" },
-        { speaker: "user", idn: "Jam sebelas pagi ya", eng: "Eleven in the morning please" },
-        { speaker: "staff", idn: "Baik, Pak", eng: "Okay, sir" },
-        { speaker: "user", idn: "Terima kasih", eng: "Thank you" }
-      ]
-    },
-    {
-      id: "ccVilla002",
-      title: "Fix AC",
-      level: 2,
-      turns: [
-        { speaker: "user", idn: "Ada masalah, AC tidak dingin", eng: "There is a problem, the AC is not cold" },
-        { speaker: "staff", idn: "Baik, saya cek sekarang", eng: "Okay, I will check now" },
-        { speaker: "user", idn: "Tolong kabari saya", eng: "Please update me" }
-      ]
-    }
-  ],
-  shopping_bargaining: [
-    {
-      id: "ccShop001",
-      title: "Market Price",
-      level: 2,
-      turns: [
-        { speaker: "user", idn: "Ini berapa?", eng: "How much is this?" },
-        { speaker: "seller", idn: "Seratus ribu", eng: "One hundred thousand" },
-        { speaker: "user", idn: "Bisa kurang?", eng: "Can you lower the price?" },
-        { speaker: "seller", idn: "Bisa sedikit", eng: "A little" },
-        { speaker: "user", idn: "Oke, saya mau yang ini", eng: "Okay, I want this one" }
-      ]
-    },
-    {
-      id: "ccShop002",
-      title: "Saying No to a Hawker",
-      level: 1,
-      turns: [
-        { speaker: "seller", idn: "Mampir dulu, Bos! Murah!", eng: "Come in, boss! Cheap!" },
-        { speaker: "user", idn: "Tidak, terima kasih", eng: "No, thank you" },
-        { speaker: "seller", idn: "Lihat-lihat saja", eng: "Just have a look" },
-        { speaker: "user", idn: "Nanti saya kembali", eng: "I will come back later" }
-      ]
-    }
-  ],
-  problems_help: [
-    {
-      id: "ccProb001",
-      title: "Ask for Help",
-      level: 2,
-      turns: [
-        { speaker: "user", idn: "Tolong bantu sekarang", eng: "Please help now" },
-        { speaker: "staff", idn: "Ada masalah apa?", eng: "What is the problem?" },
-        { speaker: "user", idn: "Air bocor", eng: "Water is leaking" },
-        { speaker: "staff", idn: "Saya datang cepat", eng: "I will come quickly" }
-      ]
-    }
-  ],
-  social_smalltalk: [
-    {
-      id: "ccSoc001",
-      title: "Friendly Small Talk",
-      level: 2,
-      turns: [
-        { speaker: "local", idn: "Apa kabar?", eng: "How are you?" },
-        { speaker: "user", idn: "Baik, terima kasih", eng: "Good, thank you" },
-        { speaker: "local", idn: "Sudah lama tinggal di Bali?", eng: "Have you lived in Bali long?" },
-        { speaker: "user", idn: "Belum lama", eng: "Not long yet" }
-      ]
-    },
-    {
-      id: "ccSoc002",
-      title: "Family Chat",
-      level: 3,
-      turns: [
-        { speaker: "local", idn: "Anak kamu berapa?", eng: "How many children do you have?" },
-        { speaker: "user", idn: "Saya punya dua anak", eng: "I have two children" },
-        { speaker: "local", idn: "Keluarga kamu di Bali?", eng: "Is your family in Bali?" },
-        { speaker: "user", idn: "Ya, kami tinggal di Sanur", eng: "Yes, we live in Sanur" }
-      ]
-    },
-    {
-      id: "ccSoc003",
-      title: "Where Are You Going?",
-      level: 1,
-      turns: [
-        { speaker: "local", idn: "Mau ke mana?", eng: "Where are you going?" },
-        { speaker: "user", idn: "Jalan-jalan saja", eng: "Just wandering around" },
-        { speaker: "local", idn: "Hati-hati di jalan", eng: "Take care on the road" },
-        { speaker: "user", idn: "Terima kasih, Pak", eng: "Thank you, sir" }
-      ]
-    }
-  ],
-  whatsapp_messages: [
-    {
-      id: "ccWa001",
-      title: "WhatsApp Update",
-      level: 2,
-      turns: [
-        { speaker: "staff", idn: "Sudah selesai, Pak", eng: "It is finished, sir" },
-        { speaker: "user", idn: "Tolong kirim foto", eng: "Please send a photo" },
-        { speaker: "staff", idn: "Baik, saya kirim sekarang", eng: "Okay, I will send it now" },
-        { speaker: "user", idn: "Terima kasih banyak", eng: "Thank you very much" }
-      ]
-    }
-  ],
-  appointments_services: [
-    {
-      id: "ccApp001",
-      title: "Make Appointment",
-      level: 3,
-      turns: [
-        { speaker: "user", idn: "Bisa buat janji besok?", eng: "Can I make an appointment tomorrow?" },
-        { speaker: "staff", idn: "Jam berapa?", eng: "What time?" },
-        { speaker: "user", idn: "Jam sepuluh pagi", eng: "Ten in the morning" }
-      ]
-    },
-    {
-      id: "ccApp002",
-      title: "Booking a Massage",
-      level: 2,
-      turns: [
-        { speaker: "staff", idn: "Selamat datang. Mau pijat?", eng: "Welcome. Would you like a massage?" },
-        { speaker: "user", idn: "Saya mau pijat satu jam", eng: "I want a one-hour massage" },
-        { speaker: "staff", idn: "Bisa sekarang. Silakan masuk", eng: "We can do it now. Please come in" },
-        { speaker: "user", idn: "Terima kasih", eng: "Thank you" }
-      ]
-    }
-  ],
-  address_politeness: [
-    {
-      id: "ccAdr001",
-      title: "Arriving at a Shop",
-      level: 1,
-      turns: [
-        { speaker: "staff", idn: "Selamat pagi, Pak", eng: "Good morning, sir" },
-        { speaker: "user", idn: "Selamat pagi, Mbak", eng: "Good morning (to a young woman)" },
-        { speaker: "staff", idn: "Silakan masuk", eng: "Please come in" },
-        { speaker: "user", idn: "Terima kasih", eng: "Thank you" }
-      ]
-    }
-  ],
-  emergency_health: [
-    {
-      id: "ccEm001",
-      title: "At the Pharmacy",
-      level: 2,
-      turns: [
-        { speaker: "pharmacist", idn: "Ada yang bisa dibantu?", eng: "Can I help you?" },
-        { speaker: "user", idn: "Saya sakit perut", eng: "I have a stomach ache" },
-        { speaker: "pharmacist", idn: "Sudah berapa lama?", eng: "For how long?" },
-        { speaker: "user", idn: "Sejak kemarin", eng: "Since yesterday" },
-        { speaker: "pharmacist", idn: "Minum obat ini tiga kali sehari", eng: "Take this medicine three times a day" },
-        { speaker: "user", idn: "Baik, terima kasih", eng: "Okay, thank you" }
-      ]
-    },
-    {
-      id: "ccEm002",
-      title: "Scooter Accident",
-      level: 2,
-      turns: [
-        { speaker: "local", idn: "Pak, tidak apa-apa?", eng: "Sir, are you okay?" },
-        { speaker: "user", idn: "Kaki saya sakit", eng: "My leg hurts" },
-        { speaker: "local", idn: "Saya panggil ambulans?", eng: "Shall I call an ambulance?" },
-        { speaker: "user", idn: "Ya, tolong", eng: "Yes, please" }
-      ]
-    }
-  ],
-  money_payments: [
-    {
-      id: "ccMon001",
-      title: "No Small Change",
-      level: 2,
-      turns: [
-        { speaker: "seller", idn: "Lima belas ribu", eng: "Fifteen thousand" },
-        { speaker: "user", idn: "Ada kembalian?", eng: "Do you have change?" },
-        { speaker: "seller", idn: "Tidak ada uang kecil", eng: "I don't have small change" },
-        { speaker: "user", idn: "Bisa pakai QRIS?", eng: "Can I pay with QRIS?" }
-      ]
-    }
-  ],
-  ride_apps: [
-    {
-      id: "ccRide001",
-      title: "Gojek Pickup",
-      level: 2,
-      turns: [
-        { speaker: "driver", idn: "Posisi di mana, Pak?", eng: "Where are you, sir?" },
-        { speaker: "user", idn: "Saya tunggu di depan", eng: "I will wait out the front" },
-        { speaker: "driver", idn: "Atas nama siapa?", eng: "What name is it under?" },
-        { speaker: "user", idn: "Atas nama Tony", eng: "Under the name Tony" },
-        { speaker: "driver", idn: "Oke, saya sudah dekat", eng: "Okay, I am close" },
-        { speaker: "user", idn: "Saya pakai baju merah", eng: "I am wearing a red shirt" }
-      ]
-    },
-    {
-      id: "ccRide002",
-      title: "Narrow Lane",
-      level: 2,
-      turns: [
-        { speaker: "driver", idn: "Mobilnya tidak bisa masuk gang", eng: "The car can't get into the lane" },
-        { speaker: "user", idn: "Saya tunggu di depan", eng: "I will wait out the front" },
-        { speaker: "driver", idn: "Oke, terima kasih", eng: "Okay, thank you" }
-      ]
-    }
-  ],
-  slang_texting: [
-    {
-      id: "ccSlang001",
-      title: "Casual Chat with a Friend",
-      level: 2,
-      turns: [
-        { speaker: "friend", idn: "Lagi di mana?", eng: "Where are you right now?" },
-        { speaker: "user", idn: "Lagi otw", eng: "I'm on my way" },
-        { speaker: "friend", idn: "Oke, santai aja", eng: "Okay, no rush" },
-        { speaker: "user", idn: "Makasih ya", eng: "Thanks" }
-      ]
-    }
-  ],
-  swearing: [
-    {
-      id: "ccSwear001",
-      title: "Calming a Traffic Argument",
-      level: 2,
-      turns: [
-        { speaker: "rider", idn: "Woi, kurang ajar!", eng: "Hey, how rude!" },
-        { speaker: "user", idn: "Maaf, saya tidak sengaja", eng: "Sorry, I didn't mean to" },
-        { speaker: "rider", idn: "Hati-hati dong!", eng: "Be careful, come on!" },
-        { speaker: "user", idn: "Saya minta maaf", eng: "I apologise" }
-      ]
-    }
-  ]
-};
-
-/* ------------------------------------------------------------------ */
-/* Topics                                                              */
-/* ------------------------------------------------------------------ */
-
-const topic = (id, label, priority, description, phrases, extra = {}) => ({
-  id,
-  label,
-  priority,
-  description,
-  coreWords: topicCoreWords[id] || [],
-  phrases,
-  conversationChains: conversations[id] || [],
-  ...extra
-});
-
-const topics = [
-  topic("core_basics", "Core Basics", 1, "Pronouns, glue words, question words, common verbs, and survival patterns.", [
-    ...coreBasicsPhrases,
-    ...buildPatternPhrases("coreCan", "Bisa ___?", "Can you ___?", verbs.slice(0, 12), 1, ["core", "pattern:bisa"], "base"),
-    ...buildPatternPhrases("coreWant", "Saya mau ___", "I want to ___", verbs.slice(0, 12), 1, ["core", "pattern:saya_mau"], "base"),
-    ...buildPatternPhrases("coreAlready", "Saya sudah ___", "I have already ___", verbs.slice(0, 10), 2, ["core", "pattern:sudah"], "past"),
-    ...buildPatternPhrases("coreNotYet", "Saya belum ___", "I have not ___ yet", verbs.slice(0, 10), 2, ["core", "pattern:belum"], "past"),
-    ...buildPatternPhrases("coreNeed", "Saya perlu ___", "I need ___", needs, 2, ["core", "pattern:perlu"])
-  ]),
-  topic("address_politeness", "Greetings & Politeness", 2, "Pak, Bu, Mas, Mbak — greetings and polite requests.", addressPhrases),
-  topic("emergency_health", "Emergency & Health", 3, "Police, hospitals, symptoms, bites, theft, and getting help fast.", emergencyPhrases),
-  topic("warung_food", "Warung & Food", 4, "Ordering food, drinks, spice level, preferences, bills, and recommendations.", warungPhrases),
-  topic("money_payments", "Money & Payments", 5, "Cash, change, QRIS, receipts, big rupiah numbers, and price shorthand.", moneyPhrases),
-  topic("transport_driver", "Transport & Scooters", 6, "Drivers, pickups, traffic, petrol, parking, and scooter rental.", [...transportPhrases, ...roadPhrases]),
-  topic("ride_apps", "Gojek & Grab", 7, "Pickup points, driver messages, narrow lanes, and ratings.", ridePhrases),
-  topic("road_signs", "Road Signs", 8, "Signs you'll see riding around Bali — warnings, bans, and ceremony closures.", [], { recogniseOnly: true }),
-  topic("villa_staff", "Villa & Staff", 9, "Housekeeping, guest arrivals, maintenance, AC, cleaning, and WhatsApp instructions.", villaPhrases),
-  topic("shopping_bargaining", "Shopping & Bargaining", 10, "Prices, bargaining, choosing items, polite refusal, colours, and sizes.", shoppingPhrases),
-  topic("problems_help", "Problems & Repairs", 11, "Broken things, leaks, power cuts, missing items, and calling a tradesman.", problemPhrases),
-  topic("time_numbers", "Time & Numbers", 12, "Numbers, telling time, days, delays, and scheduling.", timeNumberPhrases),
-  topic("social_smalltalk", "Social & Small Talk", 13, "Friendly local conversations, family, work, weather, and daily life.", socialPhrases),
-  topic("directions_locations", "Directions & Locations", 14, "Left, right, across, the corner, lanes, and finding places.", directionsPhrases),
-  topic("public_signs", "Public Signs", 15, "Doors, toilets, shops, beaches, temples, and property signs.", [], { recogniseOnly: true }),
-  topic("whatsapp_messages", "WhatsApp Messages", 16, "Short, natural messages for staff, drivers, services, and daily coordination.", whatsappPhrases),
-  topic("slang_texting", "Slang & Texting", 17, "How people actually talk and text — gak, udah, banget, otw, gpp.", slangPhrases),
-  topic("appointments_services", "Appointments & Services", 18, "Booking, massages, haircuts, rescheduling, and confirming.", appointmentPhrases),
-  topic("swearing", "Swearing & Insults", 19, "Recognise rude words so you know when a situation is turning — plus how to calm it down.", swearPhrases, { recogniseOnly: true, optional: true })
-];
-
-
-/* ------------------------------------------------------------------ */
-/* Daily real-world missions (one shown per day)                       */
-/* ------------------------------------------------------------------ */
-
-const missions = [
-  { id: "m01", title: "Order your coffee in Bahasa", idn: "Saya mau kopi susu satu", eng: "I'd like one coffee with milk", tip: "Add 'ya' at the end to sound friendly: '…satu, ya.'" },
-  { id: "m02", title: "Greet a shopkeeper first", idn: "Selamat pagi, Bu", eng: "Good morning, ma'am", tip: "Switch to 'siang' after about 11am and 'sore' after 3pm." },
-  { id: "m03", title: "Ask a price at a shop or market", idn: "Ini berapa?", eng: "How much is this?", tip: "Point at the item as you ask." },
-  { id: "m04", title: "Thank someone politely", idn: "Terima kasih banyak, Bu", eng: "Thank you very much, ma'am", tip: "Use 'Pak' for a man, 'Mas' or 'Mbak' for someone younger." },
-  { id: "m05", title: "Ask your driver how long it will take", idn: "Berapa lama ke sana?", eng: "How long to get there?", tip: "Listen for 'menit' (minutes) and 'jam' (hours) in the reply." },
-  { id: "m06", title: "Ask for the bill in Bahasa", idn: "Minta bon, ya", eng: "The bill, please", tip: "A small hand-signal of writing helps too." },
-  { id: "m07", title: "Order something not too spicy", idn: "Jangan terlalu pedas, ya", eng: "Not too spicy, please", tip: "'Tidak pedas' if you want no chilli at all." },
-  { id: "m08", title: "Ask someone how they are", idn: "Apa kabar?", eng: "How are you?", tip: "Expect 'Baik' (good) — then ask back: 'Kamu?'" },
-  { id: "m09", title: "Pay with QRIS and ask first", idn: "Bisa pakai QRIS?", eng: "Can I pay with QRIS?", tip: "Most warungs have a QRIS sign by the till." },
-  { id: "m10", title: "Send one WhatsApp message in Bahasa", idn: "Terima kasih banyak, ya", eng: "Thank you very much", tip: "Staff and drivers love it when you try." },
-  { id: "m11", title: "Ask where the toilet is", idn: "Permisi, toilet di mana?", eng: "Excuse me, where is the toilet?", tip: "You may hear 'di belakang' (at the back)." },
-  { id: "m12", title: "Politely decline a hawker", idn: "Tidak, terima kasih", eng: "No, thank you", tip: "Smile and keep walking — no need to explain." },
-  { id: "m13", title: "Tell your Gojek driver where you are", idn: "Saya tunggu di depan", eng: "I'll wait out the front", tip: "Add what you're wearing: 'Saya pakai baju biru.'" },
-  { id: "m14", title: "Ask a friend or staff member if they've eaten", idn: "Sudah makan?", eng: "Have you eaten yet?", tip: "It's a friendly greeting, not an invitation." },
-  { id: "m15", title: "Ask someone to slow down", idn: "Pelan-pelan, ya", eng: "Slowly, please", tip: "Perfect when someone answers you in rapid Bahasa." },
-  { id: "m16", title: "Ask what a word means", idn: "Apa artinya?", eng: "What does it mean?", tip: "Save the answer to My words afterwards." },
-  { id: "m17", title: "Fill up your scooter in Bahasa", idn: "Isi penuh, ya", eng: "Fill it up, please", tip: "Or give an amount: 'Dua puluh ribu.'" },
-  { id: "m18", title: "Ask for takeaway", idn: "Bungkus, ya", eng: "Takeaway, please", tip: "'Makan di sini' if you're eating in." },
-  { id: "m19", title: "Say goodbye until tomorrow", idn: "Sampai besok", eng: "See you tomorrow", tip: "Add a name or 'Pak/Bu' to make it warmer." },
-  { id: "m20", title: "Ask if they have change", idn: "Ada kembalian?", eng: "Do you have change?", tip: "Big notes are often a problem at small warungs." },
-  { id: "m21", title: "Learn one new word from a local", idn: "Bahasa Indonesianya apa?", eng: "What is it in Indonesian?", tip: "Point at something and ask — then add it to My words." }
-];
-
-export const baliBahasaDataset = {
-  meta: {
-    name: "Bali Bahasa Conversation Dataset",
-    version: DATASET_VERSION,
-    designGoal: "Fast, practical Indonesian for daily Bali life",
-    contentStyle: "Conversation-first, pattern-heavy, Bali-context focused",
-    spelling: "Australian English",
-    estimatedItems: topics.reduce((sum, t) => sum + t.phrases.length + t.coreWords.length + (t.conversationChains || []).length, 0),
-    levels: ["first_steps", "daily_basics", "real_conversations", "villa_driver_confidence", "local_flow", "confident_speaker"]
-  },
-  topics,
-  missions,
-  wordBuilding,
-  commonWordOrder,
-  dialogues,
-  recommendedConversationTopics: [
-    { id: "ct001", label: "Introducing yourself", priority: 1, neededFor: "first conversations" },
-    { id: "ct002", label: "Greetings and polite address", priority: 2, neededFor: "every interaction" },
-    { id: "ct003", label: "Emergencies and health", priority: 3, neededFor: "real-world safety" },
-    { id: "ct004", label: "Ordering food and drinks", priority: 4, neededFor: "daily life" },
-    { id: "ct005", label: "Money and paying", priority: 5, neededFor: "daily life" },
-    { id: "ct006", label: "Drivers, scooters, and ride apps", priority: 6, neededFor: "transport in Bali" },
-    { id: "ct007", label: "Villa staff instructions", priority: 7, neededFor: "Tony's villa operations" },
-    { id: "ct008", label: "Asking prices and bargaining", priority: 8, neededFor: "markets and shopping" },
-    { id: "ct009", label: "Small talk and slang", priority: 9, neededFor: "relationship building" },
-    { id: "ct010", label: "Reading signs", priority: 10, neededFor: "moving around Bali" }
-  ],
-  drillGenerationRules: {
-    translate: "Show English, learner types Bahasa Indonesia. Skipped for recogniseOnly items.",
-    multipleChoice: "Same-topic distractors first, then other-topic. Never two options that would both be correct.",
-    listening: "Play the Indonesian phrase with the text hidden; learner chooses the English meaning.",
-    builder: "Break Indonesian phrase into word tiles and rebuild the sentence.",
-    conversation: "Show previous speaker turn (or the situation, for openers) and ask for the best reply.",
-    signs: "Items with display='sign' render as a sign; learner chooses or types the meaning.",
-    patternTraining: "Prioritise reusable patterns: Saya mau, Bisa, Tolong, Di mana, Sudah/belum, Berapa."
-  }
-};
-
-export default baliBahasaDataset;
+  return (
+    <div style={{ ...(focus ? styles.focusPage : styles.page), background: themeBg }}>
+      {user.streakNotice && tab === "learn" ? (
+        <div role="status" style={{ position: "fixed", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 40, width: "min(92vw, 520px)", borderRadius: 16, padding: "10px 14px", background: user.streakNotice.ok ? "rgba(6,78,59,.96)" : "rgba(127,29,29,.96)", boxShadow: "0 10px 30px rgba(0,0,0,.4)", display: "flex", gap: 10, alignItems: "center" }}>
+          <div style={{ flex: 1, fontSize: 14 }}><strong>{user.streakNotice.text}</strong> <span style={{ color: "#d6deea" }}>{user.streakNotice.explanation}</span></div>
+          <button style={{ ...styles.button, minHeight: 30, padding: "0 10px" }} onClick={() => updateUser({ streakNotice: null })} aria-label="Dismiss">✕</button>
+        </div>
+      ) : null}
+      <div style={styles.wrap}>
+        {screen}
+        {!focus ? footer : null}
+      </div>
+      {!focus ? renderBottomNav() : null}
+    </div>
+  );
+}
