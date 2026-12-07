@@ -14,7 +14,7 @@
 //
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path).
 
-export const DATASET_VERSION = "3.2.0";
+export const DATASET_VERSION = "3.4.1";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -217,6 +217,374 @@ const needs = [
   { idn: "obat", eng: "medicine" },
   { idn: "handuk", eng: "a towel" },
   { idn: "charger", eng: "a charger" }
+];
+
+// Very common everyday words that were missing. [idn, eng, type, note, sense]
+// sense: set when another word has the same spelling (tahu = tofu, tahu = know) so both are kept.
+const commonWords = [
+  ["dengan", "with", "preposition"],
+  ["untuk", "for", "preposition"],
+  ["harus", "must / have to", "verb helper"],
+  ["boleh", "may / allowed", "verb helper", "Boleh? on its own = Is that OK? / May I?"],
+  ["jangan", "don't", "verb helper", "Jangan + verb: Jangan pedas = not spicy, please."],
+  ["masih", "still", "adverb"],
+  ["baru", "new / just (recently)", "adjective"],
+  ["banyak", "a lot / many", "quantity"],
+  ["sedikit", "a little / a few", "quantity"],
+  ["sangat", "very", "adverb", "In casual talk people say 'banget' after the word: enak banget."],
+  ["paling", "most", "adverb", "paling enak = the tastiest"],
+  ["semua", "all / everyone", "quantity"],
+  ["hanya", "only", "adverb"],
+  ["saja", "just", "adverb", "Often shortened to 'aja' in speech."],
+  ["lagi", "again / more", "adverb", "Also means 'currently' in casual speech: lagi makan = eating right now."],
+  ["bukan", "not (with nouns)", "core", "tidak for verbs and adjectives, bukan for nouns: bukan saya = not me."],
+  ["sama", "same", "adjective", "Also 'with' in casual speech: sama teman = with a friend."],
+  ["jadi", "so / become", "connector"],
+  ["seperti", "like / as", "preposition"],
+  ["begitu", "like that", "adverb", "Often 'gitu' in casual speech."],
+  ["sering", "often", "adverb"],
+  ["waktu", "time / when", "noun"],
+  ["dulu", "first (before something else)", "adverb", "Makan dulu = eat first. Also means 'in the past'."],
+  ["tadi", "earlier today", "time"],
+  ["mana", "which", "question", "di mana = where, yang mana = which one"],
+  ["sendiri", "alone / by yourself", "adverb"],
+  ["pulang", "go home", "verb"],
+  ["bilang", "say / tell", "verb"],
+  ["tanya", "ask", "verb"],
+  ["kasih", "give", "verb", "Kasih tahu = let someone know. Terima kasih = thank you (literally 'receive giving')."],
+  ["rumah", "house / home", "noun"],
+  ["nama", "name", "noun"],
+  ["air", "water", "noun"],
+  ["tahu", "know", "verb", "Same spelling as tahu (tofu) — context tells you which. Saya tidak tahu = I don't know.", "know"]
+];
+
+// Most useful everyday words first: how often they're spoken, nudged so the survival words
+// you need on day one in Bali (thank you, please, sorry, eat, drink) come at the very start.
+// Levels teach these before topic vocabulary. Words not listed keep their topic order.
+// "word#sense" picks one meaning of a word spelled the same as another (tahu#know vs tahu = tofu).
+export const commonWordOrder = [
+  // Level 1
+  "saya", "kamu", "ya", "tidak", "terima kasih", "tolong", "maaf", "ini", "itu", "ada", "apa", "mau", "bisa", "berapa",
+  "di", "ke", "dari", "makan", "minum", "baik",
+  // Level 2
+  "sudah", "belum", "tahu#know", "yang", "dan", "tapi", "dia", "kita", "dengan", "untuk", "juga", "lagi", "saja", "kalau", "sama",
+  "banyak", "sekarang", "nanti", "besok", "enak", "mahal",
+  // Level 3
+  "siapa", "kapan", "kenapa", "harus", "boleh", "jangan", "tadi", "masih", "baru", "semua", "sangat", "bukan", "jadi",
+  "karena", "pergi", "datang", "pulang", "bilang", "tanya", "kasih",
+  // Level 4
+  "beli", "bayar", "tunggu", "lihat", "cari", "pakai", "ambil", "mereka", "orang", "rumah", "air", "uang", "hari", "sini",
+  "sana", "murah", "besar", "kecil",
+  // Level 5
+  "dekat", "jauh", "lama", "sedikit", "lebih", "paling", "terlalu", "hanya", "seperti", "begitu", "sering", "waktu",
+  "dulu", "sendiri", "nama", "atau",
+  // Level 6
+  "akan", "sedang", "mungkin", "bagaimana", "perlu", "aku", "kami", "Anda", "teman", "kerja", "tidur", "suka", "coba",
+  "jalan", "pagi", "malam", "jam", "kemarin", "cepat"
+];
+
+// Word building: a few prefixes and suffixes turn one root into many words.
+// examples: [root, root meaning, new word, new word meaning]
+export const wordBuilding = [
+  {
+    id: "ber", affix: "ber-", level: 2,
+    meaning: "doing something, or having something — mostly verbs with no object",
+    tip: "ber + jalan = berjalan (to walk). In a few words it's just be-: bekerja (to work).",
+    examples: [
+      ["jalan", "walk / road", "berjalan", "to walk"],
+      ["main", "play", "bermain", "to play"],
+      ["bicara", "talk", "berbicara", "to speak"],
+      ["henti", "stop", "berhenti", "to stop"],
+      ["tanya", "ask", "bertanya", "to ask a question"],
+      ["istirahat", "rest", "beristirahat", "to take a rest"],
+      ["kerja", "work", "bekerja", "to work"],
+      ["dua", "two", "berdua", "the two of us / as a pair"]
+    ]
+  },
+  {
+    id: "nya", affix: "-nya", level: 2,
+    meaning: "his / her / its — and very often just 'the'",
+    tip: "Harganya berapa? = How much is it (the price)? You'll hear -nya everywhere.",
+    examples: [
+      ["nama", "name", "namanya", "his / her name"],
+      ["harga", "price", "harganya", "the price (of it)"],
+      ["kunci", "key", "kuncinya", "the key"],
+      ["kamar", "room", "kamarnya", "the room"],
+      ["rumah", "house", "rumahnya", "his / her house"],
+      ["mobil", "car", "mobilnya", "the car"],
+      ["sopir", "driver", "sopirnya", "the driver"]
+    ]
+  },
+  {
+    id: "di", affix: "di-", level: 3,
+    meaning: "is done (passive) — the thing it happened to comes first",
+    tip: "You'll see it on signs: Dijual (for sale), Dilarang (forbidden), Ditutup (closed). Written joined to the verb — unlike 'di' meaning 'at'.",
+    examples: [
+      ["jual", "sell", "dijual", "for sale / is sold"],
+      ["tutup", "close", "ditutup", "is closed"],
+      ["buka", "open", "dibuka", "is opened"],
+      ["cuci", "wash", "dicuci", "is washed"],
+      ["bayar", "pay", "dibayar", "is paid"],
+      ["makan", "eat", "dimakan", "is eaten"],
+      ["larang", "forbid", "dilarang", "is forbidden"],
+      ["ambil", "take", "diambil", "is taken / picked up"]
+    ]
+  },
+  {
+    id: "an", affix: "-an", level: 3,
+    meaning: "turns an action into a thing",
+    tip: "makan (eat) → makanan (food), minum (drink) → minuman (a drink).",
+    examples: [
+      ["makan", "eat", "makanan", "food"],
+      ["minum", "drink", "minuman", "a drink / drinks"],
+      ["main", "play", "mainan", "toy"],
+      ["pakai", "wear", "pakaian", "clothes"],
+      ["tulis", "write", "tulisan", "writing"],
+      ["bayar", "pay", "bayaran", "payment / wages"],
+      ["manis", "sweet", "manisan", "sweets / candied fruit"]
+    ]
+  },
+  {
+    id: "kan", affix: "-kan", level: 4,
+    meaning: "make it happen, or do it to something — perfect for instructions",
+    tip: "Tolong matikan AC = Please turn off the AC. Tolong bersihkan kamar = Please clean the room.",
+    examples: [
+      ["bersih", "clean", "bersihkan", "clean it"],
+      ["mati", "off / dead", "matikan", "turn it off"],
+      ["nyala", "on / lit", "nyalakan", "turn it on"],
+      ["siap", "ready", "siapkan", "get it ready"],
+      ["panas", "hot", "panaskan", "heat it up"],
+      ["tunjuk", "point", "tunjukkan", "show it"],
+      ["pesan", "order", "pesankan", "order it for someone"]
+    ]
+  },
+  {
+    id: "meN", affix: "me-", level: 4,
+    meaning: "the active 'doing' form — common in writing and polite speech",
+    tip: "The start changes: b→mem (membeli), p drops→mem (memakai), t drops→men (menulis), c→men (mencari), k drops→meng (mengirim), a vowel→meng (mengambil), s drops→meny (menyapu), l/m/n/r→me (melihat). In casual talk people often drop it: 'Saya beli'.",
+    examples: [
+      ["beli", "buy", "membeli", "to buy"],
+      ["pakai", "use / wear", "memakai", "to use / wear"],
+      ["tulis", "write", "menulis", "to write"],
+      ["cari", "look for", "mencari", "to look for"],
+      ["kirim", "send", "mengirim", "to send"],
+      ["ambil", "take", "mengambil", "to take"],
+      ["sapu", "sweep", "menyapu", "to sweep"],
+      ["lihat", "see", "melihat", "to see"],
+      ["masak", "cook", "memasak", "to cook"],
+      ["baca", "read", "membaca", "to read"]
+    ]
+  },
+  {
+    id: "peN", affix: "pe-", level: 5,
+    meaning: "the person (or thing) that does it — like '-er' in English",
+    tip: "Same sound changes as me-: jual → penjual (seller), beli → pembeli (buyer).",
+    examples: [
+      ["jual", "sell", "penjual", "seller"],
+      ["beli", "buy", "pembeli", "buyer"],
+      ["tulis", "write", "penulis", "writer"],
+      ["main", "play", "pemain", "player"],
+      ["jaga", "guard", "penjaga", "guard / attendant"],
+      ["curi", "steal", "pencuri", "thief"],
+      ["bersih", "clean", "pembersih", "cleaner (product)"]
+    ]
+  },
+  {
+    id: "ter", affix: "ter-", level: 5,
+    meaning: "the most… — or something that happened by itself or by accident",
+    tip: "ATM terdekat = the nearest ATM. Pintunya terkunci = the door is locked.",
+    examples: [
+      ["besar", "big", "terbesar", "biggest"],
+      ["murah", "cheap", "termurah", "cheapest"],
+      ["enak", "tasty", "terenak", "tastiest"],
+      ["dekat", "near", "terdekat", "nearest"],
+      ["kunci", "lock", "terkunci", "locked"],
+      ["lambat", "slow", "terlambat", "late"],
+      ["jatuh", "fall", "terjatuh", "fell (by accident)"]
+    ]
+  },
+  {
+    id: "keAn", affix: "ke-…-an", level: 6,
+    meaning: "turns a word into an idea (health, safety) — or 'hit by' something",
+    tip: "Kehujanan = got caught in the rain. Kepanasan = suffering from the heat.",
+    examples: [
+      ["sehat", "healthy", "kesehatan", "health"],
+      ["bersih", "clean", "kebersihan", "cleanliness"],
+      ["aman", "safe", "keamanan", "security"],
+      ["cantik", "beautiful", "kecantikan", "beauty"],
+      ["hujan", "rain", "kehujanan", "caught in the rain"],
+      ["panas", "hot", "kepanasan", "suffering from the heat"],
+      ["dingin", "cold", "kedinginan", "feeling cold"]
+    ]
+  }
+];
+
+// Short dialogues played at normal speed — listen to the whole exchange, then answer.
+// lines: [speaker, Indonesian, English]; questions: [question, answer, [wrong answers]]
+export const dialogues = [
+  {
+    id: "dlg01", title: "Lunch at the warung", level: 1, topicId: "warung_food",
+    lines: [
+      ["Ibu", "Selamat siang. Mau makan apa?", "Good afternoon. What would you like to eat?"],
+      ["Tony", "Nasi goreng satu, ya. Tidak pedas.", "One fried rice, please. Not spicy."],
+      ["Ibu", "Minumnya apa?", "And to drink?"],
+      ["Tony", "Es teh manis satu.", "One sweet iced tea."],
+      ["Ibu", "Baik. Tunggu sebentar, ya.", "OK. Just a moment."]
+    ],
+    questions: [
+      ["What does Tony order to eat?", "Fried rice, not spicy", ["Fried noodles, spicy", "Chicken satay", "Fried rice, extra spicy"]],
+      ["What does he order to drink?", "Sweet iced tea", ["Coffee with milk", "Water", "Iced orange juice"]]
+    ]
+  },
+  {
+    id: "dlg02", title: "Morning, neighbour", level: 1, topicId: "address_politeness",
+    lines: [
+      ["Pak Budi", "Selamat pagi, Mas. Apa kabar?", "Good morning. How are you?"],
+      ["Tony", "Baik, Pak. Bapak bagaimana?", "Good, thanks. And you, sir?"],
+      ["Pak Budi", "Baik juga. Mau ke mana?", "Good too. Where are you off to?"],
+      ["Tony", "Ke pantai, Pak. Sampai nanti!", "To the beach. See you later!"]
+    ],
+    questions: [
+      ["How is Pak Budi?", "He's well too", ["He's sick", "He's tired", "He's very busy"]],
+      ["Where is Tony going?", "To the beach", ["To the market", "Home", "To work"]]
+    ]
+  },
+  {
+    id: "dlg03", title: "Paying up", level: 2, topicId: "money_payments",
+    lines: [
+      ["Tony", "Semuanya berapa, Bu?", "How much is everything?"],
+      ["Ibu", "Lima puluh ribu.", "Fifty thousand."],
+      ["Tony", "Bisa pakai QRIS?", "Can I pay with QRIS?"],
+      ["Ibu", "Bisa. Tunai juga boleh.", "Yes. Cash is fine too."],
+      ["Tony", "Pakai QRIS saja. Terima kasih.", "I'll just use QRIS. Thank you."]
+    ],
+    questions: [
+      ["How much is it?", "50,000 rupiah", ["15,000 rupiah", "500,000 rupiah", "5,000 rupiah"]],
+      ["How does Tony pay?", "With QRIS", ["In cash", "By card", "He doesn't pay yet"]]
+    ]
+  },
+  {
+    id: "dlg04", title: "Finding an ATM", level: 2, topicId: "directions_locations",
+    lines: [
+      ["Tony", "Permisi, Pak. ATM di mana?", "Excuse me. Where's an ATM?"],
+      ["Bapak", "Lurus saja, lalu belok kiri. Di sebelah apotek.", "Go straight, then turn left. It's next to the pharmacy."],
+      ["Tony", "Jauh, Pak?", "Is it far?"],
+      ["Bapak", "Tidak, dekat. Lima menit jalan kaki.", "No, it's close. Five minutes on foot."]
+    ],
+    questions: [
+      ["Where is the ATM?", "Straight, then left, next to the pharmacy", ["Straight, then right, next to the bank", "Behind the market", "Across from the hotel"]],
+      ["How far is it?", "Five minutes on foot", ["Fifteen minutes by car", "Very far", "Right here"]]
+    ]
+  },
+  {
+    id: "dlg05", title: "At the pharmacy", level: 2, topicId: "emergency_health",
+    lines: [
+      ["Apoteker", "Ada yang bisa dibantu?", "Can I help you?"],
+      ["Tony", "Perut saya sakit dan saya diare.", "My stomach hurts and I have diarrhoea."],
+      ["Apoteker", "Sudah berapa hari?", "For how many days?"],
+      ["Tony", "Dari kemarin.", "Since yesterday."],
+      ["Apoteker", "Ini obatnya. Minum tiga kali sehari, setelah makan.", "Here's the medicine. Take it three times a day, after meals."]
+    ],
+    questions: [
+      ["What's the problem?", "Stomach ache and diarrhoea", ["Headache and fever", "A bad cough", "A mosquito bite"]],
+      ["How should the medicine be taken?", "Three times a day, after meals", ["Once a day, before bed", "Twice a day, before meals", "Every hour"]]
+    ]
+  },
+  {
+    id: "dlg06", title: "Where's my Gojek?", level: 3, topicId: "ride_apps",
+    lines: [
+      ["Driver", "Halo, Pak. Saya sudah di depan Indomaret.", "Hello. I'm already in front of Indomaret."],
+      ["Tony", "Oh, saya di seberang jalan. Pakai baju biru.", "Oh, I'm across the road. Wearing a blue shirt."],
+      ["Driver", "Oke, saya putar balik, ya. Dua menit.", "OK, I'll turn around. Two minutes."],
+      ["Tony", "Siap, saya tunggu.", "Sure, I'll wait."]
+    ],
+    questions: [
+      ["Where is the driver?", "In front of Indomaret", ["Across the road", "At the airport", "Behind the villa"]],
+      ["What will the driver do?", "Turn around and arrive in two minutes", ["Cancel the trip", "Wait at Indomaret", "Call back in ten minutes"]]
+    ]
+  },
+  {
+    id: "dlg07", title: "Where are you from?", level: 3, topicId: "social_smalltalk",
+    lines: [
+      ["Andi", "Mas dari mana?", "Where are you from?"],
+      ["Tony", "Saya dari Australia, dari Perth.", "I'm from Australia, from Perth."],
+      ["Andi", "Sudah lama di Bali?", "Have you been in Bali long?"],
+      ["Tony", "Baru tiga bulan. Saya tinggal di Canggu.", "Only three months. I live in Canggu."],
+      ["Andi", "Wah, bahasa Indonesianya bagus!", "Wow, your Indonesian is good!"]
+    ],
+    questions: [
+      ["How long has Tony been in Bali?", "Three months", ["Three years", "Three weeks", "Thirteen months"]],
+      ["Where does he live?", "Canggu", ["Perth", "Ubud", "Seminyak"]]
+    ]
+  },
+  {
+    id: "dlg08", title: "Guests arriving", level: 4, topicId: "villa_staff",
+    lines: [
+      ["Tony", "Bu Sari, tamu datang jam dua siang.", "Sari, the guests arrive at two this afternoon."],
+      ["Bu Sari", "Baik, Pak. Kamarnya sudah bersih.", "OK. The room is already clean."],
+      ["Tony", "Terima kasih. Tolong siapkan handuk dan air minum juga.", "Thanks. Please get towels and drinking water ready too."],
+      ["Bu Sari", "Siap, Pak. AC-nya dinyalakan sekarang?", "Will do. Shall I turn the AC on now?"],
+      ["Tony", "Nyalakan jam satu saja, ya.", "Just turn it on at one o'clock."]
+    ],
+    questions: [
+      ["When do the guests arrive?", "2 pm", ["1 pm", "12 noon", "2 am"]],
+      ["What should Bu Sari do at one o'clock?", "Turn on the AC", ["Clean the room", "Buy drinking water", "Pick up the guests"]]
+    ]
+  },
+  {
+    id: "dlg09", title: "No water", level: 4, topicId: "problems_help",
+    lines: [
+      ["Tony", "Pak, air di kamar mandi tidak keluar.", "There's no water coming out in the bathroom."],
+      ["Pak Joko", "Oh, mungkin pompanya mati. Saya cek sekarang.", "Oh, maybe the pump is off. I'll check now."],
+      ["Tony", "Terima kasih. Kira-kira berapa lama?", "Thanks. About how long?"],
+      ["Pak Joko", "Kalau rusak, saya panggil tukang. Mungkin besok pagi.", "If it's broken, I'll call a repairman. Maybe tomorrow morning."]
+    ],
+    questions: [
+      ["What's the problem?", "No water in the bathroom", ["The AC is broken", "The power is off", "The toilet is blocked"]],
+      ["If the pump is broken, what happens?", "A repairman comes, maybe tomorrow morning", ["It's fixed in ten minutes", "Tony changes rooms", "Nothing until next week"]]
+    ]
+  },
+  {
+    id: "dlg10", title: "Bargaining for T-shirts", level: 5, topicId: "shopping_bargaining",
+    lines: [
+      ["Tony", "Kaos ini berapa, Bu?", "How much is this T-shirt?"],
+      ["Ibu", "Seratus lima puluh ribu.", "One hundred and fifty thousand."],
+      ["Tony", "Wah, mahal. Seratus ribu boleh?", "Wow, that's expensive. Would you take a hundred?"],
+      ["Ibu", "Tidak bisa. Seratus dua puluh, ya?", "Can't do that. A hundred and twenty?"],
+      ["Tony", "Oke, seratus dua puluh. Saya ambil dua.", "OK, a hundred and twenty. I'll take two."]
+    ],
+    questions: [
+      ["What was the first price?", "150,000", ["100,000", "120,000", "50,000"]],
+      ["What did they agree on?", "120,000 each, and he takes two", ["100,000 each, and he takes one", "150,000 for two", "120,000 for both"]]
+    ]
+  },
+  {
+    id: "dlg11", title: "Booking a massage", level: 5, topicId: "appointments_services",
+    lines: [
+      ["Tony", "Halo, bisa pijat jam empat sore?", "Hi, can I get a massage at four this afternoon?"],
+      ["Spa", "Maaf, jam empat sudah penuh. Jam lima bisa.", "Sorry, four o'clock is full. Five is possible."],
+      ["Tony", "Oke, jam lima. Untuk dua orang, ya.", "OK, five then. For two people."],
+      ["Spa", "Baik. Atas nama siapa?", "Sure. What name is it under?"],
+      ["Tony", "Atas nama Tony.", "Under Tony."]
+    ],
+    questions: [
+      ["Why can't they book at four?", "It's fully booked", ["The spa is closed", "It's too early", "There's no hot water"]],
+      ["What did Tony book?", "A massage at five for two people", ["A massage at four for one person", "A massage at five for one person", "A haircut at five"]]
+    ]
+  },
+  {
+    id: "dlg12", title: "Renting a scooter", level: 6, topicId: "transport_driver",
+    lines: [
+      ["Tony", "Sewa motor per hari berapa?", "How much to rent a scooter per day?"],
+      ["Mas", "Delapan puluh ribu. Kalau seminggu, lima ratus ribu.", "Eighty thousand. For a week, five hundred thousand."],
+      ["Tony", "Helmnya ada dua?", "Are there two helmets?"],
+      ["Mas", "Ada. Bensinnya isi sendiri, ya.", "Yes. You fill up the petrol yourself, OK?"]
+    ],
+    questions: [
+      ["How much for a week?", "500,000", ["80,000", "560,000", "800,000"]],
+      ["What about petrol?", "You fill it up yourself", ["It's included", "The tank is already full", "The shop fills it every day"]]
+    ]
+  }
 ];
 
 const numbers = [
@@ -928,7 +1296,9 @@ const topicCoreWords = {
     makeWord("cw029", "perlu", "need", "core", 2, ["core"]),
     makeWord("cw030", "yang", "which / that / the one", "connector", 2, ["core"]),
     makeWord("cw031", "kalau", "if / when", "connector", 2, ["core"]),
-    makeWord("cw032", "juga", "also", "adverb", 2, ["core"])
+    makeWord("cw032", "juga", "also", "adverb", 2, ["core"]),
+    // High-frequency everyday words (v3.3) — taught early via the common-words track.
+    ...commonWords.map(([idn, eng, type, note, sense], i) => makeWord(`cwC${String(i + 1).padStart(2, "0")}`, idn, eng, type, 1, ["core", "common"], { ...(note ? { note } : {}), ...(sense ? { sense } : {}) }))
   ],
   warung_food: [
     ...foodItems.map((f, i) => makeWord(`fwF${i}`, f.idn, f.eng, "food", 1, ["food"])),
@@ -1493,6 +1863,9 @@ export const baliBahasaDataset = {
   },
   topics,
   missions,
+  wordBuilding,
+  commonWordOrder,
+  dialogues,
   recommendedConversationTopics: [
     { id: "ct001", label: "Introducing yourself", priority: 1, neededFor: "first conversations" },
     { id: "ct002", label: "Greetings and polite address", priority: 2, neededFor: "every interaction" },
