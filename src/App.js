@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.4.2";
+const APP_VERSION = "3.4.3";
 const APP_VERSION_LABEL = "Version 3.4 — Learn Faster";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -1259,7 +1259,54 @@ const styles = {
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
+// Safety net: if a screen crashes, show what happened and a way out instead of a blank or frozen app.
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  unstick = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      Object.values(saved.profiles || {}).forEach((u) => {
+        Object.assign(u, { activeTab: "learn", feedback: null, injected: null, currentFlow: null, currentDrillId: "", firstMiss: null, speakTry: null, includeKnown: false, celebrations: [] });
+      });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+    } catch {
+      /* nothing saved to repair */
+    }
+    window.location.reload();
+  };
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div style={{ ...styles.page, padding: 20 }}>
+        <div style={styles.card}>
+          <h2 style={{ marginTop: 0 }}>😕 Something went wrong</h2>
+          <p style={styles.muted}>Your progress is safe. Tap below to go back to Home.</p>
+          <button style={{ ...styles.primary, width: "100%" }} onClick={this.unstick}>Get me unstuck</button>
+          <p style={{ ...styles.muted, fontSize: 12, marginTop: 14, wordBreak: "break-word" }}>Error (send this to the developer): {String(this.state.error?.message || this.state.error)} · v{APP_VERSION}</p>
+        </div>
+      </div>
+    );
+  }
+}
+
 export default function App() {
+  return (
+    <AppErrorBoundary>
+      <BaliBahasaApp />
+    </AppErrorBoundary>
+  );
+}
+
+function BaliBahasaApp() {
   // Load once, synchronously, before the first render (no risk of overwriting saved data with defaults).
   const [initial] = useState(loadSaved);
   const [profiles, setProfiles] = useState(() => initial?.profiles || { Tony: blankUser() });
@@ -1654,6 +1701,12 @@ export default function App() {
   // Keep showing the answered drill during feedback even if it just left the pool (e.g. a review item answered correctly).
   const injectedDrill = user.injected && user.injected.id === user.currentDrillId ? drillById.get(user.injected.id) : null;
   const current = injectedDrill || pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? drillById.get(user.currentDrillId) : null) || pool[0] || null;
+  // Keep the saved question in step with the one on screen (e.g. after a step finishes and the list changes).
+  useEffect(() => {
+    if (user.activeTab === "train" && current && !user.feedback && !user.injected && current.id !== user.currentDrillId) {
+      updateUser({ currentDrillId: current.id });
+    }
+  }, [user.activeTab, user.currentDrillId, current?.id, user.feedback, user.injected]);
   const injectedKind = injectedDrill ? user.injected.kind : null;
 
   // Options/tiles are built when a drill is shown, not at load — fresh distractors every time.
@@ -2191,6 +2244,23 @@ export default function App() {
 
   // "I know it": never show this word/phrase as a learning item again (undo in the Words tab).
   const [knownNote, setKnownNote] = useState("");
+  // Errors in button taps don't crash the screen, so show them instead of failing silently.
+  const [crashNote, setCrashNote] = useState("");
+  useEffect(() => {
+    const onError = (e) => setCrashNote(String(e?.error?.message || e?.message || e?.reason?.message || e?.reason || "Unknown error"));
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onError);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onError);
+    };
+  }, []);
+  const [nextAfterKnown, setNextAfterKnown] = useState(false);
+  useEffect(() => {
+    if (!nextAfterKnown) return;
+    setNextAfterKnown(false);
+    latest.current.nextDrill();
+  }, [nextAfterKnown]);
   const markKnown = () => {
     if (!current) return;
     clearTimer();
@@ -2222,7 +2292,7 @@ export default function App() {
     const label = answerPair(current).idn || current.prompt;
     setKnownNote(`✓ "${label}" marked as known — it won't come up again. Undo in Words.`);
     setTimeout(() => setKnownNote(""), 3500);
-    setTimeout(() => latest.current.nextDrill(), 0);
+    setNextAfterKnown(true); // pick the next question once this change has been applied
   };
   const unmarkKnown = (key) => updateUser({ knownKeys: (user.knownKeys || []).filter((k) => k !== key) });
 
@@ -3973,6 +4043,15 @@ export default function App() {
         <div role="status" style={{ position: "fixed", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 40, width: "min(92vw, 520px)", borderRadius: 16, padding: "10px 14px", background: user.streakNotice.ok ? "rgba(6,78,59,.96)" : "rgba(127,29,29,.96)", boxShadow: "0 10px 30px rgba(0,0,0,.4)", display: "flex", gap: 10, alignItems: "center" }}>
           <div style={{ flex: 1, fontSize: 14 }}><strong>{user.streakNotice.text}</strong> <span style={{ color: "#d6deea" }}>{user.streakNotice.explanation}</span></div>
           <button style={{ ...styles.button, minHeight: 30, padding: "0 10px" }} onClick={() => updateUser({ streakNotice: null })} aria-label="Dismiss">✕</button>
+        </div>
+      ) : null}
+      {crashNote ? (
+        <div role="alert" style={{ position: "fixed", bottom: 80, left: "50%", transform: "translateX(-50%)", zIndex: 60, width: "min(92vw, 520px)", borderRadius: 16, padding: "10px 14px", background: "rgba(127,29,29,.97)", boxShadow: "0 10px 30px rgba(0,0,0,.4)", fontSize: 13 }}>
+          <strong>Something went wrong.</strong> Your progress is safe. <span style={{ color: "#fecaca", wordBreak: "break-word" }}>({crashNote} · v{APP_VERSION})</span>
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button style={{ ...styles.button, flex: 1, minHeight: 34 }} onClick={() => { setCrashNote(""); updateUser({ activeTab: "learn", feedback: null, injected: null, currentFlow: null, firstMiss: null, speakTry: null, includeKnown: false }); }}>Go Home</button>
+            <button style={{ ...styles.button, minHeight: 34 }} onClick={() => setCrashNote("")} aria-label="Dismiss">✕</button>
+          </div>
         </div>
       ) : null}
       <div style={styles.wrap}>
