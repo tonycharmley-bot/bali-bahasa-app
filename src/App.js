@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.0.2";
-const APP_VERSION_LABEL = "Version 3.0 — Simpler Home";
+const APP_VERSION = "3.2.0";
+const APP_VERSION_LABEL = "Version 3.2 — Adaptive Learning";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v24", "bali-bahasa-profiles-v23", "bali-bahasa-profiles-v22", "bali-bahasa-profiles-v21", "bali-bahasa-profiles-v2"];
@@ -55,6 +55,26 @@ const PLACEMENT_PASS = 4; // 4 of 5 per level to skip it
 const ROLEPLAY_XP_PER_TURN = 8;
 const SECOND_TRY_XP = 4;
 const ONE_PASS_FLOWS = new Set(["focus", "flashcards"]); // each item once, then a summary
+// Flows where "I know it" items still appear (you chose to practise them, or it's a test).
+const KNOWN_EXEMPT_FLOWS = new Set(["focus", "flashcards", "placement", "topic-flash"]);
+const SPOT_CHECK_EVERY = 10; // a "still know it?" check every 10th answer in lessons…
+const SPOT_CHECK_DAYS = 7; // …on a word marked "I know it" that hasn't been checked for a week
+// "What do you need Indonesian for?" — these topics come up more often.
+const PRIORITY_OPTIONS = [
+  { id: "food", label: "🍜 Food & warungs", topics: ["warung_food", "money_payments"] },
+  { id: "transport", label: "🛵 Driving & getting around", topics: ["transport_driver", "ride_apps", "road_signs", "directions_locations"] },
+  { id: "villa", label: "🏡 Villa & staff", topics: ["villa_staff", "problems_help", "whatsapp_messages"] },
+  { id: "shopping", label: "🛍️ Shopping & bargaining", topics: ["shopping_bargaining", "money_payments"] },
+  { id: "social", label: "👋 Friends & small talk", topics: ["social_smalltalk", "slang_texting", "address_politeness"] },
+  { id: "health", label: "🩺 Health & emergencies", topics: ["emergency_health", "problems_help"] },
+  { id: "services", label: "📅 Bookings & services", topics: ["appointments_services", "time_numbers"] }
+];
+// Adaptive difficulty: aim for ~80–85% correct.
+const ADAPTIVE = {
+  stretch: { label: "Stretch", icon: "🚀", passScale: 0.7, reviewEvery: 6, weakEvery: 9, about: "You're getting nearly everything right, so lessons skip easy steps and ask you to recall more." },
+  steady: { label: "Steady", icon: "🎯", passScale: 1, reviewEvery: REVIEW_EVERY, weakEvery: 7, about: "Lessons are pitched about right for you." },
+  support: { label: "Support", icon: "🤝", passScale: 1.15, reviewEvery: 3, weakEvery: 5, about: "More practice with words you've seen, free hints, and smaller steps until it clicks." }
+};
 
 // Background themes, bought with coins.
 const THEMES = {
@@ -411,8 +431,21 @@ function makeFlashcard(entry) {
 }
 
 // Status of one word, from its drill stats.
-export function wordStatus(entry, stats = {}) {
+export function wordStatus(entry, stats = {}, memory = null) {
   const get = (id) => stats[id] || {};
+  if (memory) {
+    const ids = entry.custom ? [`pb-${entry.id}`, `pb-en-${entry.id}`] : [`word-en-id-${entry.key}`, `word-id-en-${entry.key}`, `word-choice-${entry.key}`];
+    const prodId = entry.custom ? `pb-${entry.id}` : entry.recogniseOnly ? `word-id-en-${entry.key}` : `word-en-id-${entry.key}`;
+    const mems = ids.map((id) => memory[id]).filter(Boolean);
+    if (mems.length) {
+      // Known = remembered for days, not just answered once. Recognition alone counts for "recognise only" words.
+      const recallIds = entry.custom ? ids : entry.recogniseOnly ? ids : [`word-en-id-${entry.key}`, `word-id-en-${entry.key}`];
+      const best = Math.max(0, ...recallIds.map((id) => memory[id]?.s || 0));
+      if ((memory[prodId]?.s || 0) >= MEMORY_MASTERED_DAYS) return "mastered";
+      if (best >= MEMORY_KNOWN_DAYS) return "known";
+      return "learning";
+    }
+  }
   if (entry.custom) {
     const prod = get(`pb-${entry.id}`);
     const rec = get(`pb-en-${entry.id}`);
@@ -704,7 +737,11 @@ function blankUser() {
     firstMiss: null, // { id, chosen: [] } — a wrong first tap on a multiple-choice question
     speakTry: null, // { id, score, words, heard, attempts } — a speaking attempt that scored 3 or less
     passDone: [], // items already done in a one-pass round
-    wotdSkip: { date: "", keys: [] }
+    wotdSkip: { date: "", keys: [] },
+    knownKeys: [], // words/phrases marked "I know it" — never shown as learning items again
+    memory: {}, // per-item memory model: { [drillId]: { s, d, last, reps, lapses } }
+    priorities: [], // ids from PRIORITY_OPTIONS
+    spotChecks: {} // { [key]: date last checked }
   };
 }
 
@@ -913,7 +950,70 @@ export function testNeeded(fails = 0) {
   return Math.max(TEST_MIN_PASS, Math.ceil(TEST_LENGTH * TEST_PASS_RATE) - fails);
 }
 
-function chooseNext(items, stats, currentId, schedule = {}, onlyDue = false, recentIds = []) {
+/* ------------------------------------------------------------------ */
+/* Memory model — a simplified FSRS (Free Spaced Repetition Scheduler) */
+/* Each item has a stability (days until recall drops to 90%) and a    */
+/* difficulty (1 easy – 10 hard). Reviews land just before you'd forget. */
+/* ------------------------------------------------------------------ */
+
+const DESIRED_RETENTION = 0.9;
+const MEMORY_KNOWN_DAYS = 4; // stable for 4+ days = "known"
+const MEMORY_MASTERED_DAYS = 21; // stable for 3+ weeks = "mastered"
+const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const round2 = (v) => Math.round(v * 100) / 100;
+
+// Probability you can still recall it today (FSRS power forgetting curve).
+export function retrievability(mem, today) {
+  if (!mem) return 0;
+  const t = Math.max(0, daysBetween(mem.last, today));
+  return Math.pow(1 + t / (9 * mem.s), -1);
+}
+
+// 1 = forgot, 2 = hard (second try, typo, hint, slow), 3 = good, 4 = easy (fast and clean).
+export function gradeAnswer({ ok, shown, retry, typo, hint, slow, fast }) {
+  if (!ok || shown) return 1;
+  if (retry || typo || hint || slow) return 2;
+  return fast ? 4 : 3;
+}
+
+export function updateMemory(mem, grade, today) {
+  if (!mem) {
+    return { s: [0.4, 1.2, 3, 7][grade - 1], d: clampNum(5 - (grade - 3) * 1.5, 1, 10), last: today, reps: 1, lapses: grade === 1 ? 1 : 0 };
+  }
+  const elapsed = Math.max(0, daysBetween(mem.last, today));
+  const R = Math.pow(1 + elapsed / (9 * mem.s), -1);
+  let d = clampNum(mem.d - 0.7 * (grade - 3), 1, 10);
+  d += 0.1 * (5 - d); // drift gently back towards average
+  let s;
+  if (elapsed < 1) {
+    // Same-day repeats barely change long-term memory.
+    s = grade === 1 ? Math.max(0.25, mem.s * 0.5) : mem.s * (grade === 4 ? 1.3 : grade === 3 ? 1.1 : 1);
+  } else if (grade === 1) {
+    s = Math.min(mem.s, Math.max(0.25, 1.9 * Math.pow(d, -0.1) * (Math.pow(mem.s + 1, 0.3) - 1) * Math.exp(2 * (1 - R))));
+  } else {
+    const bonus = grade === 2 ? 0.5 : grade === 4 ? 1.3 : 1;
+    s = mem.s * (1 + Math.exp(1.4) * (11 - d) * Math.pow(mem.s, -0.12) * (Math.exp(1.1 * (1 - R)) - 1) * bonus);
+  }
+  return { s: round2(clampNum(s, 0.25, 365)), d: round2(d), last: today, reps: (mem.reps || 0) + 1, lapses: (mem.lapses || 0) + (grade === 1 ? 1 : 0) };
+}
+
+// Days until recall is expected to fall to the desired retention.
+export function intervalDays(mem) {
+  return Math.max(1, Math.round(9 * mem.s * (1 / DESIRED_RETENTION - 1)));
+}
+
+// Was this answer fast or slow for its kind of question?
+export function answerSpeed(drill, ms) {
+  if (!ms || ms <= 0) return { fast: false, slow: false };
+  const len = String(drill.answers?.[0] || "").length;
+  let fastMs;
+  if (drill.type === "builder") fastMs = 2000 * (drill.tiles?.length || 3);
+  else if (["word-en-id", "word-id-en", "typing"].includes(drill.type)) fastMs = 4000 + 250 * len;
+  else fastMs = 4000;
+  return { fast: ms < fastMs, slow: ms > fastMs * 3 + 5000 };
+}
+
+function chooseNext(items, stats, currentId, schedule = {}, onlyDue = false, recentIds = [], opts = {}) {
   const today = todayKey();
   const recentSet = new Set([currentId, ...(recentIds || [])].filter(Boolean));
   let candidates = items.filter((x) => !recentSet.has(x.id));
@@ -925,12 +1025,19 @@ function chooseNext(items, stats, currentId, schedule = {}, onlyDue = false, rec
   if (!candidates.length) candidates = items;
   if (!candidates.length) return null;
 
+  const memory = opts.memory || {};
+  const priority = opts.priority || new Set();
   const weighted = candidates.map((item) => {
     const s = stats[item.id] || { seen: 0, correct: 0, wrong: 0, streak: 0 };
+    const m = memory[item.statsId || item.id];
     const unseen = s.seen ? 0 : 1.5;
     const weak = s.wrong * 3 + Math.max(0, s.seen - s.correct);
     const mastered = Math.min(s.streak * 0.8, 4);
-    return { item, weight: Math.max(1, 1 + unseen + weak - mastered) };
+    // Most likely to be forgotten first; hard items a little more often.
+    const forgetting = m ? (1 - retrievability(m, today)) * (onlyDue ? 8 : 4) + (m.d > 7 ? 1 : 0) : 0;
+    let weight = Math.max(1, 1 + unseen + weak - mastered + forgetting);
+    if (priority.has(item.topicId)) weight *= 1.6; // what you said you need Indonesian for
+    return { item, weight };
   });
   const total = weighted.reduce((sum, x) => sum + x.weight, 0);
   let roll = Math.random() * total;
@@ -1065,6 +1172,7 @@ export default function App() {
   const voiceEnvRef = useRef({ supported: false, ios: false, standalone: false, reason: "" });
   const voiceWatchdogRef = useRef(null);
   const enVoiceRef = useRef(null);
+  const shownAtRef = useRef(Date.now()); // when the current question appeared (for answer speed)
   const latest = useRef({}); // always-fresh handlers for delayed callbacks
 
   const user = { ...blankUser(), ...(profiles[activeProfile] || {}) };
@@ -1138,6 +1246,7 @@ export default function App() {
     setPracticeOpen(false);
     setPracticeInput("");
     setPracticeResult(null);
+    shownAtRef.current = Date.now();
   }, [user.currentDrillId, drillNonce, activeProfile]);
 
   /* ---------- content ---------- */
@@ -1182,24 +1291,34 @@ export default function App() {
   );
   const drillById = useMemo(() => new Map(allDrills.map((d) => [d.id, d])), [allDrills]);
 
+  // "I know it": these words/phrases are left out of lessons, reviews and weak words.
+  const knownSet = useMemo(() => new Set(user.knownKeys || []), [user.knownKeys]);
+  const keyOf = (d) => d.sourceKey || d.id;
+  const notKnown = (d) => !knownSet.has(keyOf(d));
+
   // Speaking drills are practice, not graded reviews.
   const dueItems = useMemo(
-    () => allDrills.filter((d) => { const s = user.reviewSchedule?.[d.id]; return d.type !== "speak" && s?.nextReview && s.nextReview <= today; }),
-    [allDrills, user.reviewSchedule, today]
+    () => allDrills.filter((d) => { const s = user.reviewSchedule?.[d.id]; return d.type !== "speak" && s?.nextReview && s.nextReview <= today && !knownSet.has(d.sourceKey || d.id); }),
+    [allDrills, user.reviewSchedule, today, knownSet]
   );
   const weakItems = useMemo(() => {
     const wrong = new Set(user.wrongIds);
-    return allDrills.filter((d) => wrong.has(d.id));
-  }, [allDrills, user.wrongIds]);
+    return allDrills.filter((d) => wrong.has(d.id) && !knownSet.has(d.sourceKey || d.id));
+  }, [allDrills, user.wrongIds, knownSet]);
 
   // Word bank: every word plus your own, each with a status.
   const bankEntries = useMemo(
     () => [...customEntries, ...wordBankEntries.filter((w) => user.showMature || !w.ageGate)],
     [customEntries, user.showMature]
   );
-  const countKnown = (stats) => bankEntries.filter((e) => { const st = wordStatus(e, stats); return st === "known" || st === "mastered"; }).length;
+  // Word status, counting "I know it" words as known.
+  const statusOf = (e, stats, memory = user.memory) => {
+    const st = wordStatus(e, stats, memory && Object.keys(memory).length ? memory : null);
+    return knownSet.has(e.key) && st !== "mastered" ? "known" : st;
+  };
+  const countKnown = (stats, memory = user.memory) => bankEntries.filter((e) => { const st = statusOf(e, stats, memory); return st === "known" || st === "mastered"; }).length;
   const wordsKnown = useMemo(() => countKnown(user.drillStats || {}),
-    [user.drillStats, bankEntries]);
+    [user.drillStats, user.memory, bankEntries, knownSet]);
   const entryByKey = useMemo(() => new Map(bankEntries.map((e) => [e.key, e])), [bankEntries]);
 
   // Word of the day: a word from your level you don't know yet (stable for the whole day).
@@ -1207,20 +1326,30 @@ export default function App() {
     const stats = user.drillStats || {};
     const levelKeys = new Set(levelContent[Math.max(0, Math.min(levelContent.length, user.currentLevel) - 1)].words.map((w) => itemKey(w)));
     const skipped = new Set(user.wotdSkip?.date === today ? user.wotdSkip.keys : []);
-    const fresh = (e) => !skipped.has(e.key) && !e.recogniseOnly && !e.ageGate && wordStatus(e, stats) !== "mastered" && wordStatus(e, stats) !== "known";
+    const fresh = (e) => !skipped.has(e.key) && !e.recogniseOnly && !e.ageGate && statusOf(e, stats) !== "mastered" && statusOf(e, stats) !== "known";
     // A word from your level you don't know yet; otherwise any word you don't know yet.
     let pool = wordBankEntries.filter((e) => levelKeys.has(e.key) && fresh(e));
+    const pri = new Set(PRIORITY_OPTIONS.filter((o) => (user.priorities || []).includes(o.id)).flatMap((o) => o.topics));
+    if (pri.size) {
+      const preferred = wordBankEntries.filter((e) => pri.has(e.topicId) && fresh(e));
+      if (preferred.length) pool = preferred;
+    }
     if (!pool.length) pool = wordBankEntries.filter((e) => !OPTIONAL_TOPIC_IDS.has(e.topicId) && fresh(e));
     if (!pool.length) return null;
     return pool[hashString(`${today}|${activeProfile}|${skipped.size}`) % pool.length];
     // Re-pick only when the day, profile, level or skip list changes — not after every answer.
-  }, [today, activeProfile, user.currentLevel, user.wotdSkip]);
+  }, [today, activeProfile, user.currentLevel, user.wotdSkip, user.priorities]);
 
   const mission = MISSIONS.length ? MISSIONS[hashString(`${today}|mission|${activeProfile}`) % MISSIONS.length] : null;
   const doubleXpActive = (user.doubleXpUntil || 0) > nowMs;
   // Support mode: free hints while recent accuracy is low.
   const recent = (user.recentResults || []).slice(-SUPPORT_WINDOW);
-  const supportMode = recent.length >= 8 && recent.filter(Boolean).length / recent.length < SUPPORT_THRESHOLD;
+  const recentAccuracy = recent.length ? recent.filter(Boolean).length / recent.length : null;
+  const adaptiveMode = recent.length >= 8 ? (recentAccuracy >= 0.9 ? "stretch" : recentAccuracy < SUPPORT_THRESHOLD ? "support" : "steady") : "steady";
+  const adapt = ADAPTIVE[adaptiveMode];
+  const supportMode = adaptiveMode === "support";
+  const prioritySet = new Set(PRIORITY_OPTIONS.filter((o) => (user.priorities || []).includes(o.id)).flatMap((o) => o.topics));
+  const pickOpts = { memory: user.memory || {}, priority: prioritySet };
   const themeBg = (THEMES[user.theme] || THEMES.night).bg;
 
   // Streak notices show as a small banner that clears itself.
@@ -1257,9 +1386,10 @@ export default function App() {
 
   /* ---------- level stages ---------- */
 
-  const stageStats = (stage, stats = user.drillStats || {}) => {
-    const correctOnce = (id) => (stats[id]?.correct || 0) >= 1;
-    const measure = (done, total, rate) => ({ done, total, target: total ? Math.max(1, Math.ceil(total * rate)) : 0 });
+  const stageStats = (stage, stats = user.drillStats || {}, known = knownSet) => {
+    const knownIds = new Set(allDrills.filter((d) => known.has(d.sourceKey || d.id)).map((d) => d.id));
+    const correctOnce = (id) => (stats[id]?.correct || 0) >= 1 || knownIds.has(id);
+    const measure = (done, total, rate) => ({ done, total, target: total ? Math.max(1, Math.ceil(total * Math.min(0.9, rate * adapt.passScale))) : 0 });
     if (stage === "word-choice") {
       const d = lc.wordDrills.filter((x) => x.type === "word-choice");
       return measure(d.filter((x) => correctOnce(x.id)).length, d.length, STAGE_PASS_RATES[stage]);
@@ -1285,11 +1415,11 @@ export default function App() {
   };
   const stageComplete = (s) => s.total === 0 || s.done >= s.target;
 
-  const nextStageAfter = (stage, stats) => {
+  const nextStageAfter = (stage, stats, known = knownSet) => {
     for (let i = STAGES.indexOf(stage) + 1; i < STAGES.length; i += 1) {
       const candidate = STAGES[i];
       if (candidate === "test") return "test";
-      if (!stageComplete(stageStats(candidate, stats))) return candidate;
+      if (!stageComplete(stageStats(candidate, stats, known))) return candidate;
     }
     return "test";
   };
@@ -1310,10 +1440,19 @@ export default function App() {
       const stats = user.drillStats || {};
       return lc.wordDrills
         .filter((d) => d.type === "word-choice")
-        .map((d) => ((stats[d.id]?.correct || 0) >= 1 ? lc.wordDrills.find((x) => x.id === `word-id-en-${d.sourceKey}`) || d : d));
+        // Stretch mode fast-tracks straight to producing the word in Bahasa.
+        .map((d) => ((stats[d.id]?.correct || 0) >= 1 ? lc.wordDrills.find((x) => x.id === `word-${adaptiveMode === "stretch" ? "en-id" : "id-en"}-${d.sourceKey}`) || lc.wordDrills.find((x) => x.id === `word-id-en-${d.sourceKey}`) || d : d));
     }
-    if (stage === "word-typing") return lc.wordDrills.filter((d) => d.type !== "word-choice");
-    if (stage === "phrases") return [...pd.choice, ...pd.builder, ...pd.typing];
+    if (stage === "word-typing") {
+      if (adaptiveMode === "stretch") return lc.wordDrills.filter((d) => d.type === "word-en-id"); // recall only
+      if (adaptiveMode === "support") return lc.wordDrills; // recognition mixed back in
+      return lc.wordDrills.filter((d) => d.type !== "word-choice");
+    }
+    if (stage === "phrases") {
+      if (adaptiveMode === "stretch") return [...pd.builder, ...pd.typing];
+      if (adaptiveMode === "support") return [...pd.choice, ...pd.listening, ...pd.builder, ...pd.typing];
+      return [...pd.choice, ...pd.builder, ...pd.typing];
+    }
     if (stage === "conversation") return lc.conversation.length ? lc.conversation : [...pd.listening, ...pd.typing];
     if (stage === "test") {
       const test = [...lc.wordDrills.filter((d) => d.type === "word-en-id"), ...pd.typing, ...pd.builder, ...lc.conversation];
@@ -1332,6 +1471,11 @@ export default function App() {
   };
 
   const getPool = (flow, stage = user.learningStage) => {
+    const list = getPoolRaw(flow, stage);
+    return KNOWN_EXEMPT_FLOWS.has(flow) ? list : list.filter(notKnown);
+  };
+
+  const getPoolRaw = (flow, stage = user.learningStage) => {
     const topic = user.selectedTopicId;
     switch (flow) {
       case "level": {
@@ -1446,7 +1590,7 @@ export default function App() {
       updateUser({ feedback: { ok: flow === "review" || flow === "weak", text: "Nothing to practise here", explanation } });
       return;
     }
-    const first = chooseNext(p, user.drillStats, null, user.reviewSchedule, flow === "review", []);
+    const first = chooseNext(p, user.drillStats, null, user.reviewSchedule, flow === "review", [], pickOpts);
     const levelPatch = {};
     if (flow === "level" && st === "test" && !user.levelProgress?.[user.currentLevel]?.test) {
       levelPatch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...(user.levelProgress?.[user.currentLevel] || {}), test: { asked: 0, correct: 0 } } };
@@ -1471,7 +1615,7 @@ export default function App() {
     if (!n || user.lastInjectAt === n) return null;
     const st = user.learningStage;
     const avoid = new Set([current?.id, ...recentIds]);
-    const pickFrom = (list) => { const l = list.filter((d) => !avoid.has(d.id)); return l.length ? l[Math.floor(Math.random() * l.length)] : null; };
+    const pickFrom = (list) => { const l = list.filter((d) => !avoid.has(d.id) && notKnown(d)); return l.length ? l[Math.floor(Math.random() * l.length)] : null; };
     const checkpoints = user.levelProgress?.[user.currentLevel]?.checkpoints || 0;
     if ((st === "phrases" || st === "conversation") && checkpoints < MAX_CHECKPOINTS && n % CHECKPOINT_EVERY === 0) {
       const d = pickFrom(drillsForStage("test"));
@@ -1481,11 +1625,25 @@ export default function App() {
       const d = pickFrom(st === "mastered" ? content.speak.filter((x) => !OPTIONAL_TOPIC_IDS.has(x.topicId)) : lc.phraseDrills.speak);
       if (d) return { drill: d, kind: "speak" };
     }
-    if (st !== "test" && n % REVIEW_EVERY === 0) {
-      const d = pickFrom(dueItems.filter((x) => x.topicId !== "phrasebook" && x.type !== "speak"));
+    if (st !== "test" && n % SPOT_CHECK_EVERY === 0) {
+      // "Still know it?" — a word you marked "I know it", not checked for a week.
+      const stale = (user.knownKeys || []).filter((k) => !user.spotChecks?.[k] || daysBetween(user.spotChecks[k], today) >= SPOT_CHECK_DAYS);
+      if (stale.length) {
+        const key = stale[Math.floor(Math.random() * stale.length)];
+        const cands = allDrills.filter((d) => keyOf(d) === key && d.type !== "speak");
+        const pref = ["word-en-id", "typing", "word-id-en", "listening", "word-choice", "choice"];
+        const d = pref.map((t) => cands.find((x) => x.type === t)).find(Boolean);
+        if (d && !avoid.has(d.id)) return { drill: d, kind: "spotcheck" };
+      }
+    }
+    if (st !== "test" && n % adapt.reviewEvery === 0) {
+      // Most-forgotten first (lowest predicted recall).
+      const due = dueItems.filter((x) => x.topicId !== "phrasebook" && x.type !== "speak" && notKnown(x) && !avoid.has(x.id));
+      const mem = user.memory || {};
+      const d = due.sort((a, b) => retrievability(mem[a.id], today) - retrievability(mem[b.id], today))[0];
       if (d) return { drill: d, kind: "review" };
     }
-    if (st !== "test" && n % 7 === 0) {
+    if (st !== "test" && n % adapt.weakEvery === 0) {
       const d = pickFrom(weakItems.filter((x) => x.type !== "speak"));
       if (d) return { drill: d, kind: "weak" };
     }
@@ -1514,7 +1672,7 @@ export default function App() {
       setDraftInput("");
       return;
     }
-    const next = chooseNext(freshPool, user.drillStats, current?.id, user.reviewSchedule, user.currentFlow === "review", recentIds);
+    const next = chooseNext(freshPool, user.drillStats, current?.id, user.reviewSchedule, user.currentFlow === "review", recentIds, pickOpts);
     if (!next) {
       const done = user.currentFlow === "review" ? "Reviews done for today 🎉" : user.currentFlow === "weak" ? "No weak items left 💪" : "Nothing left here";
       updateUser({ activeTab: "learn", feedback: { ok: true, text: done, explanation: "Continue your level path or pick a topic." } });
@@ -1747,6 +1905,43 @@ export default function App() {
     updateUser(pending ? { activeTab: "celebrate", celebrateReturn: "learn" } : { activeTab: "topics" });
   };
 
+  // "I know it": never show this word/phrase as a learning item again (undo in the Words tab).
+  const [knownNote, setKnownNote] = useState("");
+  const markKnown = () => {
+    if (!current) return;
+    clearTimer();
+    lockRef.current = false;
+    const key = keyOf(current);
+    const knownKeys = Array.from(new Set([...(user.knownKeys || []), key]));
+    const known = new Set(knownKeys);
+    const ids = new Set([...allDrills.filter((d) => keyOf(d) === key).map((d) => d.id), current.id, current.statsId].filter(Boolean));
+    const patch = {
+      knownKeys,
+      spotChecks: { ...(user.spotChecks || {}), [key]: today },
+      reviewSchedule: Object.fromEntries(Object.entries(user.reviewSchedule || {}).filter(([id]) => !ids.has(id))),
+      wrongIds: (user.wrongIds || []).filter((id) => !ids.has(id)),
+      feedback: null,
+      firstMiss: null,
+      speakTry: null
+    };
+    // If that finishes the current stage, move on to the next one.
+    const st = user.learningStage;
+    if (user.currentFlow === "level" && STAGES.includes(st) && st !== "test" && stageComplete(stageStats(st, user.drillStats || {}, known))) {
+      const next = nextStageAfter(st, user.drillStats || {}, known);
+      patch.learningStage = next;
+      if (next === "test") {
+        const prev = user.levelProgress?.[user.currentLevel] || {};
+        patch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...prev, test: prev.test || { asked: 0, correct: 0 } } };
+      }
+    }
+    updateUser(patch);
+    const label = answerPair(current).idn || current.prompt;
+    setKnownNote(`✓ "${label}" marked as known — it won't come up again. Undo in Words.`);
+    setTimeout(() => setKnownNote(""), 3500);
+    setTimeout(() => latest.current.nextDrill(), 0);
+  };
+  const unmarkKnown = (key) => updateUser({ knownKeys: (user.knownKeys || []).filter((k) => k !== key) });
+
   // First run: use the name typed on the welcome screen for this profile.
   const applyWelcomeName = () => {
     const n = welcomeName.trim();
@@ -1785,23 +1980,15 @@ export default function App() {
     setTimeout(() => latest.current.advance(), 0);
   };
 
-  latest.current = { advance };
+  latest.current = { advance, nextDrill };
 
-  const updateStats = (id, result) => {
+  // grade: 1–4 from gradeAnswer(); the memory model decides when it comes back.
+  const updateStats = (id, result, grade = result === "correct" ? 3 : result === "retry" ? 2 : 1) => {
     const old = user.drillStats?.[id] || { seen: 0, correct: 0, wrong: 0, streak: 0, shown: 0 };
-    const sched = user.reviewSchedule?.[id];
-    let nextSched;
-    if (result === "correct") {
-      if (!sched) nextSched = { interval: 1, nextReview: addDays(1), lastResult: "correct" };
-      else if (!sched.nextReview || sched.nextReview <= today) {
-        // Only lengthen the interval when the item was actually due — drilling it 5x in one day no longer pushes it out a month.
-        const interval = Math.min(Math.max(1, sched.interval || 1) * 2, 60);
-        nextSched = { interval, nextReview: addDays(interval), lastResult: "correct" };
-      } else nextSched = sched;
-    } else {
-      // wrong, shown, or right only on the second try: back for review tomorrow
-      nextSched = { interval: 1, nextReview: addDays(1), lastResult: result };
-    }
+    const prevMem = user.memory?.[id] || (user.reviewSchedule?.[id]?.interval ? { s: user.reviewSchedule[id].interval, d: 5, last: addDays(-user.reviewSchedule[id].interval, today), reps: 1, lapses: 0 } : null);
+    const mem = updateMemory(prevMem, grade, today);
+    const interval = intervalDays(mem);
+    const nextSched = { interval, nextReview: addDays(interval), lastResult: result, grade };
     return {
       drillStats: {
         ...user.drillStats,
@@ -1813,7 +2000,8 @@ export default function App() {
           streak: result === "correct" ? old.streak + 1 : 0
         }
       },
-      reviewSchedule: { ...user.reviewSchedule, [id]: nextSched }
+      reviewSchedule: { ...user.reviewSchedule, [id]: nextSched },
+      memory: { ...(user.memory || {}), [id]: mem }
     };
   };
 
@@ -1842,7 +2030,7 @@ export default function App() {
     const inLevel = user.currentFlow === "level";
     const isTest = inLevel && user.learningStage === "test";
     const isCheckpoint = inLevel && injectedKind === "checkpoint";
-    const isGraded = isTest || isCheckpoint || user.currentFlow === "placement";
+    const isGraded = isTest || isCheckpoint || injectedKind === "spotcheck" || user.currentFlow === "placement";
     const retrying = user.firstMiss?.id === current.id;
 
     // Multiple choice & listening: a wrong first tap gets a second chance — the answer isn't revealed yet.
@@ -1855,7 +2043,21 @@ export default function App() {
       return;
     }
 
-    const statsPatch = updateStats(statsId, ok ? (retrying || (speech && speakAttempts > 0) ? "retry" : "correct") : showOnly ? "shown" : "wrong");
+    const speed = answerSpeed(current, Date.now() - shownAtRef.current);
+    const hinted = hintShown && user.hintUsedId === current.id;
+    const grade = isFlash
+      ? (ok && !showOnly ? 3 : 1)
+      : speech
+        ? (speech.score === 5 && !speakAttempts ? 3 : 2)
+        : gradeAnswer({ ok, shown: showOnly, retry: retrying || (speech && speakAttempts > 0), typo: result.typo, hint: hinted, slow: speed.slow, fast: speed.fast && !opts.selfReport });
+    const statsPatch = updateStats(statsId, ok ? (retrying || (speech && speakAttempts > 0) ? "retry" : "correct") : showOnly ? "shown" : "wrong", grade);
+    // Spot check on an "I know it" word: right = stays known; wrong = back into lessons.
+    const isSpot = injectedKind === "spotcheck";
+    const spotPatch = isSpot
+      ? ok
+        ? { spotChecks: { ...(user.spotChecks || {}), [keyOf(current)]: today } }
+        : { knownKeys: (user.knownKeys || []).filter((k) => k !== keyOf(current)), spotChecks: { ...(user.spotChecks || {}), [keyOf(current)]: today } }
+      : {};
     const prevProgress = user.levelProgress?.[lvl] || {};
     const prevTest = prevProgress.test || { asked: 0, correct: 0 };
     const countsForTest = isTest || isCheckpoint;
@@ -1876,8 +2078,8 @@ export default function App() {
       const daily = dailyPatch(user, today, { xp: gained, answered: 1, correct: 1 });
 
       // Word-count milestones
-      const before = countKnown(user.drillStats || {});
-      const after = countKnown(statsPatch.drillStats);
+      const before = countKnown(user.drillStats || {}, user.memory || {});
+      const after = countKnown(statsPatch.drillStats, statsPatch.memory);
       const newMilestones = WORD_MILESTONES.filter((m) => before < m && after >= m && !(user.milestonesShown || []).includes(m));
       const celebrations = [
         ...(user.celebrations || []),
@@ -1904,11 +2106,14 @@ export default function App() {
         current.explanation,
         wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
         isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
-        nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : ""
+        isSpot ? "🔍 Still know it — it stays out of your lessons." : "",
+        nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
+        !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${grade === 4 ? " — quick and sure 💨" : grade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
       ].filter(Boolean);
 
       updateUser({
         ...statsPatch,
+        ...spotPatch,
         ...levelPatch,
         ...daily.patch,
         score: user.score + gained,
@@ -1944,6 +2149,7 @@ export default function App() {
       const shieldUsed = !showOnly && !isFlash && (user.comboShields || 0) > 0 && user.combo >= 3;
       updateUser({
         ...statsPatch,
+        ...spotPatch,
         ...testPatch,
         daily: daily.patch.daily,
         answeredHistory: daily.patch.answeredHistory,
@@ -1960,6 +2166,7 @@ export default function App() {
           chosen,
           text: isFlash ? "No worries — it'll come back soon" : isSpeak ? "Not quite — try once more" : showOnly ? "Answer shown" : "Not quite",
           explanation: [
+            isSpot ? "🔍 Moved back into your lessons so it sticks." : "",
             shieldUsed ? `🛡️ Combo shield used — your x${user.combo} combo is safe` : "",
             isFlash ? "" : isSpeak ? (answer ? `We heard: "${answer}"` : "") : showOnly ? "" : `You ${current.optionSource ? "chose" : "wrote"}: ${answer || "—"}`,
             `Correct: ${current.answers[0]}`,
@@ -2091,7 +2298,7 @@ export default function App() {
     const stats = user.drillStats || {};
     // Unknown and learning words first, then a few known ones to keep them fresh.
     const order = { new: 0, learning: 1, known: 2, mastered: 3 };
-    const deck = shuffle(entries).sort((a, b) => order[wordStatus(a, stats)] - order[wordStatus(b, stats)]).slice(0, SESSION_LENGTH).map((e) => e.key);
+    const deck = shuffle(entries).sort((a, b) => order[statusOf(a, stats)] - order[statusOf(b, stats)]).slice(0, SESSION_LENGTH).map((e) => e.key);
     if (!deck.length) return;
     startFlow("flashcards", null, { flashDeck: deck });
   };
@@ -2301,6 +2508,7 @@ export default function App() {
         <div style={styles.row}>
           <button style={styles.button} onClick={exitTraining}>← Exit</button>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            {adaptiveMode !== "steady" ? <span style={{ ...styles.combo, background: adaptiveMode === "stretch" ? "rgba(16,185,129,.18)" : "rgba(250,204,21,.16)", color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a", borderColor: "transparent" }} title={adapt.about}>{adapt.icon} {adapt.label}</span> : null}
             {doubleXpActive ? <span style={styles.combo}>⚡ 2x</span> : null}
             {user.combo >= 3 ? <span style={styles.combo}>🔥 x{user.combo}{user.comboShields ? " 🛡️" : ""}</span> : null}
             <span style={styles.badge}>{inLevel ? `Level ${user.currentLevel}` : current.category}</span>
@@ -2315,9 +2523,10 @@ export default function App() {
 
         {injectedKind ? (
           <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
-            {injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
+            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
           </div>
         ) : null}
+        {knownNote ? <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>{knownNote}</div> : null}
         {supportMode && !answered ? (
           <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>🤝 Support mode — free hints on typed answers until your accuracy picks up. You've got this.</div>
         ) : null}
@@ -2477,7 +2686,13 @@ export default function App() {
 
         <div style={{ ...(isSpeak || isFlash ? {} : styles.grid2), display: "grid", marginTop: 12, gap: 8 }}>
           {isSpeak || isFlash ? null : <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>}
-          <button style={answered ? styles.primary : styles.button} onClick={answered ? advance : nextDrill}>{answered ? "Next →" : "Skip"}</button>
+          {(() => {
+            if (answered) return <button style={styles.primary} onClick={advance}>Next →</button>;
+            const graded = (inLevel && user.learningStage === "test") || injectedKind === "checkpoint" || injectedKind === "spotcheck" || user.currentFlow === "placement";
+            return graded
+              ? <button style={styles.button} onClick={nextDrill}>Skip</button>
+              : <button style={styles.button} onClick={markKnown} title="Never show this as a learning item again">I know it ✓</button>;
+          })()}
         </div>
         {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
         {answered && !isTyping ? renderAnswerCard(current) : null}
@@ -2491,6 +2706,21 @@ export default function App() {
       </div>
     );
   };
+
+  // Multi-select chips for "What do you need Indonesian for?"
+  const renderPriorityChips = () => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+      {PRIORITY_OPTIONS.map((o) => {
+        const on = (user.priorities || []).includes(o.id);
+        return (
+          <button key={o.id} aria-pressed={on} style={{ ...styles.button, minHeight: 38, padding: "0 12px", fontSize: 13, ...(on ? styles.active : {}) }}
+            onClick={() => updateUser({ priorities: on ? user.priorities.filter((x) => x !== o.id) : [...(user.priorities || []), o.id] })}>
+            {on ? "✓ " : ""}{o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   const renderLearn = () => {
     const stage = user.learningStage;
@@ -2530,6 +2760,7 @@ export default function App() {
           <div style={{ ...styles.muted, marginTop: 8, fontSize: 14 }}>
             {stage === "mastered" ? "All 6 levels complete 🏆" : stage === "test" ? "Last step: the Level Test" : `Step ${stepNo} of ${STAGES.length}: ${STAGE_LABELS[stepStage]}`}
           </div>
+          {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a" }}>{adapt.icon} {adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
           {atRisk ? <div style={{ color: "#fde68a", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
           <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 64, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : startLevel}>
             <div style={{ fontSize: 18 }}>{mainLabel}</div>
@@ -2756,9 +2987,9 @@ export default function App() {
         <h2 style={{ marginTop: 0 }}>Practice Topic</h2>
         <p style={styles.text}>Optional practice when you need a specific situation.</p>
         <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
-          {allTopics.map((topic) => (
+          {[...allTopics].sort((a, b) => (prioritySet.has(b.id) ? 1 : 0) - (prioritySet.has(a.id) ? 1 : 0)).map((topic) => (
             <button key={topic.id} style={{ ...styles.choice, ...(user.selectedTopicId === topic.id ? styles.active : {}) }} onClick={() => updateUser({ selectedTopicId: topic.id })}>
-              <strong>{topic.label}</strong>
+              <strong>{prioritySet.has(topic.id) ? "⭐ " : ""}{topic.label}</strong>
               {topic.recogniseOnly ? <span style={styles.smallBadge}>recognise only</span> : null}
               {topic.optional ? <span style={styles.smallBadge}>optional</span> : null}
               <div style={styles.muted}>{topic.description}</div>
@@ -2817,7 +3048,7 @@ export default function App() {
     const stats = user.drillStats || {};
     const starred = new Set(user.starredWords || []);
     const q = normalize(wordQuery);
-    const withStatus = bankEntries.map((e) => ({ ...e, status: wordStatus(e, stats) }));
+    const withStatus = bankEntries.map((e) => ({ ...e, status: statusOf(e, stats) }));
     // Topic + search narrow the list first; the status chips then count and filter within that.
     const scoped = withStatus.filter((e) => {
       if (wordTopic === "mine" && !e.custom) return false;
@@ -2936,6 +3167,14 @@ export default function App() {
                         <button style={styles.button} onClick={() => speak(e.idn)}>🔊 Hear it</button>
                         <button style={{ ...styles.button, flex: 1, ...styles.active }} onClick={() => practiseWords([e.key])}>Practise this word</button>
                         {e.custom ? <button style={{ ...styles.button, ...styles.warn }} onClick={() => deleteCustom(e.id)}>Delete</button> : null}
+                      </div>
+                      {knownSet.has(e.key) ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
+                          <span style={{ ...styles.muted, fontSize: 12, flex: 1 }}>You marked this "I know it", so it's left out of lessons.</span>
+                          <button style={{ ...styles.button, minHeight: 36, fontSize: 12 }} onClick={() => unmarkKnown(e.key)}>↩ Learn it again</button>
+                        </div>
+                      ) : null}
+                      <div>
                       </div>
                     </div>
                   ) : null}
@@ -3149,6 +3388,29 @@ export default function App() {
         )}
 
         <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>🧠 How your lessons adapt</h3>
+          <div style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
+            <div style={{ fontSize: 26 }}>{adapt.icon}</div>
+            <div><strong>{adapt.label} mode</strong><div style={{ ...styles.muted, fontSize: 13 }}>{adapt.about}</div></div>
+          </div>
+          {(() => {
+            const mem = Object.entries(user.memory || {}).filter(([id]) => id.startsWith("word-") || id.startsWith("phrase-") || id.startsWith("pb-"));
+            if (!mem.length) return <p style={{ ...styles.muted, fontSize: 13 }}>After a few lessons you'll see how well your words are sticking.</p>;
+            const avg = Math.round((mem.reduce((sum, [, m]) => sum + retrievability(m, today), 0) / mem.length) * 100);
+            const due = mem.filter(([, m]) => retrievability(m, today) < DESIRED_RETENTION).length;
+            return (
+              <div style={{ ...styles.grid2, marginTop: 10 }}>
+                <div style={styles.stat}><strong>{avg}%</strong><div style={{ ...styles.muted, fontSize: 12 }}>predicted recall today</div></div>
+                <div style={styles.stat}><strong>{due}</strong><div style={{ ...styles.muted, fontSize: 12 }}>fading — due for review</div></div>
+              </div>
+            );
+          })()}
+          <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
+          {renderPriorityChips()}
+          <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>Reviews come just before you'd forget each word. Mostly right → lessons speed up. Struggling → more practice and hints.</p>
+        </div>
+
+        <div style={styles.card}>
           <h3 style={{ marginTop: 0 }}>🎨 Themes</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(130px,1fr))", gap: 8 }}>
             {Object.entries(THEMES).map(([id, t]) => {
@@ -3273,6 +3535,9 @@ export default function App() {
             <p style={styles.text}>Short daily lessons: words, then phrases, then real conversations. A few minutes a day keeps your streak alive.</p>
             <h3 style={{ marginBottom: 8 }}>Your name</h3>
             <input style={styles.input} value={welcomeName} onChange={(e) => setWelcomeName(e.target.value)} placeholder={activeProfile && activeProfile !== "Tony" ? activeProfile : "e.g. Sarah"} aria-label="Your name" />
+            <h3 style={{ marginBottom: 8 }}>What do you need Indonesian for?</h3>
+            <p style={{ ...styles.muted, fontSize: 13, margin: "0 0 8px" }}>Pick any — these come up more often.</p>
+            {renderPriorityChips()}
             <h3 style={{ marginBottom: 8 }}>Daily goal</h3>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 8 }}>
               {DAILY_GOAL_OPTIONS.map((g) => (
