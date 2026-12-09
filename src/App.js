@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.6.1";
+const APP_VERSION = "3.6.2";
 const APP_VERSION_LABEL = "Version 3.6 — Beginner Friendly";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -1047,7 +1047,7 @@ export function dailyPatch(u, today, { xp = 0, answered = 0, correct = 0 }) {
 const TAP_MAX_LEVEL = 2; // Auto: Levels 1–2 answer by tapping…
 // …until the memory model says a word has stuck (then it's typed), or straight away in Stretch mode.
 const ANSWER_STYLES = [
-  { id: "auto", label: "Auto", about: "Tap at Levels 1–2, then type each word once it has stuck. Recommended." },
+  { id: "auto", label: "Auto", about: "Tap at Levels 1–2 (each word switches to typing once it has stuck), then type from Level 3. Recommended." },
   { id: "tap", label: "Tap", about: "Always choose words or build answers from tiles — no keyboard." },
   { id: "type", label: "Type", about: "Always type answers — the strongest practice." }
 ];
@@ -1925,7 +1925,7 @@ function BaliBahasaApp() {
     const style = user.answerStyle || "auto";
     if (style === "type") return false;
     if (style === "tap" || user.currentFlow === "placement") return true;
-    if ((user.currentLevel || 1) > TAP_MAX_LEVEL || adaptiveMode === "stretch") return false;
+    if ((user.currentLevel || 1) > TAP_MAX_LEVEL) return false; // Levels 1–2 tap, even in Stretch mode
     const m = user.memory?.[d.statsId || d.id];
     return !(m && m.s >= MEMORY_KNOWN_DAYS && (m.days ?? 2) >= 2);
   };
@@ -3178,7 +3178,7 @@ function BaliBahasaApp() {
   /* ---------- small render helpers ---------- */
 
   const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: "linear-gradient(90deg,#34d399,#10b981)", transition: "width .4s" });
-  const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL}</div>;
+  const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL} · v{APP_VERSION}</div>;
   // Colour-coded 1–5 pronunciation score, with each word marked heard / nearly / missed.
   const renderSpeechScore = (score, words = [], compact = false) => {
     const color = SPEECH_SCORE_COLORS[score];
@@ -4619,6 +4619,20 @@ function BaliBahasaApp() {
     </div>
   );
 
+  // Delete a profile (never the last one). Switches to another profile if it was the one in use.
+  const deleteProfile = (name) => {
+    const names = Object.keys(profiles);
+    if (names.length <= 1) return;
+    if (!window.confirm(`Delete ${name}? All their progress will be removed. This can't be undone.`)) return;
+    const rest = names.filter((n) => n !== name);
+    setProfiles((prev) => {
+      const { [name]: gone, ...others } = prev;
+      return others;
+    });
+    if (activeProfile === name) setActiveProfile(rest[0]);
+    setProfileMessage(`${name} deleted.`);
+  };
+
   const addProfile = () => {
     const n = newProfileName.trim();
     if (!n) return;
@@ -4646,10 +4660,15 @@ function BaliBahasaApp() {
           </div>
           <div style={styles.card}>
             {Object.keys(profiles).map((name) => (
-              <button key={name} style={{ ...styles.choice, width: "100%", marginBottom: 8 }} onClick={() => { setActiveProfile(name); setShowProfileManager(false); setProfileMessage(""); }}>
-                {name}
-                <div style={styles.muted}>Level {profiles[name]?.currentLevel || 1} · 🔥 {profiles[name]?.dayStreak || 0} day streak</div>
-              </button>
+              <div key={name} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "stretch" }}>
+                <button style={{ ...styles.choice, flex: 1, minWidth: 0 }} onClick={() => { setActiveProfile(name); setShowProfileManager(false); setProfileMessage(""); }}>
+                  {name}
+                  <div style={styles.muted}>Level {profiles[name]?.currentLevel || 1} · 🔥 {profiles[name]?.dayStreak || 0} day streak</div>
+                </button>
+                {Object.keys(profiles).length > 1 ? (
+                  <button style={{ ...styles.button, ...styles.warn, minWidth: 52 }} onClick={() => deleteProfile(name)} aria-label={`Delete ${name}`} title={`Delete ${name}`}>🗑</button>
+                ) : null}
+              </div>
             ))}
             <div style={{ display: "flex", gap: 8 }}>
               <input style={styles.input} value={newProfileName} onChange={(e) => setNewProfileName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addProfile()} placeholder="New profile" />
