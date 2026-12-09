@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.6.0";
+const APP_VERSION = "3.6.1";
 const APP_VERSION_LABEL = "Version 3.6 — Beginner Friendly";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -76,6 +76,8 @@ const LESSON_LENGTHS = [
 const defaultLessonLength = (goal) => (goal <= 100 ? 12 : goal <= 200 ? 20 : 40);
 const ADAPT_SKIP_KNOWN = 0.7; // skip multiple choice when you already know 70% of a level's words
 const STYLE_EVERY = 3; // every 3rd question: something you already know, in a different style
+const BUILD_EVERY = 4; // in the word steps (1 and 2), about every 4th question puts a short phrase in order
+const BUILD_MAX_TILES = 4; // …2–4 words long
 const AFFIX_EVERY = 5; // from Level 2, about every 5th question practises a prefix/suffix
 const DIALOGUE_EVERY = 8; // in Phrases/Conversation, about every 8th question is a short dialogue
 const DIALOGUE_RATE = 1; // dialogues play at natural speed
@@ -332,7 +334,10 @@ const ALT_BY_PROMPT = (() => {
   [...allWords, ...allPhrases].filter((x) => !x.recogniseOnly && !x.ageGate).forEach((x) => {
     const k = normalize(x.eng);
     if (!map.has(k)) map.set(k, []);
-    if (!map.get(k).some((a) => normalize(a) === normalize(x.idn))) map.get(k).push(x.idn);
+    // x.also: other forms that are just as right (Bu → Ibu, Pak → Bapak)
+    [x.idn, ...(x.also || [])].forEach((form) => {
+      if (!map.get(k).some((a) => normalize(a) === normalize(form))) map.get(k).push(form);
+    });
   });
   return map;
 })();
@@ -1941,7 +1946,8 @@ function BaliBahasaApp() {
     }
     if (d.type === "word-en-id") {
       if (single && answer.length <= 8 && Math.random() < 0.45) return { kind: "spell", tiles: letterTiles(answer) };
-      const idnPool = allWords.filter((w) => !w.ageGate && !OPTIONAL_TOPIC_IDS.has(w.topicId) && normalize(w.eng) !== normalize(d.prompt)).map((w) => w.idn);
+      const alsoForms = new Set(d.answers.map(normalize));
+      const idnPool = allWords.filter((w) => !w.ageGate && !OPTIONAL_TOPIC_IDS.has(w.topicId) && normalize(w.eng) !== normalize(d.prompt) && !alsoForms.has(normalize(w.idn))).map((w) => w.idn);
       return { kind: "pick-id", options: shuffle([answer, ...similarChoices(answer, idnPool)]) };
     }
     // Phrases: build from word tiles (with two spare words from other phrases).
@@ -2128,6 +2134,31 @@ function BaliBahasaApp() {
     return ofType.sort((a, b) => score(a) - score(b))[0] || null;
   };
 
+  // Word order from the first lesson: a short phrase made of words you've met (at most one new word).
+  const pickEarlyBuilder = (avoid) => {
+    const stats = user.drillStats || {};
+    const met = new Set();
+    const addWords = (w) => normalize(w.idn).split(" ").forEach((t) => t && met.add(t));
+    levelContent.slice(0, Math.max(0, (user.currentLevel || 1) - 1)).forEach((l) => l.words.forEach(addWords));
+    lc.words.forEach((w) => {
+      const k = itemKey(w);
+      if (["word-choice-", "word-en-id-", "word-id-en-"].some((pre) => stats[pre + k]?.seen)) addWords(w);
+    });
+    // Any level's short phrases count, as long as you've met the words (this level's come first).
+    const levelIds = new Set((lc.phraseDrills.builder || []).map((d) => d.id));
+    const cands = allDrills
+      .filter((d) => d.type === "builder" && !avoid.has(d.id) && notKnown(d) && !OPTIONAL_TOPIC_IDS.has(d.topicId) && !d.ageGate && (d.tiles || []).length >= 2 && (d.tiles || []).length <= BUILD_MAX_TILES)
+      .map((d) => {
+        const toks = normalize(d.answers[0]).split(" ").filter(Boolean);
+        return { d, unseen: toks.filter((t) => !met.has(t)).length, done: stats[d.id]?.correct || 0, len: toks.length, here: levelIds.has(d.id) ? 0 : 1 };
+      })
+      .filter((x) => x.unseen <= 1 && x.unseen < x.len);
+    if (!cands.length) return null;
+    // Phrases you know every word of first, then ones you haven't built yet, shorter first.
+    cands.sort((a, b) => a.unseen - b.unseen || a.done - b.done || a.here - b.here || a.len - b.len || Math.random() - 0.5);
+    return cands[0].d;
+  };
+
   // Word building: first "what does it mean?" for each example, then "build it yourself"; least practised first.
   const pickAffix = (avoid) => {
     const stats = user.drillStats || {};
@@ -2192,6 +2223,11 @@ function BaliBahasaApp() {
       const d = pickDueReview(avoid);
       if (d) return { drill: d, kind: "review" };
     }
+    // Steps 1–2: put words in order from the first lesson, not just at the Phrases step.
+    if ((st === "word-choice" || st === "word-typing") && (sess.built || 0) < Math.floor(n / BUILD_EVERY) && lastKind !== "builder") {
+      const d = pickEarlyBuilder(avoid);
+      if (d) return { drill: d, kind: "builder" };
+    }
     if (st !== "test" && styleBehind && lastKind !== "style") {
       const d = pickStyleSwitch(avoid);
       if (d) return { drill: d, kind: "style" };
@@ -2240,6 +2276,7 @@ function BaliBahasaApp() {
       const sess = user.session || blankSession();
       updateUser({ activeTab: "train", currentDrillId: inj.drill.id, injected: { id: inj.drill.id, kind: inj.kind }, lastInjectAt: sess.answered || 0, builderAnswer: [], feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", recentIds,
         session: { ...sess, reviews: (sess.reviews || 0) + (inj.kind === "review" ? 1 : 0), styled: (sess.styled || 0) + (inj.kind === "style" ? 1 : 0), affixed: (sess.affixed || 0) + (inj.kind === "affix" ? 1 : 0),
+          built: (sess.built || 0) + (inj.kind === "builder" ? 1 : 0),
           dialogues: (sess.dialogues || 0) + (inj.kind === "dialogue" && inj.drill.id.endsWith("-q1") ? 1 : 0),
           dialogueIds: inj.kind === "dialogue" ? [...(sess.dialogueIds || []), inj.drill.id] : sess.dialogueIds || [] } });
       setDrillNonce((x) => x + 1);
@@ -3315,7 +3352,7 @@ function BaliBahasaApp() {
 
         {injectedKind ? (
           <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
-            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "style" ? `🔀 One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "dialogue" ? `🎧 Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
+            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "style" ? `🔀 One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "builder" ? "🧩 Word order — words you've just met" : injectedKind === "dialogue" ? `🎧 Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
               const p = AFFIX_BY_ID.get(current.affixId);
               if (!p) return "🧱 Word building";
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`affix-mean-${p.id}-`) || id.startsWith(`affix-build-${p.id}-`));
