@@ -14,7 +14,7 @@
 //
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path).
 
-export const DATASET_VERSION = "3.4.1";
+export const DATASET_VERSION = "3.6.1";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -831,8 +831,8 @@ const appointmentPhrases = [
 /* ------------------------------------------------------------------ */
 
 const addressWords = [
-  makeWord("adr001", "Pak", "Sir / Mr", "address", 1, ["address"], { note: "Short for Bapak. For men older than you or in a service role." }),
-  makeWord("adr002", "Bu", "Ma'am / Mrs", "address", 1, ["address"], { note: "Short for Ibu. For women older than you or in a service role." }),
+  makeWord("adr001", "Pak", "Sir / Mr", "address", 1, ["address"], { note: "Short for Bapak — both are right. For men older than you or in a service role.", also: ["Bapak"] }),
+  makeWord("adr002", "Bu", "Ma'am / Mrs", "address", 1, ["address"], { note: "Short for Ibu — both are right. For women older than you or in a service role.", also: ["Ibu"] }),
   makeWord("adr003", "Mas", "young man (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young men in shops and cafés." }),
   makeWord("adr004", "Mbak", "young woman (polite address)", "address", 1, ["address"], { note: "Javanese-origin. Widely used for young women in shops and cafés." }),
   makeWord("adr007", "Kak", "older sibling (polite, any gender)", "address", 2, ["address"], { note: "Short for Kakak. Common, friendly, and safe with young adults." }),
