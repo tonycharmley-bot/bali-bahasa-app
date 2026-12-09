@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.5.0";
-const APP_VERSION_LABEL = "Version 3.5 — Install & Move Progress";
+const APP_VERSION = "3.6.0";
+const APP_VERSION_LABEL = "Version 3.6 — Beginner Friendly";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const INSTALL_DISMISS_KEY = "bali-bahasa-install-dismissed"; // per device: when "Not now" was tapped
@@ -871,6 +871,12 @@ function blankUser() {
     streakFreezes: 0,
     dailyGoal: DEFAULT_DAILY_GOAL,
     lessonLength: null, // 12 / 20 / 40 questions; null = follow the daily goal
+    answerStyle: "auto", // auto | tap | type
+    placedAt: "", // date of the last level assessment
+    placedLevel: 0,
+    placementSeed: {}, // { [level]: [drill ids] } reviews seeded from the assessment
+    placementTrack: { n: 0, ok: 0 }, // answers in the week after the assessment
+    weekCheckDone: false,
     daily: { date: "", xp: 0, answered: 0, correct: 0 },
     history: {},
     streakNotice: null,
@@ -1030,6 +1036,125 @@ export function dailyPatch(u, today, { xp = 0, answered = 0, correct = 0 }) {
     goalHit = true;
   }
   return { patch, goalHit, bonusCoins: goalHit ? DAILY_GOAL_BONUS_COINS : 0 };
+}
+
+/* ---------- Answer style: tap instead of typing for beginners ---------- */
+const TAP_MAX_LEVEL = 2; // Auto: Levels 1–2 answer by tapping…
+// …until the memory model says a word has stuck (then it's typed), or straight away in Stretch mode.
+const ANSWER_STYLES = [
+  { id: "auto", label: "Auto", about: "Tap at Levels 1–2, then type each word once it has stuck. Recommended." },
+  { id: "tap", label: "Tap", about: "Always choose words or build answers from tiles — no keyboard." },
+  { id: "type", label: "Type", about: "Always type answers — the strongest practice." }
+];
+const TAP_INSTRUCTIONS = {
+  "pick-id": "Choose the Bahasa Indonesia",
+  "pick-en": "Choose the English meaning",
+  tiles: "Build it from the words",
+  spell: "Spell it with the letters"
+};
+const SPARE_LETTERS = "aiuekmnrstgl";
+const stripPunct = (w) => w.replace(/[.,!?;:"'()]/g, "");
+
+// Three wrong answers that look like the right one (same first letter, similar length) so tapping isn't guessing.
+export function similarChoices(answer, pool, n = 3, rnd = Math.random) {
+  const a = normalize(answer);
+  const seen = new Set([a]);
+  return pool
+    .filter((w) => w && !seen.has(normalize(w)) && seen.add(normalize(w)))
+    .map((w) => {
+      const x = normalize(w);
+      let score = rnd();
+      if (x[0] === a[0]) score += 2;
+      if (Math.abs(x.length - a.length) <= 2) score += 1;
+      if (x.split(" ").length === a.split(" ").length) score += 1;
+      return [w, score];
+    })
+    .sort((p, q) => q[1] - p[1])
+    .slice(0, n)
+    .map((x) => x[0]);
+}
+
+// Sentence → word tiles (plus a couple of spare words). Word → letter tiles (plus spare letters).
+export function wordTiles(answer, spareWords = []) {
+  const words = String(answer).split(/\s+/).map(stripPunct).filter(Boolean);
+  const lower = new Set(words.map((w) => w.toLowerCase()));
+  const spares = spareWords.map(stripPunct).filter((w) => w && !lower.has(w.toLowerCase())).slice(0, 2);
+  return shuffle([...words, ...spares]);
+}
+export function letterTiles(answer, rnd = Math.random) {
+  const letters = stripPunct(String(answer).toLowerCase()).replace(/\s+/g, "").split("");
+  const spares = [0, 1].map(() => SPARE_LETTERS[Math.floor(rnd() * SPARE_LETTERS.length)]);
+  return shuffle([...letters, ...spares]);
+}
+
+/* ---------- First-lesson assessment: adaptive, tap only ---------- */
+const ASSESS_MAX = 15; // questions at most (~3 minutes)
+const ASSESS_BLOCK = 3; // questions per level before moving up or down
+const ASSESS_PASS = 2; // 2 of 3 right = that level is passed
+const ASSESS_TYPES = ["word-choice", "word-en-id", "listening", "builder"];
+
+// One answer in: record it, and after each block of 3 decide that level (on all its answers so far).
+// Passed → move up; failed → move down. Before stopping, the two levels either side of the line
+// get at least 6 questions each, so one unlucky guess doesn't decide your level. 15 questions at most.
+const ASSESS_CONFIRM = 6;
+export function assessStep(pl, id, ok) {
+  const asked = [...(pl.asked || []), { id, level: pl.cur, ok }];
+  let { cur, block = 0 } = pl;
+  const passed = { ...(pl.passed || {}) };
+  const failed = { ...(pl.failed || {}) };
+  let done = false;
+  block += 1;
+  if (block >= ASSESS_BLOCK) {
+    const at = (l) => asked.filter((x) => x.level === l);
+    const mine = at(cur);
+    const right = mine.filter((x) => x.ok).length;
+    const pass = right / mine.length >= ASSESS_PASS / ASSESS_BLOCK - 0.01;
+    passed[cur] = pass;
+    failed[cur] = !pass;
+    const n = (l) => at(l).length;
+    if (pass) {
+      if (cur >= levelRoadmap.length) done = true;
+      else if (failed[cur + 1]) {
+        if (n(cur) < ASSESS_CONFIRM) { /* ask this level again */ } else if (n(cur + 1) < ASSESS_CONFIRM) cur += 1;
+        else done = true;
+      } else cur += 1;
+    } else if (cur <= 1) {
+      if (n(1) >= ASSESS_CONFIRM || right === 0) done = true;
+    } else if (passed[cur - 1]) {
+      if (n(cur) < ASSESS_CONFIRM) { /* ask this level again */ } else if (n(cur - 1) < ASSESS_CONFIRM) cur -= 1;
+      else done = true;
+    } else cur -= 1;
+    block = 0;
+  }
+  if (asked.length >= ASSESS_MAX) done = true;
+  return { ...pl, asked, cur, block, passed, failed, done };
+}
+
+// Highest level passed → start at the next one.
+export function assessResult(pl) {
+  const passedLevels = Object.keys(pl.passed || {}).filter((k) => pl.passed[k]).map(Number);
+  const passedMax = passedLevels.length ? Math.max(...passedLevels) : 0;
+  return { passedMax, startLevel: passedMax ? Math.min(levelRoadmap.length, passedMax + 1) : 1 };
+}
+
+// Next question at a level: rotate the kinds (word meaning, choose the Bahasa word, listening, sentence building).
+export function pickAssessItem(pl, level, rnd = Math.random) {
+  const lc = levelContent[level - 1];
+  if (!lc) return null;
+  const asked = new Set((pl.asked || []).map((x) => x.id));
+  const fresh = (list) => list.filter((d) => !asked.has(d.id) && !OPTIONAL_TOPIC_IDS.has(d.topicId) && !d.lines);
+  const byType = {
+    "word-choice": fresh(lc.wordDrills.filter((d) => d.type === "word-choice")),
+    "word-en-id": fresh(lc.wordDrills.filter((d) => d.type === "word-en-id")),
+    listening: fresh(lc.phraseDrills.listening || []),
+    builder: fresh(lc.phraseDrills.builder || [])
+  };
+  const start = (pl.asked || []).length % ASSESS_TYPES.length;
+  for (let i = 0; i < ASSESS_TYPES.length; i += 1) {
+    const list = byType[ASSESS_TYPES[(start + i) % ASSESS_TYPES.length]];
+    if (list.length) return list[Math.floor(rnd() * list.length)];
+  }
+  return null;
 }
 
 // Placement test: a few recall questions from each of the first levels.
@@ -1748,6 +1873,7 @@ function BaliBahasaApp() {
       case "pack": return content.typing.filter((d) => selectedPack.topics.includes(d.topicId));
       case "phrasebook": return content.phrasebook;
       case "placement": {
+        if (user.placement?.adaptive) return [drillById.get(user.placement.nextId)].filter(Boolean);
         const done = user.placement?.results || {};
         return (user.placement?.items || []).filter((x) => !(x.id in done)).map((x) => drillById.get(x.id)).filter(Boolean);
       }
@@ -1787,6 +1913,44 @@ function BaliBahasaApp() {
     [current?.id, drillNonce]);
   const currentTiles = useMemo(() => (current?.type === "builder" ? shuffle(current.tiles || []) : []),
     [current?.id, drillNonce]);
+
+  // Tap instead of typing? Auto: Levels 1–2 (and the assessment) until a word has stuck; never in Stretch mode.
+  const wantsTap = (d) => {
+    if (!d || !["word-id-en", "word-en-id", "typing"].includes(d.type)) return false;
+    const style = user.answerStyle || "auto";
+    if (style === "type") return false;
+    if (style === "tap" || user.currentFlow === "placement") return true;
+    if ((user.currentLevel || 1) > TAP_MAX_LEVEL || adaptiveMode === "stretch") return false;
+    const m = user.memory?.[d.statsId || d.id];
+    return !(m && m.s >= MEMORY_KNOWN_DAYS && (m.days ?? 2) >= 2);
+  };
+  // How a typing question is answered by tapping — fixed for as long as the question is on screen.
+  const tapPres = useMemo(() => {
+    const d = current;
+    if (!wantsTap(d)) return null;
+    const answer = d.answers[0];
+    const single = !/\s/.test(answer.trim());
+    if (d.type === "word-id-en") {
+      const engPool = allWords.filter((w) => !w.ageGate && !d.answers.some((a) => normalize(a) === normalize(w.eng)) && normalize(w.idn) !== normalize(d.prompt)).map((w) => w.eng);
+      return { kind: "pick-en", options: shuffle([answer, ...similarChoices(answer, shuffle(engPool).slice(0, 60))]) };
+    }
+    if (d.topicId === AFFIX_TOPIC_ID) {
+      const affixWords = WORD_BUILDING.flatMap((p) => p.examples.map((e) => e[2]));
+      if (single && answer.length <= 10 && Math.random() < 0.5) return { kind: "spell", tiles: letterTiles(answer) };
+      return { kind: "pick-id", options: shuffle([answer, ...similarChoices(answer, affixWords)]) };
+    }
+    if (d.type === "word-en-id") {
+      if (single && answer.length <= 8 && Math.random() < 0.45) return { kind: "spell", tiles: letterTiles(answer) };
+      const idnPool = allWords.filter((w) => !w.ageGate && !OPTIONAL_TOPIC_IDS.has(w.topicId) && normalize(w.eng) !== normalize(d.prompt)).map((w) => w.idn);
+      return { kind: "pick-id", options: shuffle([answer, ...similarChoices(answer, idnPool)]) };
+    }
+    // Phrases: build from word tiles (with two spare words from other phrases).
+    if (!single) {
+      const spare = shuffle(allPhrases.filter((ph) => ph.topicId === d.topicId).flatMap((ph) => String(ph.idn).split(/\s+/))).slice(0, 8);
+      return { kind: "tiles", tiles: wordTiles(answer, spare) };
+    }
+    return answer.length <= 10 ? { kind: "spell", tiles: letterTiles(answer) } : { kind: "pick-id", options: shuffle([answer, ...similarChoices(answer, allWords.map((w) => w.idn))]) };
+  }, [current?.id, drillNonce, user.answerStyle, user.currentFlow]);
 
   /* ---------- audio ---------- */
 
@@ -2157,6 +2321,18 @@ function BaliBahasaApp() {
       nextDrill(); // no session break in the middle of a test
       return;
     }
+    if (user.currentFlow === "placement" && user.placement?.adaptive) {
+      const pl = assessStep(user.placement, current.id, Boolean(user.placement.results?.[current.id]));
+      const next = pl.done ? null : pickAssessItem(pl, pl.cur);
+      if (!next) {
+        finishAssessment(pl);
+        return;
+      }
+      clearTimer();
+      lockRef.current = false; // ready for the next answer
+      updateUser({ placement: { ...pl, nextId: next.id }, currentDrillId: next.id, feedback: null, firstMiss: null, speakTry: null, builderAnswer: [], injected: null, lastCorrectAnswer: "" });
+      return;
+    }
     if (user.currentFlow === "placement") {
       const items = user.placement?.items || [];
       if (items.every((x) => x.id in (user.placement?.results || {}))) {
@@ -2173,10 +2349,100 @@ function BaliBahasaApp() {
     nextDrill();
   };
 
-  const startPlacement = () => {
-    const items = buildPlacement();
-    startFlow("placement", null, { started: true, placement: { items, results: {} } });
+  // First-lesson assessment: start mid-way (Level 2 for "a little", 3 for "quite a bit") and move up or down.
+  const startAssessment = (fromLevel, retake = false) => {
+    const pl = { adaptive: true, start: fromLevel, cur: fromLevel, block: 0, blockRight: 0, passed: {}, failed: {}, asked: [], results: {}, retake, prevLevel: user.currentLevel || 1 };
+    const first = pickAssessItem(pl, fromLevel);
+    if (!first) return;
+    startFlow("placement", null, { started: true, placement: { ...pl, nextId: first.id } });
   };
+
+  // Words from levels you place past come back as quick reviews over the next week, not as new lessons.
+  const seedLevels = (levels) => {
+    const memory = { ...(user.memory || {}) };
+    const schedule = { ...(user.reviewSchedule || {}) };
+    const seed = { ...(user.placementSeed || {}) };
+    let i = 0;
+    levels.forEach((lvl) => {
+      const ids = [];
+      (levelContent[lvl - 1]?.wordDrills || []).filter((d) => d.type === "word-id-en").forEach((d) => {
+        if (memory[d.id]) return;
+        const due = 2 + (i % 6); // spread over a week so reviews trickle in
+        i += 1;
+        memory[d.id] = { s: due, d: 5, first: today, last: today, reps: 1, lapses: 0, days: 1 };
+        schedule[d.id] = { interval: due, nextReview: addDays(due), lastResult: "placed", grade: 3 };
+        ids.push(d.id);
+      });
+      seed[lvl] = ids;
+    });
+    return { memory, reviewSchedule: schedule, placementSeed: seed };
+  };
+
+  // Move back down to a level (week-one check, or a retake that came out lower).
+  const goBackToLevel = (lvl) => {
+    const memory = { ...(user.memory || {}) };
+    const schedule = { ...(user.reviewSchedule || {}) };
+    const seed = { ...(user.placementSeed || {}) };
+    Object.keys(seed).map(Number).filter((l) => l >= lvl).forEach((l) => {
+      (seed[l] || []).forEach((id) => {
+        if (memory[id]?.reps === 1) delete memory[id]; // only ones you never actually answered
+        if (schedule[id]?.lastResult === "placed") delete schedule[id];
+      });
+      delete seed[l];
+    });
+    updateUser({
+      currentLevel: lvl,
+      learningStage: "intro",
+      completedLevels: (user.completedLevels || []).filter((l) => l < lvl),
+      placedLevel: lvl,
+      weekCheckDone: true,
+      memory,
+      reviewSchedule: schedule,
+      placementSeed: seed,
+      activeTab: "learn",
+      currentFlow: null,
+      feedback: null
+    });
+  };
+
+  const finishAssessment = (pl) => {
+    clearTimer();
+    lockRef.current = false;
+    const { passedMax, startLevel: placeLevel } = assessResult(pl);
+    const prev = pl.prevLevel || 1;
+    const moveUp = !pl.retake || placeLevel > prev;
+    const asked = pl.asked || [];
+    const words = (lvl) => (levelContent[lvl - 1]?.words || []).length;
+    const correctWords = asked.filter((a) => a.ok && /^word-/.test(a.id) && a.level >= placeLevel).length;
+    const estWords = Array.from({ length: placeLevel - 1 }, (_, i) => words(i + 1)).reduce((a, b) => a + b, 0) + correctWords;
+    const levelsPassed = Array.from({ length: placeLevel - 1 }, (_, i) => i + 1);
+    const startMode = asked.length && asked.filter((a) => a.ok).length / asked.length >= 0.9 ? "stretch" : "steady";
+    const apply = moveUp
+      ? {
+          ...seedLevels(levelsPassed.filter((l) => !(user.completedLevels || []).includes(l))),
+          completedLevels: Array.from(new Set([...(user.completedLevels || []), ...levelsPassed])),
+          currentLevel: Math.max(pl.retake ? prev : 1, placeLevel),
+          learningStage: placeLevel > (pl.retake ? prev : 1) || !pl.retake ? "intro" : user.learningStage,
+          placedAt: today,
+          placedLevel: placeLevel,
+          placementTrack: { n: 0, ok: 0 },
+          weekCheckDone: false
+        }
+      : {};
+    updateUser({
+      ...apply,
+      activeTab: "placement-result",
+      placement: { ...pl, passedMax, startLevel: placeLevel, estWords, applied: moveUp, score: asked.filter((a) => a.ok).length, mode: startMode },
+      // The check deliberately probes harder levels, so misses there don't count against you:
+      // start in Steady, or Stretch if you got nearly everything right.
+      recentResults: startMode === "stretch" ? Array(SUPPORT_WINDOW).fill(true) : [],
+      currentFlow: "level",
+      feedback: null,
+      session: blankSession()
+    });
+    playSound("level-up");
+  };
+
   const finishPlacement = () => {
     clearTimer();
     lockRef.current = false;
@@ -2474,8 +2740,8 @@ function BaliBahasaApp() {
     startFlow("level", "word-choice", { started: true });
     applyWelcomeName();
   };
-  const startPlacementFromWelcome = () => {
-    startPlacement();
+  const startAssessmentFromWelcome = (fromLevel) => {
+    startAssessment(fromLevel);
     applyWelcomeName();
   };
 
@@ -2551,7 +2817,7 @@ function BaliBahasaApp() {
     const retrying = user.firstMiss?.id === current.id;
 
     // Multiple choice & listening: a wrong first tap gets a second chance — the answer isn't revealed yet.
-    if (!ok && !showOnly && !retrying && !isGraded && current.optionSource) {
+    if (!ok && !showOnly && !retrying && !isGraded && (current.optionSource || opts.tap === "pick")) {
       lockRef.current = false;
       playSound("wrong");
       buzz([30, 40, 30]);
@@ -2566,8 +2832,13 @@ function BaliBahasaApp() {
       ? (ok && !showOnly ? 3 : 1)
       : speech
         ? (speech.score === 5 && !speakAttempts ? 3 : 2)
-        : gradeAnswer({ ok, shown: showOnly, retry: retrying || (speech && speakAttempts > 0), typo: result.typo, hint: hinted, slow: speed.slow, fast: speed.fast && !opts.selfReport });
-    const statsPatch = updateStats(statsId, ok ? (retrying || (speech && speakAttempts > 0) ? "retry" : "correct") : showOnly ? "shown" : "wrong", grade);
+        : gradeAnswer({ ok, shown: showOnly, retry: retrying || (speech && speakAttempts > 0), typo: result.typo, hint: hinted, slow: speed.slow, fast: speed.fast && !opts.selfReport && !opts.tap });
+    // Tapping is easier than typing, so a tapped answer counts as a weaker memory (it comes back sooner).
+    const finalGrade = ok && opts.tap ? Math.min(grade, opts.tap === "pick" ? 2 : 3) : grade;
+    const statsPatch = updateStats(statsId, ok ? (retrying || (speech && speakAttempts > 0) ? "retry" : "correct") : showOnly ? "shown" : "wrong", finalGrade);
+    // Week after the assessment: keep a tally so we can offer an easier level if it's too hard.
+    const placedRecently = user.placedAt && user.placedLevel > 1 && daysBetween(user.placedAt, today) <= 7 && user.currentFlow !== "placement" && !isFlash && !isSpeak;
+    const trackPatch = placedRecently && !showOnly ? { placementTrack: { n: (user.placementTrack?.n || 0) + 1, ok: (user.placementTrack?.ok || 0) + (ok ? 1 : 0) } } : {};
     // Spot check on an "I know it" word: right = stays known; wrong = back into lessons.
     const isSpot = injectedKind === "spotcheck";
     const spotPatch = isSpot
@@ -2625,12 +2896,13 @@ function BaliBahasaApp() {
         isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
         isSpot ? "🔍 Still know it — it stays out of your lessons." : "",
         nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
-        !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${grade === 4 ? " — quick and sure 💨" : grade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
+        !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${opts.tap ? "" : finalGrade === 4 ? " — quick and sure 💨" : finalGrade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
       ].filter(Boolean);
 
       updateUser({
         ...statsPatch,
         ...spotPatch,
+        ...trackPatch,
         ...levelPatch,
         ...daily.patch,
         score: user.score + gained,
@@ -2667,6 +2939,7 @@ function BaliBahasaApp() {
       updateUser({
         ...statsPatch,
         ...spotPatch,
+        ...trackPatch,
         ...testPatch,
         daily: daily.patch.daily,
         answeredHistory: daily.patch.answeredHistory,
@@ -2998,6 +3271,8 @@ function BaliBahasaApp() {
     const inputPlaceholder = current.type === "word-id-en" ? "Type English meaning" : "Type Bahasa Indonesia";
     const builderIdx = user.builderAnswer.filter((i) => Number.isInteger(i) && i < currentTiles.length);
     const builderText = builderIdx.map((i) => currentTiles[i]).join(" ");
+    const tapIdx = tapPres?.tiles ? user.builderAnswer.filter((i) => Number.isInteger(i) && i < tapPres.tiles.length) : [];
+    const tapText = tapPres?.tiles ? tapIdx.map((i) => tapPres.tiles[i]).join(tapPres.kind === "spell" ? "" : " ") : "";
 
     const inLevel = user.currentFlow === "level";
     const s = inLevel ? stageStats(user.learningStage) : null;
@@ -3057,7 +3332,7 @@ function BaliBahasaApp() {
         ) : null}
 
         <div style={{ ...styles.muted, marginTop: 14 }}>
-          {current.instruction}
+          {tapPres && !user.feedback ? TAP_INSTRUCTIONS[tapPres.kind] : current.instruction}
           {current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
           {current.register === "vulgar" ? <span style={styles.smallBadge}>offensive</span> : null}
         </div>
@@ -3173,6 +3448,32 @@ function BaliBahasaApp() {
               <button style={{ ...styles.button, width: "100%", marginTop: 4 }} onClick={() => setPracticeOpen(true)}>✍️ Practise typing it</button>
             )
           ) : null
+        ) : isTyping && tapPres ? (
+          tapPres.kind === "pick-id" || tapPres.kind === "pick-en" ? (
+            <div style={{ display: "grid", gap: 8, marginTop: 12 }} data-tap-kind={tapPres.kind}>
+              {missed.length ? (
+                <div style={{ ...styles.bad, padding: "10px 12px" }}>
+                  <strong>Not quite — try once more.</strong>
+                </div>
+              ) : null}
+              {tapPres.options.map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option, false, { tap: "pick" })}>{option}</button>)}
+            </div>
+          ) : (
+            <div data-tap-kind={tapPres.kind}>
+              <div style={{ ...styles.item, minHeight: 58, marginBottom: 10, marginTop: 12, ...(tapPres.kind === "spell" ? { fontSize: 24, letterSpacing: 2, fontWeight: 800, display: "flex", alignItems: "center", flexWrap: "wrap" } : {}) }}>
+                {tapIdx.length ? tapIdx.map((tileIdx, pos) => (
+                  <button key={`a-${tileIdx}`} style={{ ...styles.button, margin: 3, ...(tapPres.kind === "spell" ? { minWidth: 40, padding: "0 8px", fontSize: 18 } : {}) }} disabled={answered} onClick={() => updateUser({ builderAnswer: tapIdx.filter((_, q) => q !== pos) })}>{tapPres.tiles[tileIdx]}</button>
+                )) : <div style={{ ...styles.muted, fontSize: 15, letterSpacing: 0, fontWeight: 500 }}>{tapPres.kind === "spell" ? "Tap the letters in order." : "Tap the words in order."}</div>}
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {tapPres.tiles.map((w, i) => {
+                  const used = tapIdx.includes(i);
+                  return <button key={`t-${i}`} data-tile={w} style={{ ...styles.button, opacity: used ? 0.25 : 1, ...(tapPres.kind === "spell" ? { minWidth: 44, fontSize: 18, padding: "0 10px" } : {}) }} disabled={used || answered} onClick={() => updateUser({ builderAnswer: [...tapIdx, i] })}>{w}</button>;
+                })}
+              </div>
+              {!answered ? <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} disabled={!tapIdx.length} onClick={() => submitAnswer(tapText, false, { tap: tapPres.kind })}>Check</button> : null}
+            </div>
+          )
         ) : isTyping ? (
           <>
             <div style={{ display: "flex", gap: 8 }}>
@@ -3228,6 +3529,7 @@ function BaliBahasaApp() {
           {(() => {
             if (answered) return <button style={styles.primary} onClick={advance}>Next →</button>;
             const graded = (inLevel && user.learningStage === "test") || injectedKind === "checkpoint" || injectedKind === "spotcheck" || user.currentFlow === "placement";
+            if (user.currentFlow === "placement") return <div />;
             return graded
               ? <button style={styles.button} onClick={nextDrill}>Skip</button>
               : <button style={styles.button} onClick={markKnown} title="Never show this as a learning item again">I know it ✓</button>;
@@ -3393,6 +3695,22 @@ function BaliBahasaApp() {
           {Object.keys(profiles).length > 1 ? <button style={{ ...styles.button, minHeight: 32, fontSize: 12, padding: "0 10px" }} onClick={() => setShowProfileManager(true)}>Switch learner</button> : null}
         </div>
         {renderInstallCard("home")}
+        {(() => {
+          // Week-one check: placed above Level 1 but finding it hard → offer the level below.
+          const t = user.placementTrack || {};
+          const struggling = user.placedLevel > 1 && user.currentLevel === user.placedLevel && !user.weekCheckDone && user.placedAt && daysBetween(user.placedAt, today) <= 7 && (t.n || 0) >= 20 && (t.ok || 0) / t.n < 0.6;
+          if (!struggling) return null;
+          return (
+            <div style={{ ...styles.card, border: "1px solid rgba(250,204,21,.4)" }}>
+              <h3 style={{ marginTop: 0 }}>Finding Level {user.currentLevel} hard?</h3>
+              <p style={{ ...styles.muted, fontSize: 14, marginTop: 0 }}>You've got {Math.round(((t.ok || 0) / t.n) * 100)}% right since your level check. Going back a level builds the basics first — you'll move up quickly.</p>
+              <div style={styles.grid2}>
+                <button style={styles.primary} onClick={() => goBackToLevel(user.currentLevel - 1)}>Go back to Level {user.currentLevel - 1}</button>
+                <button style={styles.button} onClick={() => updateUser({ weekCheckDone: true })}>Keep going</button>
+              </div>
+            </div>
+          );
+        })()}
 
         <div style={styles.hero}>
           <div style={{ ...styles.row, alignItems: "center" }}>
@@ -3550,8 +3868,53 @@ function BaliBahasaApp() {
     );
   };
 
+  const renderAssessmentResult = () => {
+    const pl = user.placement || {};
+    const lvl = pl.startLevel || 1;
+    const info = levelRoadmap[lvl - 1];
+    const asked = pl.asked || [];
+    const levels = Array.from(new Set(asked.map((a) => a.level))).sort((a, b) => a - b);
+    const mode = pl.mode || "steady";
+    const lower = pl.retake && !pl.applied && lvl < (pl.prevLevel || 1);
+    return (
+      <div style={{ ...styles.card, textAlign: "center" }}>
+        <div style={{ fontSize: 58 }}>{lvl > 1 ? "🚀" : "🌱"}</div>
+        <h1 style={{ margin: "6px 0" }}>{lower ? `This came out at Level ${lvl}` : `You're starting at Level ${lvl}`}</h1>
+        <p style={{ ...styles.text, margin: 0 }}>{info?.title}</p>
+        <p style={{ ...styles.muted, marginTop: 8 }}>You got {pl.score || 0} of {asked.length} right{pl.estWords ? ` · you already know about ${pl.estWords} words` : ""}.</p>
+        <div style={{ display: "grid", gap: 8, marginTop: 14, textAlign: "left" }}>
+          {levels.map((l) => {
+            const mine = asked.filter((a) => a.level === l);
+            const ok = pl.passed?.[l];
+            return (
+              <div key={l} style={{ ...styles.item, display: "flex", justifyContent: "space-between" }}>
+                <span><strong>Level {l}</strong> · {levelRoadmap[l - 1].title}</span>
+                <span style={{ color: ok ? "#86efac" : "#94a3b8" }}>{mine.filter((a) => a.ok).length}/{mine.length} {ok ? "✓" : ""}</span>
+              </div>
+            );
+          })}
+        </div>
+        <div style={{ ...styles.item, textAlign: "left", marginTop: 12, fontSize: 14, display: "grid", gap: 6 }}>
+          <strong>Your plan</strong>
+          <span>✍️ {lvl <= TAP_MAX_LEVEL && (user.answerStyle || "auto") !== "type" ? "Answer by tapping words and tiles; each word switches to typing once it has stuck." : "Type your answers — the fastest way to remember."}</span>
+          <span>{ADAPTIVE[mode].icon} Starting in {ADAPTIVE[mode].label} mode — {ADAPTIVE[mode].about.charAt(0).toLowerCase() + ADAPTIVE[mode].about.slice(1)}</span>
+          {lvl > 1 ? <span>🔁 Words from Levels 1{lvl > 2 ? `–${lvl - 1}` : ""} come back as quick reviews this week, to confirm you know them.</span> : <span>🌱 Short lessons from the most useful words first.</span>}
+        </div>
+        {lower ? (
+          <>
+            <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => goBackToLevel(lvl)}>Go back to Level {lvl}</button>
+            <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => updateUser({ activeTab: "learn" })}>Stay at Level {pl.prevLevel}</button>
+          </>
+        ) : (
+          <button style={{ ...styles.primary, width: "100%", marginTop: 12, minHeight: 56 }} onClick={() => startLevel()}>▶ Start my first lesson</button>
+        )}
+      </div>
+    );
+  };
+
   const renderPlacementResult = () => {
     const pl = user.placement || {};
+    if (pl.adaptive) return renderAssessmentResult();
     const items = pl.items || [];
     const res = pl.results || {};
     const passed = pl.passed || 0;
@@ -4124,6 +4487,16 @@ function BaliBahasaApp() {
               </div>
             );
           })()}
+          <h4 style={{ margin: "14px 0 8px" }}>Answer style</h4>
+          <div role="group" aria-label="Answer style" style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
+            {ANSWER_STYLES.map((o) => (
+              <button key={o.id} aria-pressed={(user.answerStyle || "auto") === o.id} style={{ ...styles.button, minHeight: 38, fontSize: 13, padding: "0 6px", ...((user.answerStyle || "auto") === o.id ? styles.active : {}) }} onClick={() => updateUser({ answerStyle: o.id })}>
+                {o.label}{o.id === "auto" ? " ★" : ""}
+              </button>
+            ))}
+          </div>
+          <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(ANSWER_STYLES.find((o) => o.id === (user.answerStyle || "auto")) || ANSWER_STYLES[0]).about}</p>
+          <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => startAssessment(Math.min(levelRoadmap.length, Math.max(2, user.currentLevel || 1)), true)}>🧭 Retake the level check (3 min)</button>
           <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
           {renderPriorityChips()}
           <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>Reviews come just before you'd forget each word. Mostly right → lessons speed up. Struggling → more practice and hints.</p>
@@ -4278,9 +4651,13 @@ function BaliBahasaApp() {
             {renderPriorityChips()}
             <h3 style={{ marginBottom: 8 }}>Daily goal</h3>
             {renderGoalPicker()}
-            <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 60 }} onClick={startFromBeginning}>▶ Start my first lesson</button>
-            <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={startPlacementFromWelcome}>I know some Bahasa — placement test (3 min)</button>
-            <p style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>{PLACEMENT_LEVELS * PLACEMENT_PER_LEVEL} quick questions. Get {PLACEMENT_PASS} of {PLACEMENT_PER_LEVEL} right for a level to skip it.</p>
+            <h3 style={{ marginBottom: 8 }}>Have you learned any Indonesian before?</h3>
+            <div style={{ display: "grid", gap: 8 }}>
+              <button style={{ ...styles.primary, width: "100%", minHeight: 56 }} onClick={startFromBeginning}>🌱 None — start from scratch</button>
+              <button style={{ ...styles.button, width: "100%", minHeight: 50 }} onClick={() => startAssessmentFromWelcome(2)}>🙂 A little</button>
+              <button style={{ ...styles.button, width: "100%", minHeight: 50 }} onClick={() => startAssessmentFromWelcome(3)}>💪 Quite a bit</button>
+            </div>
+            <p style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>“A little” or “Quite a bit” starts with a quick check (about 3 minutes, all tapping) so lessons start at the right level.</p>
           </div>
           <div style={styles.card}>
             <h3 style={{ marginTop: 0 }}>Moving from another phone?</h3>
