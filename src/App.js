@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.6.2";
-const APP_VERSION_LABEL = "Version 3.6 — Beginner Friendly";
+const APP_VERSION = "3.7.0";
+const APP_VERSION_LABEL = "Version 3.7 — Mic Visualiser";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const INSTALL_DISMISS_KEY = "bali-bahasa-install-dismissed"; // per device: when "Not now" was tapped
@@ -877,6 +877,7 @@ function blankUser() {
     dailyGoal: DEFAULT_DAILY_GOAL,
     lessonLength: null, // 12 / 20 / 40 questions; null = follow the daily goal
     answerStyle: "auto", // auto | tap | type
+    micVisual: "on", // live waveform while speaking: on | off
     placedAt: "", // date of the last level assessment
     placedLevel: 0,
     placementSeed: {}, // { [level]: [drill ids] } reviews seeded from the assessment
@@ -1445,6 +1446,119 @@ const styles = {
 /* ------------------------------------------------------------------ */
 
 // Safety net: if a screen crashes, show what happened and a way out instead of a blank or frozen app.
+/* ---------- Mic visualiser: a live waveform while you speak ---------- */
+const MIC_PULSE_KEY = "bali-bahasa-mic-pulse"; // this phone uses the simple animation (live waveform clashed with the mic)
+const MIC_QUIET_LEVEL = 0.02; // below this (RMS) for 2 s = "speak a bit louder"
+
+// Live: opens the mic a moment after speech recognition starts and draws the sound wave.
+// Pulse: a gentle "listening" animation that never touches the mic (iPhone, or phones where live clashed).
+function MicMeter({ active, live, peakRef }) {
+  const canvasRef = useRef(null);
+  const [quiet, setQuiet] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!active || !live) return undefined;
+    let stream = null;
+    let ctx = null;
+    let raf = 0;
+    let cancelled = false;
+    const startedAt = Date.now();
+    if (peakRef) peakRef.current = 0;
+    setQuiet(false);
+    const timer = setTimeout(async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        ctx = new AC();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+        let wasQuiet = false;
+        let loudAt = 0;
+        const draw = () => {
+          const canvas = canvasRef.current;
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 1) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / data.length);
+          if (peakRef) peakRef.current = Math.max(peakRef.current || 0, rms);
+          if (rms > MIC_QUIET_LEVEL) loudAt = Date.now();
+          const nowQuiet = Date.now() - startedAt > 2000 && Date.now() - Math.max(loudAt, startedAt) > 2000;
+          if (nowQuiet !== wasQuiet) {
+            wasQuiet = nowQuiet;
+            setQuiet(nowQuiet);
+          }
+          if (canvas) {
+            const dpr = window.devicePixelRatio || 1;
+            const w = canvas.clientWidth;
+            const h = canvas.clientHeight;
+            if (canvas.width !== Math.round(w * dpr)) {
+              canvas.width = Math.round(w * dpr);
+              canvas.height = Math.round(h * dpr);
+            }
+            const g = canvas.getContext("2d");
+            g.setTransform(dpr, 0, 0, dpr, 0, 0);
+            g.clearRect(0, 0, w, h);
+            // Soft level glow behind the wave
+            g.fillStyle = `rgba(16,185,129,${Math.min(0.25, rms * 2.5)})`;
+            g.fillRect(0, 0, w, h);
+            // The wave itself, boosted so normal speech fills the box
+            const gain = Math.min(5, 0.24 / Math.max(rms, 0.02));
+            g.lineWidth = 2.5;
+            g.strokeStyle = rms > MIC_QUIET_LEVEL ? "#34d399" : "#64748b";
+            g.beginPath();
+            const step = Math.max(1, Math.floor(data.length / w));
+            for (let x = 0, i = 0; x < w && i < data.length; x += 1, i += step) {
+              const v = ((data[i] - 128) / 128) * gain;
+              const y = h / 2 + Math.max(-1, Math.min(1, v)) * (h / 2 - 3);
+              if (x === 0) g.moveTo(x, y);
+              else g.lineTo(x, y);
+            }
+            g.stroke();
+          }
+          raf = window.requestAnimationFrame(draw);
+        };
+        draw();
+      } catch {
+        if (!cancelled) setFailed(true); // no mic access for the visual: fall back to the animation
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      window.cancelAnimationFrame(raf);
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (ctx && ctx.close) ctx.close().catch(() => {});
+    };
+  }, [active, live, peakRef]);
+
+  if (!active) return null;
+  if (!live || failed) {
+    return (
+      <div aria-hidden="true" style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 5, height: 44, marginTop: 10 }}>
+        <style>{"@keyframes bbMicPulse{0%,100%{transform:scaleY(.35);opacity:.45}50%{transform:scaleY(1);opacity:1}}"}</style>
+        {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+          <span key={i} style={{ width: 6, height: 34, borderRadius: 3, background: "#34d399", animation: `bbMicPulse 1s ease-in-out ${i * 0.12}s infinite` }} />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div style={{ marginTop: 10 }}>
+      <canvas ref={canvasRef} data-mic-meter="live" aria-label="Microphone level" style={{ width: "100%", height: 56, display: "block", borderRadius: 14, background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.08)" }} />
+      {quiet ? <div style={{ color: "#fde68a", fontSize: 13, marginTop: 6, textAlign: "center" }}>🔇 Speak a bit louder — or move closer to the phone</div> : null}
+    </div>
+  );
+}
+
 class AppErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -1504,6 +1618,15 @@ function BaliBahasaApp() {
   const [draftPhrase, setDraftPhrase] = useState({ idn: "", eng: "", note: "" });
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [recording, setRecording] = useState(false);
+  const micPeakRef = useRef(0); // loudest sound the visualiser heard while listening
+  const micClashRef = useRef(0); // times the mic heard you but recognition got nothing
+  const [micPulseOnly, setMicPulseOnly] = useState(() => {
+    try {
+      return localStorage.getItem(MIC_PULSE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [voiceMessage, setVoiceMessage] = useState("");
   const [drillNonce, setDrillNonce] = useState(0);
   const [textRevealed, setTextRevealed] = useState(false);
@@ -3006,6 +3129,10 @@ function BaliBahasaApp() {
     }
   };
 
+  // Live waveform only where it's safe: not on iPhone, not where it clashed, and the setting is on.
+  const micLive = (user.micVisual || "on") !== "off" && !micPulseOnly && !(voiceEnvRef.current || {}).ios && Boolean(typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia);
+  const micShown = (user.micVisual || "on") !== "off";
+
   const startVoice = (onText) => {
     const env = voiceEnvRef.current || voiceEnvironment();
     // Tap again while listening = stop.
@@ -3053,6 +3180,21 @@ function BaliBahasaApp() {
       rec.onend = () => {
         clearTimeout(voiceWatchdogRef.current);
         setRecording(false);
+        // The waveform heard you but recognition got nothing, twice in a row: on this phone the two
+        // clash over the mic, so switch to the simple animation for good.
+        if (micLive && !gotResult && (micPeakRef.current || 0) > MIC_QUIET_LEVEL * 2) {
+          micClashRef.current += 1;
+          if (micClashRef.current >= 2) {
+            try {
+              localStorage.setItem(MIC_PULSE_KEY, "1");
+            } catch {
+              /* private mode */
+            }
+            setMicPulseOnly(true);
+            setVoiceMessage("The mic struggled with the live waveform on this phone, so it now shows a simple listening animation. Try again.");
+            return;
+          }
+        } else if (gotResult) micClashRef.current = 0;
         if (started && !gotResult && typeof onText === "function") setVoiceMessage(VOICE_HELP["no-speech"]);
       };
       recognitionRef.current = rec;
@@ -3410,6 +3552,7 @@ function BaliBahasaApp() {
                 {voiceSupported ? (
                   <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening… tap to stop" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
                 ) : null}
+                {voiceSupported && micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
                 <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
                 {!voiceSupported && voiceEnvRef.current.reason && VOICE_HELP[voiceEnvRef.current.reason] && !voiceMessage ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>🎤 {VOICE_HELP[voiceEnvRef.current.reason]}</div> : null}
                 {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
@@ -4023,9 +4166,12 @@ function BaliBahasaApp() {
               {rp.options.map((o) => <button key={o} style={styles.choice} onClick={() => answerRoleplay(o)}>{o}</button>)}
             </div>
             {voiceSupported ? (
-              <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerRoleplay(heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
-                {recording ? "🎙️ Listening… tap to stop" : "🎤 Or say your reply"}
-              </button>
+              <>
+                <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerRoleplay(heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
+                  {recording ? "🎙️ Listening… tap to stop" : "🎤 Or say your reply"}
+                </button>
+                {micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
+              </>
             ) : null}
             {rp.heardMsg ? <div style={{ ...styles.muted, marginTop: 6 }}>{rp.heardMsg}</div> : null}
             {voiceMessage ? <div style={{ ...styles.muted, marginTop: 6 }}>{voiceMessage}</div> : null}
@@ -4595,6 +4741,10 @@ function BaliBahasaApp() {
             <button style={styles.button} onClick={() => setShowProfileManager(true)}>Switch Profile</button>
             <button style={styles.button} onClick={() => updateUser({ muted: !user.muted })}>{user.muted ? "Unmute Sounds" : "Mute Sounds & Vibration"}</button>
             <button style={styles.button} onClick={() => updateUser({ autoPlayAnswer: !user.autoPlayAnswer })}>{user.autoPlayAnswer ? "Auto-play Answer: On" : "Auto-play Answer: Off"}</button>
+            <button style={styles.button} onClick={() => updateUser({ micVisual: (user.micVisual || "on") === "off" ? "on" : "off" })}>{(user.micVisual || "on") === "off" ? "🎙️ Mic visualiser: Off" : "🎙️ Mic visualiser: On"}</button>
+            {micPulseOnly && (user.micVisual || "on") !== "off" ? (
+              <button style={{ ...styles.button, fontSize: 13 }} onClick={() => { try { localStorage.removeItem(MIC_PULSE_KEY); } catch { /* private mode */ } micClashRef.current = 0; setMicPulseOnly(false); }}>Try the live waveform again on this phone</button>
+            ) : null}
             <button style={styles.button} onClick={() => updateUser({ showMature: !user.showMature })}>{user.showMature ? "18+ vulgar words: Shown" : "18+ vulgar words: Hidden"}</button>
             <button style={{ ...styles.button, ...styles.warn }} onClick={() => {
               if (!window.confirm(`Reset all progress for ${activeProfile}? This cannot be undone.`)) return;
