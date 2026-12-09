@@ -5,10 +5,65 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.4.3";
-const APP_VERSION_LABEL = "Version 3.4 — Learn Faster";
+const APP_VERSION = "3.5.0";
+const APP_VERSION_LABEL = "Version 3.5 — Install & Move Progress";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
+const INSTALL_DISMISS_KEY = "bali-bahasa-install-dismissed"; // per device: when "Not now" was tapped
+const INSTALL_SNOOZE_DAYS = 7;
+const PROGRESS_CODE_PREFIX = "BBX1."; // gzip + base64url
+const PROGRESS_CODE_PREFIX_PLAIN = "BBX0."; // base64url only (browsers without compression)
+
+// How was the app opened? Installed on the home screen, in a real browser, or inside another app's browser?
+export function installEnvironment(ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "") {
+  if (typeof window === "undefined") return { ios: false, android: false, standalone: false, inApp: "", iosOtherBrowser: false };
+  const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  const android = /Android/.test(ua);
+  const standalone = window.navigator.standalone === true || Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  const apps = [["WhatsApp", /WhatsApp/i], ["Facebook", /FBAN|FBAV|FB_IAB/], ["Messenger", /Messenger/i], ["Instagram", /Instagram/i], ["LINE", /\bLine\//], ["TikTok", /TikTok|musical_ly|BytedanceWebview/i], ["Snapchat", /Snapchat/i], ["Telegram", /Telegram/i], ["Gmail", /GSA\/|Gmail/i]];
+  let inApp = (apps.find(([, re]) => re.test(ua)) || [""])[0];
+  // iPhone in-app browsers usually leave "Safari" out of their name; Android ones add "; wv)".
+  if (!inApp && !standalone && ((ios && !/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua)) || (android && /; wv\)/.test(ua)))) inApp = "another app";
+  const iosOtherBrowser = ios && /CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
+  return { ios, android, standalone, inApp, iosOtherBrowser };
+}
+
+const toBase64Url = (bytes) => {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return window.btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const fromBase64Url = (text) => {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = window.atob(b64 + "===".slice((b64.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+const streamBytes = async (bytes, stream) => new Uint8Array(await new window.Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+// Progress → a copy-and-paste code (moves progress from Safari into the home-screen app, or to a new phone).
+export async function makeProgressCode(data) {
+  const bytes = new window.TextEncoder().encode(JSON.stringify(data));
+  if (typeof window.CompressionStream !== "undefined") {
+    try {
+      return PROGRESS_CODE_PREFIX + toBase64Url(await streamBytes(bytes, new window.CompressionStream("gzip")));
+    } catch {
+      /* fall through to the uncompressed code */
+    }
+  }
+  return PROGRESS_CODE_PREFIX_PLAIN + toBase64Url(bytes);
+}
+
+export async function readProgressCode(code) {
+  const text = String(code || "").replace(/\s+/g, "");
+  let bytes;
+  if (text.startsWith(PROGRESS_CODE_PREFIX)) {
+    if (typeof window.DecompressionStream === "undefined") throw new Error("This browser can't open compressed codes — update iOS or use a backup file.");
+    bytes = await streamBytes(fromBase64Url(text.slice(PROGRESS_CODE_PREFIX.length)), new window.DecompressionStream("gzip"));
+  } else if (text.startsWith(PROGRESS_CODE_PREFIX_PLAIN)) {
+    bytes = fromBase64Url(text.slice(PROGRESS_CODE_PREFIX_PLAIN.length));
+  } else throw new Error("not a code");
+  return JSON.parse(new window.TextDecoder().decode(bytes));
+}
 const LEGACY_STORAGE_KEYS = ["bali-bahasa-profiles-v25", "bali-bahasa-profiles-v24", "bali-bahasa-profiles-v23", "bali-bahasa-profiles-v22", "bali-bahasa-profiles-v21", "bali-bahasa-profiles-v2"];
 
 const SESSION_LENGTH = 12;
@@ -1338,6 +1393,22 @@ function BaliBahasaApp() {
   const [practiceInput, setPracticeInput] = useState("");
   const [practiceResult, setPracticeResult] = useState(null);
   const importRef = useRef(null);
+  const [installEnv] = useState(() => installEnvironment());
+  const installPromptRef = useRef(null); // Android/Chrome install prompt, saved until the button is tapped
+  const [canPromptInstall, setCanPromptInstall] = useState(false);
+  const [installHidden, setInstallHidden] = useState(() => {
+    try {
+      const at = localStorage.getItem(INSTALL_DISMISS_KEY);
+      return Boolean(at) && Date.now() - Number(at) < INSTALL_SNOOZE_DAYS * 86400000;
+    } catch {
+      return false;
+    }
+  });
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [installStepsOpen, setInstallStepsOpen] = useState(false);
+  const [moveCode, setMoveCode] = useState("");
+  const [pasteCode, setPasteCode] = useState("");
+  const [moveMessage, setMoveMessage] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const recognitionRef = useRef(null);
@@ -1382,6 +1453,8 @@ function BaliBahasaApp() {
     voiceEnvRef.current = env;
     setVoiceSupported(Boolean(SR) && env.supported);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    // Ask the browser to keep this app's data rather than clearing it when space is low.
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
     if ("speechSynthesis" in window) {
       const pickVoice = () => {
         const voices = window.speechSynthesis.getVoices();
@@ -2141,22 +2214,94 @@ function BaliBahasaApp() {
     downloadBlob(new Blob([JSON.stringify(data)], { type: "application/json" }), `bali-bahasa-backup-${today}.json`);
     setBackupMessage(`Backup saved (${Object.keys(profiles).length} profile${Object.keys(profiles).length === 1 ? "" : "s"}). Keep it somewhere safe, like Google Drive or iCloud.`);
   };
+  // Replace this device's progress with saved data (from a backup file or a progress code).
+  const restoreData = (data, from) => {
+    if (data?.app !== "bali-bahasa" || !data.profiles || !Object.keys(data.profiles).length) throw new Error("not a backup");
+    const names = Object.keys(data.profiles);
+    const hasProgress = Object.values(profiles).some((u) => u?.started);
+    if (hasProgress && !window.confirm(`Restore ${names.length} profile${names.length === 1 ? "" : "s"} (${names.join(", ")}) from ${String(data.exportedAt || "").slice(0, 10) || from}? This replaces the progress on this device.`)) return false;
+    const restored = Object.fromEntries(names.map((n) => [n, migrateUser(data.profiles[n])]));
+    setProfiles(restored);
+    setActiveProfile(restored[data.activeProfile] ? data.activeProfile : names[0]);
+    return true;
+  };
   const importBackup = async (file) => {
     if (!file) return;
     try {
-      const data = JSON.parse(await file.text());
-      if (data?.app !== "bali-bahasa" || !data.profiles || !Object.keys(data.profiles).length) throw new Error("not a backup");
-      const names = Object.keys(data.profiles);
-      if (!window.confirm(`Restore ${names.length} profile${names.length === 1 ? "" : "s"} (${names.join(", ")}) from ${String(data.exportedAt || "").slice(0, 10) || "this file"}? This replaces the progress on this device.`)) return;
-      const restored = Object.fromEntries(names.map((n) => [n, migrateUser(data.profiles[n])]));
-      setProfiles(restored);
-      setActiveProfile(restored[data.activeProfile] ? data.activeProfile : names[0]);
-      setBackupMessage("Progress restored ✓");
+      if (restoreData(JSON.parse(await file.text()), "this file")) setBackupMessage("Progress restored ✓");
     } catch {
       setBackupMessage("That file isn't a Bali Bahasa backup.");
     } finally {
       if (importRef.current) importRef.current.value = "";
     }
+  };
+
+  // ---- Install & move progress ----
+  const dismissInstall = () => {
+    try {
+      localStorage.setItem(INSTALL_DISMISS_KEY, String(Date.now()));
+    } catch {
+      /* private mode: just hide it for now */
+    }
+    setInstallHidden(true);
+  };
+  const promptInstall = async () => {
+    const e = installPromptRef.current;
+    if (!e) return;
+    e.prompt();
+    try {
+      const choice = await e.userChoice;
+      if (choice?.outcome === "accepted") setInstallHidden(true);
+    } catch {
+      /* the browser closed the prompt */
+    }
+    installPromptRef.current = null;
+    setCanPromptInstall(false);
+  };
+  const copyText = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const createMoveCode = async () => {
+    setMoveMessage("Making your code…");
+    try {
+      const code = await makeProgressCode({ app: "bali-bahasa", version: APP_VERSION, exportedAt: new Date().toISOString(), profiles, activeProfile });
+      setMoveCode(code);
+      const copied = await copyText(code);
+      setMoveMessage(copied ? "✓ Code copied. Now open the app from your home screen (or the new phone), go to Profile › Move my progress, and tap Paste." : "Select the code below and copy it, then paste it into the app on your home screen.");
+    } catch {
+      setMoveMessage("Couldn't make a code on this browser — use Save backup instead.");
+    }
+  };
+  const restoreFromCode = async (text) => {
+    const code = (text ?? pasteCode).trim();
+    if (!code) return setMoveMessage("Paste your progress code first.");
+    try {
+      const data = await readProgressCode(code);
+      if (restoreData(data, "your code")) {
+        setPasteCode("");
+        setMoveMessage("✓ Progress moved! Everything is here now.");
+      }
+    } catch (err) {
+      setMoveMessage(/update iOS/.test(String(err?.message)) ? err.message : "That code didn't work — make sure you copied all of it (it's long).");
+    }
+  };
+  const pasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      setPasteCode(text);
+      if (text.trim().startsWith("BBX")) restoreFromCode(text);
+    } catch {
+      setMoveMessage("Tap and hold in the box below, then choose Paste.");
+    }
+  };
+  const copyAppLink = async () => {
+    const ok = await copyText(window.location.origin + "/");
+    setMoveMessage(ok ? "✓ Link copied — paste it into Safari's address bar." : `Open this address in Safari: ${window.location.origin}`);
   };
 
   // ---- Reminders ----
@@ -2246,6 +2391,24 @@ function BaliBahasaApp() {
   const [knownNote, setKnownNote] = useState("");
   // Errors in button taps don't crash the screen, so show them instead of failing silently.
   const [crashNote, setCrashNote] = useState("");
+  useEffect(() => {
+    const onPrompt = (e) => {
+      e.preventDefault();
+      installPromptRef.current = e;
+      setCanPromptInstall(true);
+    };
+    const onInstalled = () => {
+      installPromptRef.current = null;
+      setCanPromptInstall(false);
+      setInstallHidden(true);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
   useEffect(() => {
     const onError = (e) => setCrashNote(String(e?.error?.message || e?.message || e?.reason?.message || e?.reason || "Unknown error"));
     window.addEventListener("error", onError);
@@ -3098,6 +3261,94 @@ function BaliBahasaApp() {
     </div>
   );
 
+  // Install card: warns inside other apps' browsers, shows iPhone steps, or a real Install button where allowed.
+  const renderInstallCard = (where) => {
+    if (installEnv.standalone) return null;
+    const onHome = where === "home";
+    if (onHome && installHidden && !installEnv.inApp) return null;
+    const step = (n, text) => (
+      <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 8 }}>
+        <span style={{ minWidth: 24, height: 24, borderRadius: 12, background: "rgba(16,185,129,.2)", color: "#6ee7b7", display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 13 }}>{n}</span>
+        <span style={{ fontSize: 14 }}>{text}</span>
+      </div>
+    );
+    if (installEnv.inApp) {
+      return (
+        <div style={{ ...styles.card, border: "1px solid rgba(251,191,36,.5)", background: "rgba(120,53,15,.35)" }}>
+          <h3 style={{ marginTop: 0 }}>⚠️ Your progress may not be saved here</h3>
+          <p style={{ ...styles.muted, marginTop: 0, fontSize: 14 }}>You've opened Bali Bahasa inside {installEnv.inApp}. Its built-in browser often forgets everything when you close it.</p>
+          {installEnv.ios ? (
+            <>
+              {step(1, <>Tap <strong>•••</strong> or the <strong>Share</strong> button in this screen.</>)}
+              {step(2, <>Choose <strong>Open in Safari</strong> (or copy the link below and paste it into Safari).</>)}
+              {step(3, <>In Safari, add it to your Home Screen — the steps will show there.</>)}
+            </>
+          ) : (
+            <>
+              {step(1, <>Tap <strong>⋮</strong> at the top right.</>)}
+              {step(2, <>Choose <strong>Open in Chrome</strong> (or your browser), then install it from there.</>)}
+            </>
+          )}
+          <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={copyAppLink}>📋 Copy the app link</button>
+          {moveMessage ? <div style={{ ...styles.muted, fontSize: 13, marginTop: 8 }}>{moveMessage}</div> : null}
+        </div>
+      );
+    }
+    return (
+      <div style={{ ...styles.card, border: "1px solid rgba(16,185,129,.4)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+          <h3 style={{ margin: 0 }}>📲 Put Bali Bahasa on your home screen</h3>
+          {onHome ? <button style={{ ...styles.button, minHeight: 30, padding: "0 10px", fontSize: 12 }} onClick={dismissInstall}>Not now</button> : null}
+        </div>
+        <p style={{ ...styles.muted, fontSize: 14, margin: "6px 0 0" }}>Opens like an app, full screen — and keeps your progress safe. {installEnv.ios ? "On iPhone, Safari can clear websites you haven't opened for a week." : ""}</p>
+        {onHome && !canPromptInstall && !installStepsOpen ? (
+          <button style={{ ...styles.primary, width: "100%", marginTop: 10, minHeight: 44 }} onClick={() => setInstallStepsOpen(true)}>Show me how (30 seconds)</button>
+        ) : canPromptInstall ? (
+          <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={promptInstall}>📲 Install app</button>
+        ) : installEnv.ios ? (
+          <>
+            {installEnv.iosOtherBrowser
+              ? step(1, <>Tap the <strong>Share</strong> button <strong>⬆</strong> in the address bar (or open this page in Safari).</>)
+              : step(1, <>Tap the <strong>Share</strong> button <strong>⬆</strong> at the bottom of Safari.</>)}
+            {step(2, <>Scroll down and tap <strong>Add to Home Screen</strong> ➕</>)}
+            {step(3, <>Tap <strong>Add</strong>, then always open Bali Bahasa from the new icon.</>)}
+            {step(4, <>Bring your progress: here, go to <strong>Profile › Move my progress</strong> and copy your code, then paste it into the new app.</>)}
+            <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>On iPhone the microphone sometimes doesn't work in the home-screen version — you can still say answers out loud and tap “I said it”.</p>
+          </>
+        ) : (
+          <>
+            {step(1, <>Open your browser menu (<strong>⋮</strong> or <strong>⋯</strong>).</>)}
+            {step(2, <>Choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</>)}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  // Move my progress: a code you copy here and paste in the home-screen app (or another phone).
+  const renderMoveProgress = (onWelcome) => (
+    <div>
+      {!onWelcome ? (
+        <div style={styles.grid2}>
+          <button style={styles.primary} onClick={createMoveCode}>📤 Copy my code</button>
+          <button style={styles.button} onClick={() => { setMoveOpen(true); pasteFromClipboard(); }}>📥 Paste a code</button>
+        </div>
+      ) : (
+        <button style={{ ...styles.primary, width: "100%" }} onClick={() => { setMoveOpen(true); pasteFromClipboard(); }}>📥 Paste my progress code</button>
+      )}
+      {moveCode && !onWelcome ? (
+        <textarea readOnly value={moveCode} onFocus={(e) => e.target.select()} aria-label="Your progress code" style={{ ...styles.input, width: "100%", height: 70, marginTop: 10, fontSize: 11, fontFamily: "monospace", boxSizing: "border-box" }} />
+      ) : null}
+      {moveOpen ? (
+        <div style={{ marginTop: 10 }}>
+          <textarea value={pasteCode} onChange={(e) => setPasteCode(e.target.value)} placeholder="Tap and hold here, then Paste your code (starts with BBX)" aria-label="Paste your progress code" style={{ ...styles.input, width: "100%", height: 70, fontSize: 12, fontFamily: "monospace", boxSizing: "border-box" }} />
+          <button style={{ ...styles.primary, width: "100%", marginTop: 8 }} onClick={() => restoreFromCode()}>Bring my progress here</button>
+        </div>
+      ) : null}
+      {moveMessage ? <div style={{ ...styles.muted, fontSize: 13, marginTop: 8 }}>{moveMessage}</div> : null}
+    </div>
+  );
+
   // Daily goal: four everyday goals plus Fast track for people who want real progress quickly.
   const renderGoalPicker = () => (
     <>
@@ -3141,6 +3392,7 @@ function BaliBahasaApp() {
           <span style={{ ...styles.muted, fontSize: 14 }}>{hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam"}, {activeProfile} 👋</span>
           {Object.keys(profiles).length > 1 ? <button style={{ ...styles.button, minHeight: 32, fontSize: 12, padding: "0 10px" }} onClick={() => setShowProfileManager(true)}>Switch learner</button> : null}
         </div>
+        {renderInstallCard("home")}
 
         <div style={styles.hero}>
           <div style={{ ...styles.row, alignItems: "center" }}>
@@ -3905,6 +4157,17 @@ function BaliBahasaApp() {
           <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>Notifies you at reminder time if the app is open (even in a background tab) and today's goal isn't done.</p>
         </div>
 
+        {renderInstallCard("profile")}
+        <div style={styles.card}>
+          <h3 style={{ marginTop: 0 }}>🔁 Move my progress</h3>
+          <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>
+            {installEnv.standalone
+              ? "✓ You're using the home-screen app. Started in Safari first? Copy your code there, then paste it here."
+              : "Moving to the home-screen app or another phone? Copy your code here, then paste it there. Nothing is uploaded — the code is your progress."}
+          </p>
+          {renderMoveProgress(false)}
+        </div>
+
         <div style={styles.card}>
           <h3 style={{ marginTop: 0 }}>💾 Backup & restore</h3>
           <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>Progress is saved only on this phone. Save a backup now and then — and before changing phones or clearing your browser.</p>
@@ -3996,6 +4259,14 @@ function BaliBahasaApp() {
     return (
       <div style={{ ...styles.page, background: themeBg }}>
         <div style={styles.wrap}>
+          {installEnv.inApp ? renderInstallCard("welcome") : null}
+          {installEnv.standalone ? (
+            <div style={{ ...styles.card, border: "1px solid rgba(16,185,129,.4)" }}>
+              <h3 style={{ marginTop: 0 }}>Already started in Safari?</h3>
+              <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>In Safari, open Bali Bahasa › Profile › Move my progress › Copy my code. Then come back here.</p>
+              {renderMoveProgress(true)}
+            </div>
+          ) : null}
           <div style={styles.hero}>
             <div style={styles.pill}>Words → Phrases → Conversation</div>
             <h1 style={styles.title}>Speak useful Bahasa faster</h1>
@@ -4013,6 +4284,7 @@ function BaliBahasaApp() {
           </div>
           <div style={styles.card}>
             <h3 style={{ marginTop: 0 }}>Moving from another phone?</h3>
+            {!installEnv.standalone ? <div style={{ marginBottom: 8 }}>{renderMoveProgress(true)}</div> : null}
             <button style={{ ...styles.button, width: "100%" }} onClick={() => importRef.current?.click()}>📥 Restore from a backup file</button>
             {backupMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{backupMessage}</div> : null}
           </div>
