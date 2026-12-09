@@ -1,21 +1,17 @@
 {
-  "name": "Bali Bahasa Trainer",
-  "short_name": "BaliBahasa",
+  "short_name": "Bali Bahasa",
+  "name": "Bali Bahasa — Learn Indonesian",
+  "description": "Learn everyday Indonesian for life in Bali, a few minutes a day.",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#06111f",
-  "theme_color": "#06111f",
   "orientation": "portrait",
+  "theme_color": "#0f766e",
+  "background_color": "#0b1220",
   "icons": [
-    {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-    }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
