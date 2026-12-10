@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "3.7.0";
-const APP_VERSION_LABEL = "Version 3.7 — Mic Visualiser";
+const APP_VERSION = "4.0.0";
+const APP_VERSION_LABEL = "Version 4.0 — From Survival to Conversation";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const INSTALL_DISMISS_KEY = "bali-bahasa-install-dismissed"; // per device: when "Not now" was tapped
@@ -105,7 +105,12 @@ const CHECKPOINT_EVERY = 5; // a level-test question every 5th answer during Phr
 const MAX_CHECKPOINTS = 6; // up to half the level test can be done early
 const SPEAK_EVERY = 6; // a "repeat after me" drill every 6th answer
 const REVIEW_EVERY = 4; // a due review every 4th answer
-const WORD_MILESTONES = [25, 50, 100, 150, 250, 400, 500];
+const WORD_MILESTONES = [25, 50, 100, 150, 250, 400, 500, 750, 1000];
+// The big goals shown on Home: survival in Bali, then basic conversation with locals.
+const GOALS = [
+  { words: 500, icon: "🌱", label: "Survival", about: "Enough to handle everyday Bali — food, transport, shopping, the villa, health and small talk." },
+  { words: 1000, icon: "💬", label: "Basic conversation", about: "Enough for simple chats with locals about family, work, plans and how you feel." }
+];
 const FLASHCARD_XP = 5;
 const SPEAK_XP = 12;
 const SELF_REPORT_XP = 6;
@@ -302,6 +307,73 @@ const allWords = flattenItems(baliBahasaDataset, "coreWords");
 const allPhrases = flattenItems(baliBahasaDataset, "phrases");
 const allChains = flattenItems(baliBahasaDataset, "conversationChains");
 
+/* ---------- Sentence practice: each word tested in real sentences ---------- */
+const SENTENCES_PER_WORD = 3;
+const SENTENCE_GAP_DAYS = [0, 4, 10]; // 1st any time once a word is known, 2nd ~4 days later, 3rd ~10 days after that
+const SENTENCE_EVERY = 6; // in lessons, about every 6th question can be a sentence (when one is ready)
+const TEXTING_ONLY = new Set(["rb", "jt", "yg", "sdh", "blm", "tdk", "gpp", "bsk", "mksh", "wkwk", "sy", "dmn", "jg", "tp", "utk", "bgt", "skrg", "otw"]);
+// Names, places and brands that are fine in any sentence.
+const FREE_TOKENS = new Set(["tony", "bali", "ubud", "sanur", "canggu", "seminyak", "uluwatu", "kuta", "jakarta", "perth", "australia", "indonesia", "indomaret", "gojek", "grab", "whatsapp", "qris", "atm", "ac", "wifi", "budi", "andi", "sari", "joko", "nyepi", "lombok", "jawa", "november", "hindu", "natal", "durian"]);
+
+// Every sentence we have: words' example sentences first (written for them), then phrases.
+const SENTENCE_BANK = (() => {
+  const seen = new Set();
+  const out = [];
+  const add = (idn, eng, ownerId) => {
+    const k = normalize(idn);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    out.push({ idn, eng, toks: k.split(" "), ownerId });
+  };
+  allWords.forEach((w) => (w.sentences || []).forEach(([i, e]) => add(i, e, w.id)));
+  allPhrases.filter((p) => !p.ageGate).forEach((p) => add(p.idn, p.eng, null));
+  return out;
+})();
+
+// Gap drills ("Saya ___ kopi") and listening drills for up to 3 sentences per word.
+function makeSentenceDrills(words) {
+  const byFirstTok = new Map();
+  SENTENCE_BANK.forEach((sn, i) => sn.toks.forEach((t) => { if (!byFirstTok.has(t)) byFirstTok.set(t, new Set()); byFirstTok.get(t).add(i); }));
+  return uniqueBy(words.filter((w) => !w.display && !w.ageGate && !OPTIONAL_TOPIC_IDS.has(w.topicId) && !TEXTING_ONLY.has(normalize(w.idn)) && !sameInBothLanguages(w)), (w) => itemKey(w)).flatMap((w) => {
+    const key = itemKey(w);
+    const wt = normalize(w.idn).split(" ");
+    const hits = [...(byFirstTok.get(wt[0]) || [])]
+      .map((i) => SENTENCE_BANK[i])
+      .filter((sn) => sn.toks.length > wt.length && sn.toks.length <= 10)
+      .map((sn) => ({ sn, at: sn.toks.findIndex((t, j) => wt.every((x, q) => sn.toks[j + q] === x)) }))
+      .filter((h) => h.at >= 0)
+      .sort((a, b) => (a.sn.ownerId === w.id ? 0 : 1) - (b.sn.ownerId === w.id ? 0 : 1) || a.sn.toks.length - b.sn.toks.length)
+      .slice(0, SENTENCES_PER_WORD);
+    return hits.flatMap(({ sn }, i) => {
+      // Blank out the word exactly as written in the sentence (keeps capitals and punctuation around it).
+      const re = new RegExp(`(^|[^A-Za-zÀ-ÿ-])(${w.idn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[- ]/g, "[- ]")})(?=$|[^A-Za-zÀ-ÿ-])`, "i");
+      const m = sn.idn.match(re);
+      const shown = m ? m[2] : w.idn;
+      const gapped = m ? sn.idn.replace(re, `$1___`) : sn.idn;
+      const common = { sourceKey: `sent-${key}`, wordKey: key, sentenceIdx: i, sentenceToks: sn.toks, targetToks: wt, topicId: w.topicId, category: "Sentence", level: w.level || 1, register: w.register, breakdown: [[w.idn, w.eng]], explanation: `${sn.idn} = ${sn.eng}` };
+      return i % 2 === 0
+        ? [{ ...common, id: `sent-gap-${key}-${i}`, type: "typing", gap: true, scenario: "Word in a sentence", instruction: "Fill the gap", prompt: gapped, gapEng: sn.eng, answers: [shown, w.idn, ...(w.also || [])] }]
+        : [{ ...common, id: `sent-listen-${key}-${i}`, type: "listening", scenario: "Sentence listening", instruction: "Listen, then choose the meaning", prompt: sn.idn, answers: [sn.eng], optionSource: "sentence-eng" }];
+    });
+  });
+}
+
+// Sentence drills grouped by the word they test (in order: 1st, 2nd, 3rd sentence).
+const SENTENCES_BY_WORD = (() => {
+  const m = new Map();
+  return { get: (key, all) => {
+    if (!m.size) all.forEach((d) => { if (!m.has(d.wordKey)) m.set(d.wordKey, []); m.get(d.wordKey).push(d); });
+    return m.get(key) || [];
+  } };
+})();
+
+// Casual spoken forms and the standard word each stands for (nggak → tidak, udah → sudah).
+const CASUAL_TO_STANDARD = new Map(allWords.filter((w) => w.casual && w.standard).map((w) => [normalize(w.idn), normalize(w.standard)]));
+// Rewrite casual words as standard ones, so either form counts as the same answer.
+export function toStandard(text) {
+  return normalize(text).split(" ").map((t) => CASUAL_TO_STANDARD.get(t) || t).join(" ");
+}
+
 // A word is its spelling plus (when needed) its meaning: tahu = tofu and tahu#know are two different words.
 function wordIdentity(w) {
   return normalize(w.idn) + (w.sense ? `#${w.sense}` : "");
@@ -353,6 +425,9 @@ export function checkAnswer(input, answers) {
   if (!value) return { ok: false };
   const accepted = uniqueBy(answers.flatMap(getAcceptedAnswers).flatMap(expandVariants), (x) => x);
   if (accepted.includes(value)) return { ok: true, typo: false };
+  // Casual spoken forms count: "nggak" for "tidak", "udah" for "sudah", and the other way round.
+  const std = toStandard(value);
+  if (accepted.some((a) => toStandard(a) === std)) return { ok: true, typo: false, casual: true };
   // Several alternatives typed together, in any order: "he/she", "she or he", "he and she", "he, she".
   const parts = slashParts(answers);
   if (parts.length > 1) {
@@ -706,6 +781,13 @@ export function buildOptions(drill) {
     return pickOptions(drill, pool.filter((w) => w.topicId === drill.topicId).map((w) => w[field]), pool.filter((w) => w.topicId !== drill.topicId).map((w) => w[field]));
   }
   if (src === "fixed") return shuffle([drill.answers[0], ...(drill.distractors || []).slice(0, 3)]);
+  if (src === "sentence-eng") {
+    // Other sentences of a similar length, so the right one doesn't stand out.
+    const n = (drill.sentenceToks || []).length;
+    const pool = shuffle(SENTENCE_BANK.filter((sn) => sn.eng !== drill.answers[0] && Math.abs(sn.toks.length - n) <= 2)).slice(0, 40);
+    const near = pool.filter((sn) => sn.toks.some((t) => (drill.sentenceToks || []).includes(t))).map((sn) => sn.eng);
+    return pickOptions(drill, near, pool.map((sn) => sn.eng));
+  }
   if (src === "affix-eng") {
     const others = WORD_BUILDING.flatMap((p) => p.examples.map((e) => ({ affixId: p.id, eng: e[3] }))).filter((e) => e.eng !== drill.answers[0]);
     return pickOptions(drill, others.filter((e) => e.affixId === drill.affixId).map((e) => e.eng), others.filter((e) => e.affixId !== drill.affixId).map((e) => e.eng));
@@ -729,6 +811,7 @@ const baseContent = {
   conversation: makeConversationDrills(allChains),
   wordStyle: makeWordStyleDrills(allWords),
   affix: makeAffixDrills(WORD_BUILDING),
+  sentence: makeSentenceDrills(allWords),
   dialogue: makeDialogueDrills(DIALOGUES)
 };
 
@@ -746,6 +829,9 @@ const wordBankEntries = uniqueBy(allWords.filter((w) => !sameInBothLanguages(w))
   display: w.display,
   signColor: w.signColor,
   register: w.register,
+  casual: Boolean(w.casual),
+  standard: w.standard || "",
+  sentences: w.sentences || [],
   level: w.level || 1
 }));
 
@@ -756,14 +842,22 @@ const MISSIONS = baliBahasaDataset?.missions || [];
 /* ------------------------------------------------------------------ */
 
 // commonWords: how many of the most frequent everyday words (any topic) each level teaches first.
+// Levels 1–6 build to survival (~500 words, ~300 phrases); Levels 7–10 to basic conversation (~1,000 words).
+// Each level is split into parts of about PART_WORDS words so no single step gets long.
 export const levelRoadmap = [
-  { level: 1, title: "First Steps", capability: "Greet people politely, introduce yourself, recognise core words, and ask simple questions.", topics: ["core_basics", "address_politeness", "warung_food"], commonWords: 16, wordLimit: 8, phraseLimit: 14 },
-  { level: 2, title: "Daily Bali Basics", capability: "Order food, pay, ask where things are, and handle a health problem.", topics: ["warung_food", "directions_locations", "time_numbers", "money_payments", "emergency_health"], commonWords: 20, wordLimit: 14, phraseLimit: 18 },
-  { level: 3, title: "Real Conversations", capability: "Handle short daily exchanges, casual WhatsApp messages, and Gojek/Grab rides.", topics: ["social_smalltalk", "whatsapp_messages", "slang_texting", "transport_driver", "ride_apps"], commonWords: 20, wordLimit: 18, phraseLimit: 22 },
-  { level: 4, title: "Villa & Driver Confidence", capability: "Talk to staff, arrange pickups, read road and public signs, and explain villa issues.", topics: ["villa_staff", "transport_driver", "problems_help", "road_signs", "public_signs"], commonWords: 18, wordLimit: 22, phraseLimit: 26 },
-  { level: 5, title: "Local Flow", capability: "Shop, bargain, book services, and understand natural replies.", topics: ["shopping_bargaining", "appointments_services", "social_smalltalk", "emergency_health", "money_payments"], commonWords: 16, wordLimit: 22, phraseLimit: 30 },
-  { level: 6, title: "Confident Speaker", capability: "Build flexible daily conversation skills across every Bali situation.", topics: allTopics.filter((t) => !t.optional).map((t) => t.id), commonWords: 40, wordLimit: 40, phraseLimit: 40 }
+  { level: 1, title: "First Steps", capability: "Greet people politely, introduce yourself, recognise core words, and ask simple questions.", topics: ["core_basics", "address_politeness", "warung_food"], commonWords: 20, wordLimit: 26, phraseLimit: 28 },
+  { level: 2, title: "Daily Bali Basics", capability: "Order food, pay, ask where things are, and handle a health problem.", topics: ["warung_food", "directions_locations", "time_numbers", "money_payments", "emergency_health"], commonWords: 20, wordLimit: 50, phraseLimit: 45 },
+  { level: 3, title: "Real Conversations", capability: "Handle short daily exchanges, casual speech and WhatsApp messages, and Gojek/Grab rides.", topics: ["social_smalltalk", "whatsapp_messages", "slang_texting", "transport_driver", "ride_apps"], commonWords: 20, wordLimit: 62, phraseLimit: 50 },
+  { level: 4, title: "Villa & Driver Confidence", capability: "Talk to staff, arrange pickups, read road and public signs, and explain villa issues.", topics: ["villa_staff", "transport_driver", "problems_help", "road_signs", "public_signs"], commonWords: 18, wordLimit: 72, phraseLimit: 55 },
+  { level: 5, title: "Local Flow", capability: "Shop, bargain, book services, and understand natural replies.", topics: ["shopping_bargaining", "appointments_services", "social_smalltalk", "emergency_health", "money_payments", "slang_texting"], commonWords: 16, wordLimit: 76, phraseLimit: 58 },
+  { level: 6, title: "Survival Ready", capability: "Handle every everyday Bali situation — food, transport, the villa, shopping, health and small talk.", topics: allTopics.filter((t) => !t.optional && !(t.levelPath && t.levelPath > 6)).map((t) => t.id), commonWords: 40, wordLimit: 160, phraseLimit: 70 },
+  { level: 7, title: "Family & Home Life", capability: "Talk about your family, your home and your daily routine with neighbours and staff.", topics: ["family_people", "home_house", "daily_routine"], commonWords: 0, wordLimit: 140, phraseLimit: 40 },
+  { level: 8, title: "Work, Plans & Weather", capability: "Talk about work, make and change plans, and chat about the weather and nature.", topics: ["work_jobs", "plans_time", "weather_nature"], commonWords: 0, wordLimit: 140, phraseLimit: 40 },
+  { level: 9, title: "Feelings & Opinions", capability: "Say how you feel, give your opinion, describe people and things, and talk about health.", topics: ["feelings_opinions", "describing", "body_health"], commonWords: 0, wordLimit: 140, phraseLimit: 40 },
+  { level: 10, title: "Real Talk with Locals", capability: "Follow and join everyday conversations — linking ideas, telling stories, and Bali life.", topics: ["conversation_glue", "culture_life", "slang_texting"], commonWords: 0, wordLimit: 140, phraseLimit: 40 }
 ];
+export const SURVIVAL_LEVELS = 6; // Levels 1–6 = survival
+const PART_WORDS = 30; // about this many new words per part
 
 // How common each word is in everyday speech (0 = most common). Unlisted words rank last.
 const COMMON_RANK_BY_ID = new Map((baliBahasaDataset?.commonWordOrder || []).map((w, i) => [w.includes("#") ? `${normalize(w.split("#")[0])}#${w.split("#")[1]}` : normalize(w), i]));
@@ -819,11 +913,37 @@ export const levelContent = (() => {
     const conversation = baseContent.conversation.filter((d) => l.topics.includes(d.topicId) && !OPTIONAL_TOPIC_IDS.has(d.topicId) && (isLast || !usedConversations.has(d.id)));
     conversation.forEach((d) => usedConversations.add(d.id));
 
+    // Split the level into parts of ~PART_WORDS words. Each phrase goes in the part where its last new word is taught.
+    const nParts = Math.max(1, Math.round(words.length / PART_WORDS));
+    const size = Math.ceil(words.length / nParts) || 1;
+    const partWords = Array.from({ length: nParts }, (_, i) => words.slice(i * size, (i + 1) * size));
+    const tokenPart = new Map();
+    partWords.forEach((ws, i) => ws.forEach((w) => normalize(w.idn).split(" ").forEach((t) => { if (!tokenPart.has(t)) tokenPart.set(t, i); })));
+    const partPhrases = partWords.map(() => []);
+    // A phrase can come once at most one of its words is still new (practising it teaches that word).
+    phrases.forEach((ph) => {
+      const at = normalize(ph.idn).split(" ").map((t) => tokenPart.get(t) ?? 0).sort((x, y) => y - x);
+      partPhrases[at.length > 1 ? at[1] : at[0] || 0].push(ph);
+    });
+    // Even them out: a part short of phrases takes some from the busiest earlier part
+    // (moving a phrase later is always safe — its words are already taught by then).
+    const minPer = Math.max(3, Math.floor((phrases.length / nParts) * 0.7));
+    partPhrases.forEach((list, i) => {
+      while (list.length < minPer) {
+        let donor = -1;
+        for (let j = 0; j < i; j += 1) if (partPhrases[j].length > minPer && (donor < 0 || partPhrases[j].length > partPhrases[donor].length)) donor = j;
+        if (donor < 0) break;
+        list.unshift(partPhrases[donor].pop());
+      }
+    });
+    const parts = partWords.map((ws, i) => ({ words: ws, phrases: partPhrases[i], wordDrills: makeWordDrills(ws), phraseDrills: makePhraseDrills(partPhrases[i]) }));
+
     return {
       words,
       phrases,
       wordDrills: makeWordDrills(words),
       phraseDrills: makePhraseDrills(phrases),
+      parts,
       conversation,
       // Word-building patterns introduced at this level (the last level revisits them all).
       affixes: WORD_BUILDING.filter((p) => (isLast ? true : p.level === l.level)),
@@ -877,6 +997,7 @@ function blankUser() {
     dailyGoal: DEFAULT_DAILY_GOAL,
     lessonLength: null, // 12 / 20 / 40 questions; null = follow the daily goal
     answerStyle: "auto", // auto | tap | type
+    currentPart: 1, // which part of the current level (levels are split into parts of ~30 words)
     micVisual: "on", // live waveform while speaking: on | off
     placedAt: "", // date of the last level assessment
     placedLevel: 0,
@@ -950,6 +1071,13 @@ export function migrateUser(saved, { legacy = false } = {}) {
     u.levelProgress = {};
   }
   if (!DAILY_GOAL_OPTIONS.includes(u.dailyGoal)) u.dailyGoal = LEGACY_GOALS[u.dailyGoal] || DEFAULT_DAILY_GOAL;
+  // v4.0 grew from 6 to 10 levels: anyone who had finished all 6 carries on to Level 7.
+  if (u.learningStage === "mastered" && (u.currentLevel || 1) < levelRoadmap.length && (u.completedLevels || []).includes(u.currentLevel || 1)) {
+    u.currentLevel = (u.currentLevel || 1) + 1;
+    u.learningStage = "intro";
+    u.currentPart = 1;
+  }
+  if (!u.currentPart || u.currentPart < 1) u.currentPart = 1;
   // v2.5 used "streak" for the in-a-row answer combo and had an unused hearts system.
   delete u.streak;
   delete u.hearts;
@@ -1095,6 +1223,7 @@ export function letterTiles(answer, rnd = Math.random) {
 
 /* ---------- First-lesson assessment: adaptive, tap only ---------- */
 const ASSESS_MAX = 15; // questions at most (~3 minutes)
+const ASSESS_MAX_HIGH = 21; // once Level 6 is passed, a few more to place accurately up to Level 10
 const ASSESS_BLOCK = 3; // questions per level before moving up or down
 const ASSESS_PASS = 2; // 2 of 3 right = that level is passed
 const ASSESS_TYPES = ["word-choice", "word-en-id", "listening", "builder"];
@@ -1123,6 +1252,8 @@ export function assessStep(pl, id, ok) {
       else if (failed[cur + 1]) {
         if (n(cur) < ASSESS_CONFIRM) { /* ask this level again */ } else if (n(cur + 1) < ASSESS_CONFIRM) cur += 1;
         else done = true;
+      } else if (right === mine.length && mine.length === ASSESS_BLOCK && cur + 2 <= levelRoadmap.length && !failed[cur + 2] && !passed[cur + 1]) {
+        cur += 2; // a perfect first block: skip ahead two levels (a miss there brings it back to check the one skipped)
       } else cur += 1;
     } else if (cur <= 1) {
       if (n(1) >= ASSESS_CONFIRM || right === 0) done = true;
@@ -1132,7 +1263,8 @@ export function assessStep(pl, id, ok) {
     } else cur -= 1;
     block = 0;
   }
-  if (asked.length >= ASSESS_MAX) done = true;
+  // Advanced learners get a few extra questions to confirm a high level (they answer quickly).
+  if (asked.length >= (Object.keys(passed).some((l) => passed[l] && Number(l) >= SURVIVAL_LEVELS) ? ASSESS_MAX_HIGH : ASSESS_MAX)) done = true;
   return { ...pl, asked, cur, block, passed, failed, done };
 }
 
@@ -1676,7 +1808,13 @@ function BaliBahasaApp() {
 
   const user = { ...blankUser(), ...(profiles[activeProfile] || {}) };
   const levelInfo = levelRoadmap.find((l) => l.level === user.currentLevel) || levelRoadmap[0];
-  const lc = levelContent[levelInfo.level - 1];
+  // The current part of the level. Steps 1–3 work on the part's words and phrases; the Conversation
+  // step and Level Test come once, at the end of the last part, and cover the whole level.
+  const levelFull = levelContent[levelInfo.level - 1];
+  const partCount = levelFull.parts.length;
+  const partNo = Math.min(partCount, Math.max(1, user.currentPart || 1));
+  const isLastPart = partNo === partCount;
+  const lc = { ...levelFull, ...levelFull.parts[partNo - 1] };
   const levelWords = lc.words;
   const levelPhrases = lc.phrases;
   const dailyXp = user.daily?.date === today ? user.daily.xp : 0;
@@ -1785,12 +1923,13 @@ function BaliBahasaApp() {
       wordStyle: baseContent.wordStyle.filter(visible),
       affix: baseContent.affix,
       dialogue: baseContent.dialogue,
+      sentence: baseContent.sentence,
       phrasebook: phrasebookDrills
     };
   }, [user.showMature, phrasebookDrills]);
 
   const allDrills = useMemo(
-    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.dialogue, ...phrasebookDrills], (d) => d.id),
+    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.dialogue, ...content.sentence, ...phrasebookDrills], (d) => d.id),
     [content, phrasebookDrills]
   );
   const drillById = useMemo(() => new Map(allDrills.map((d) => [d.id, d])), [allDrills]);
@@ -1924,6 +2063,7 @@ function BaliBahasaApp() {
   const nextStageAfter = (stage, stats, known = knownSet) => {
     for (let i = STAGES.indexOf(stage) + 1; i < STAGES.length; i += 1) {
       const candidate = STAGES[i];
+      if (!isLastPart && (candidate === "conversation" || candidate === "test")) return "next-part";
       if (candidate === "test") return "test";
       if (!stageComplete(stageStats(candidate, stats, known))) return candidate;
     }
@@ -1931,12 +2071,14 @@ function BaliBahasaApp() {
   };
 
   const levelFraction = (() => {
-    if (user.learningStage === "intro") return 0;
     if (user.learningStage === "mastered") return 1;
-    const idx = STAGES.indexOf(user.learningStage);
-    const s = stageStats(user.learningStage);
-    const frac = s.target ? Math.min(1, s.done / s.target) : 1;
-    return (Math.max(0, idx) + frac) / STAGES.length;
+    if (user.learningStage === "intro" && partNo === 1) return 0;
+    // Earlier parts have 3 steps each; the last part has all 5.
+    const units = (partCount - 1) * 3 + STAGES.length;
+    const idx = Math.max(0, STAGES.indexOf(user.learningStage));
+    const s = user.learningStage === "intro" ? { target: 0 } : stageStats(user.learningStage);
+    const frac = s.target ? Math.min(1, s.done / s.target) : user.learningStage === "intro" ? 0 : 1;
+    return Math.min(1, ((partNo - 1) * 3 + idx + frac) / units);
   })();
 
   const drillsForStage = (stage) => {
@@ -1961,7 +2103,9 @@ function BaliBahasaApp() {
     }
     if (stage === "conversation") return lc.conversation.length ? lc.conversation : [...pd.listening, ...pd.typing];
     if (stage === "test") {
-      const test = [...lc.wordDrills.filter((d) => d.type === "word-en-id"), ...pd.typing, ...pd.builder, ...lc.conversation];
+      // The Level Test covers the whole level, not just the last part.
+      const fp = levelFull.phraseDrills;
+      const test = [...levelFull.wordDrills.filter((d) => d.type === "word-en-id"), ...fp.typing, ...fp.builder, ...lc.conversation];
       return test.length ? test : lc.wordDrills;
     }
     if (stage === "mastered") {
@@ -2061,6 +2205,11 @@ function BaliBahasaApp() {
     if (d.type === "word-id-en") {
       const engPool = allWords.filter((w) => !w.ageGate && !d.answers.some((a) => normalize(a) === normalize(w.eng)) && normalize(w.idn) !== normalize(d.prompt)).map((w) => w.eng);
       return { kind: "pick-en", options: shuffle([answer, ...similarChoices(answer, shuffle(engPool).slice(0, 60))]) };
+    }
+    if (d.gap) {
+      // Fill the gap: choose the missing word from four that look alike.
+      const idnPool = allWords.filter((w) => !w.ageGate && !w.display && !OPTIONAL_TOPIC_IDS.has(w.topicId) && !d.answers.some((a) => normalize(a) === normalize(w.idn))).map((w) => w.idn);
+      return { kind: "pick-id", options: shuffle([answer, ...similarChoices(answer, idnPool)]) };
     }
     if (d.topicId === AFFIX_TOPIC_ID) {
       const affixWords = WORD_BUILDING.flatMap((p) => p.examples.map((e) => e[2]));
@@ -2257,6 +2406,50 @@ function BaliBahasaApp() {
     return ofType.sort((a, b) => score(a) - score(b))[0] || null;
   };
 
+  // Words the memory model says you know (or you marked "I know it") — the only words allowed around a sentence's gap.
+  const knownTokens = useMemo(() => {
+    const set = new Set();
+    bankEntries.forEach((e) => {
+      const st = statusOf(e, user.drillStats || {});
+      if (st === "known" || st === "mastered" || knownSet.has(e.key)) normalize(e.idn).split(" ").forEach((t) => set.add(t));
+    });
+    return set;
+  }, [user.drillStats, user.memory, bankEntries, knownSet]);
+
+  // A known word's next sentence (1st any time, then spaced out over the following weeks),
+  // only when every other word in the sentence is known too.
+  const pickSentence = (avoid) => {
+    const stats = user.drillStats || {};
+    const mem = user.memory || {};
+    const isKnown = (t) => knownTokens.has(t) || FREE_TOKENS.has(t) || /^\d+$/.test(t) || (t.endsWith("nya") && knownTokens.has(t.slice(0, -3))) || knownTokens.has(CASUAL_TO_STANDARD.get(t));
+    const cands = [];
+    bankEntries.forEach((e) => {
+      const st = statusOf(e, stats);
+      if (st !== "known" && st !== "mastered") return;
+      const drills = SENTENCES_BY_WORD.get(e.key, content.sentence);
+      if (!drills.length) return;
+      const done = new Set(drills.filter((d) => (stats[d.id]?.correct || 0) >= 1).map((d) => d.sentenceIdx));
+      const k = done.size;
+      if (k >= drills.length) return;
+      const next = drills.find((d) => !done.has(d.sentenceIdx));
+      if (!next || avoid.has(next.id)) return;
+      const last = drills.map((d) => mem[d.id]?.last).filter(Boolean).sort().pop();
+      if (k > 0 && last && daysBetween(last, today) < SENTENCE_GAP_DAYS[Math.min(k, SENTENCE_GAP_DAYS.length - 1)]) return;
+      const toks = [...next.sentenceToks];
+      const at = toks.findIndex((t, j) => next.targetToks.every((x, q) => toks[j + q] === x));
+      if (at >= 0) toks.splice(at, next.targetToks.length);
+      if (toks.every(isKnown)) cands.push({ d: next, k });
+    });
+    if (!cands.length) return null;
+    // Avoid the same sentence frame twice in a lesson ("Ada ___?" for every food).
+    const usedFrames = new Set(content.sentence.filter((d) => avoid.has(d.id)).map((d) => d.prompt));
+    const fresh = cands.filter((c) => !usedFrames.has(c.d.prompt));
+    const pickFrom = fresh.length ? fresh : cands;
+    const minK = Math.min(...pickFrom.map((c) => c.k)); // first sentences before later ones
+    const pool = pickFrom.filter((c) => c.k === minK);
+    return pool[Math.floor(Math.random() * pool.length)].d;
+  };
+
   // Word order from the first lesson: a short phrase made of words you've met (at most one new word).
   const pickEarlyBuilder = (avoid) => {
     const stats = user.drillStats || {};
@@ -2346,6 +2539,11 @@ function BaliBahasaApp() {
       const d = pickDueReview(avoid);
       if (d) return { drill: d, kind: "review" };
     }
+    // Words you know, tested in real sentences (fill the gap / listen and understand).
+    if (st !== "test" && (sess.sentenced || 0) < Math.floor(n / SENTENCE_EVERY) && lastKind !== "sentence") {
+      const d = pickSentence(avoid);
+      if (d) return { drill: d, kind: "sentence" };
+    }
     // Steps 1–2: put words in order from the first lesson, not just at the Phrases step.
     if ((st === "word-choice" || st === "word-typing") && (sess.built || 0) < Math.floor(n / BUILD_EVERY) && lastKind !== "builder") {
       const d = pickEarlyBuilder(avoid);
@@ -2400,6 +2598,7 @@ function BaliBahasaApp() {
       updateUser({ activeTab: "train", currentDrillId: inj.drill.id, injected: { id: inj.drill.id, kind: inj.kind }, lastInjectAt: sess.answered || 0, builderAnswer: [], feedback: null, firstMiss: null, speakTry: null, lastCorrectAnswer: "", recentIds,
         session: { ...sess, reviews: (sess.reviews || 0) + (inj.kind === "review" ? 1 : 0), styled: (sess.styled || 0) + (inj.kind === "style" ? 1 : 0), affixed: (sess.affixed || 0) + (inj.kind === "affix" ? 1 : 0),
           built: (sess.built || 0) + (inj.kind === "builder" ? 1 : 0),
+          sentenced: (sess.sentenced || 0) + (inj.kind === "sentence" ? 1 : 0),
           dialogues: (sess.dialogues || 0) + (inj.kind === "dialogue" && inj.drill.id.endsWith("-q1") ? 1 : 0),
           dialogueIds: inj.kind === "dialogue" ? [...(sess.dialogueIds || []), inj.drill.id] : sess.dialogueIds || [] } });
       setDrillNonce((x) => x + 1);
@@ -2429,6 +2628,7 @@ function BaliBahasaApp() {
       currentLevel: nextLevel,
       lastUnlocked: { completedLevel, nextLevel, isLast, learnedWords: levelWords.slice(0, 10).map((w) => w.idn), wordCount: levelWords.length, phraseCount: levelPhrases.length },
       learningStage: isLast ? "mastered" : "intro",
+      currentPart: 1,
       lastTestFailed: false,
       currentFlow: "level",
       coins: user.coins + LEVEL_COMPLETE_COINS,
@@ -2453,7 +2653,8 @@ function BaliBahasaApp() {
   // Called after feedback: decides between test result, session summary, or next drill.
   const advance = () => {
     clearTimer();
-    if (user.celebrations?.length) {
+    // Celebrations wait until the level check is over, so they don't interrupt it.
+    if (user.celebrations?.length && user.currentFlow !== "placement") {
       lockRef.current = false;
       updateUser({ activeTab: "celebrate", celebrateReturn: "train" });
       playSound("level-up");
@@ -2867,11 +3068,23 @@ function BaliBahasaApp() {
       firstMiss: null,
       speakTry: null
     };
+    // Marking a word known can cross a word milestone (e.g. the 500-word Survival goal) too.
+    const entry = entryByKey.get(key);
+    if (entry && !["known", "mastered"].includes(statusOf(entry, user.drillStats || {}))) {
+      const crossed = WORD_MILESTONES.filter((m) => wordsKnown < m && wordsKnown + 1 >= m && !(user.milestonesShown || []).includes(m));
+      if (crossed.length) {
+        patch.celebrations = [...(user.celebrations || []), ...crossed.map((m) => ({ type: "words", count: m }))];
+        patch.milestonesShown = [...(user.milestonesShown || []), ...crossed];
+      }
+    }
     // If that finishes the current stage, move on to the next one.
     const st = user.learningStage;
     if (user.currentFlow === "level" && STAGES.includes(st) && st !== "test" && stageComplete(stageStats(st, user.drillStats || {}, known))) {
       const next = nextStageAfter(st, user.drillStats || {}, known);
-      patch.learningStage = next;
+      if (next === "next-part") {
+        patch.currentPart = partNo + 1;
+        patch.learningStage = "word-choice";
+      } else patch.learningStage = next;
       if (next === "test") {
         const prev = user.levelProgress?.[user.currentLevel] || {};
         patch.levelProgress = { ...user.levelProgress, [user.currentLevel]: { ...prev, test: prev.test || { asked: 0, correct: 0 } } };
@@ -3040,6 +3253,7 @@ function BaliBahasaApp() {
       if (inLevel && !isTest && STAGES.includes(user.learningStage)) {
         if (stageComplete(stageStats(user.learningStage, statsPatch.drillStats))) {
           nextStage = nextStageAfter(user.learningStage, statsPatch.drillStats);
+          if (nextStage === "next-part") levelPatch = { ...levelPatch, currentPart: partNo + 1 };
           if (nextStage === "test") {
             // Keep any checkpoint answers already banked.
             levelPatch = { levelProgress: { ...user.levelProgress, [lvl]: { ...prevProgress, test: prevProgress.test || { asked: 0, correct: 0 } } } };
@@ -3055,7 +3269,7 @@ function BaliBahasaApp() {
         wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
         isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
         isSpot ? "🔍 Still know it — it stays out of your lessons." : "",
-        nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
+        nextStage === "next-part" ? `✅ Part ${partNo} of ${partCount} complete — on to Part ${partNo + 1}: new words!` : nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
         !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${opts.tap ? "" : finalGrade === 4 ? " — quick and sure 💨" : finalGrade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
       ].filter(Boolean);
 
@@ -3079,7 +3293,7 @@ function BaliBahasaApp() {
         ...(wotdBonus ? { wotdDoneDate: today } : {}),
         feedback: { ok: true, chosen, speech: speech ? { score: speech.score, words: speech.words } : null, text: `${retrying ? "Got it on the second try" : isFlash ? "Nice" : speech ? `${SPEECH_SCORE_LABELS[speech.score]} — ${speech.score}/5` : isSpeak ? "Said it — nice" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " ⚡" : ""}${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
         lastCorrectAnswer: current.answers[0],
-        learningStage: nextStage || user.learningStage
+        learningStage: nextStage === "next-part" ? "word-choice" : nextStage || user.learningStage
       });
       playSound(daily.goalHit ? "level-up" : "correct");
       buzz(daily.goalHit ? [40, 30, 40, 30, 80] : 25);
@@ -3494,7 +3708,7 @@ function BaliBahasaApp() {
 
         {injectedKind ? (
           <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
-            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "style" ? `🔀 One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "builder" ? "🧩 Word order — words you've just met" : injectedKind === "dialogue" ? `🎧 Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
+            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "style" ? `🔀 One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "sentence" ? (current.gap ? "📝 A word you know, in a sentence" : "📝 A word you know, in a sentence — listen") : injectedKind === "builder" ? "🧩 Word order — words you've just met" : injectedKind === "dialogue" ? `🎧 Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
               const p = AFFIX_BY_ID.get(current.affixId);
               if (!p) return "🧱 Word building";
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`affix-mean-${p.id}-`) || id.startsWith(`affix-build-${p.id}-`));
@@ -3511,7 +3725,7 @@ function BaliBahasaApp() {
         ) : null}
 
         <div style={{ ...styles.muted, marginTop: 14 }}>
-          {tapPres && !user.feedback ? TAP_INSTRUCTIONS[tapPres.kind] : current.instruction}
+          {tapPres && !user.feedback ? (current.gap ? "Fill the gap" : TAP_INSTRUCTIONS[tapPres.kind]) : current.instruction}
           {current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
           {current.register === "vulgar" ? <span style={styles.smallBadge}>offensive</span> : null}
         </div>
@@ -3606,7 +3820,10 @@ function BaliBahasaApp() {
         ) : isSign ? (
           <div style={{ ...styles.sign, ...(SIGN_COLORS[current.signColor] || SIGN_COLORS.white) }}>{current.prompt}</div>
         ) : (
-          <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>
+          <>
+            <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>
+            {current.gapEng ? <div style={{ ...styles.muted, marginTop: -4 }}>“{current.gapEng}”</div> : null}
+          </>
         )}
 
         {isTyping && answered ? renderAnswerCard(current) : null}
@@ -3903,8 +4120,23 @@ function BaliBahasaApp() {
           </div>
           <div style={{ ...styles.progress, marginTop: 16 }}><div style={progressFill(levelFraction * 100)} /></div>
           <div style={{ ...styles.muted, marginTop: 8, fontSize: 14 }}>
-            {stage === "mastered" ? "All 6 levels complete 🏆" : stage === "test" ? "Last step: the Level Test" : `Step ${stepNo} of ${STAGES.length}: ${STAGE_LABELS[stepStage]}`}
+            {stage === "mastered" ? `All ${levelRoadmap.length} levels complete 🏆` : stage === "test" ? "Last step: the Level Test" : `${partCount > 1 ? `Part ${partNo} of ${partCount} · ` : ""}Step ${stepNo} of ${isLastPart ? STAGES.length : 3}: ${STAGE_LABELS[stepStage]}`}
           </div>
+          {(() => {
+            // The next big goal: Survival (500 words), then Basic conversation (1,000).
+            const goal = GOALS.find((g) => wordsKnown < g.words);
+            if (!goal) return <div style={{ marginTop: 8, fontSize: 13, color: "#a7f3d0" }}>💬 Basic conversation reached — {wordsKnown} words known 🎉</div>;
+            const prevGoal = GOALS[GOALS.indexOf(goal) - 1]?.words || 0;
+            return (
+              <div style={{ marginTop: 10 }} title={goal.about}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                  <span>{goal.icon} {goal.label}: <strong>{wordsKnown}</strong> / {goal.words.toLocaleString("en-AU")} words</span>
+                  <span style={{ opacity: 0.7 }}>{Math.round((wordsKnown / goal.words) * 100)}%</span>
+                </div>
+                <div style={{ ...styles.progress, height: 6, marginTop: 4 }}><div style={progressFill(((wordsKnown - prevGoal) / (goal.words - prevGoal)) * 100)} /></div>
+              </div>
+            );
+          })()}
           {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a" }}>{adapt.icon} {adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
           {atRisk ? <div style={{ color: "#fde68a", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
           <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 64, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : () => startLevel()}>
@@ -4415,7 +4647,12 @@ function BaliBahasaApp() {
                     <button style={{ flex: 1, textAlign: "left", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setOpenWord(open ? "" : e.key)} aria-expanded={open}>
                       <strong style={{ color: "#86efac", fontSize: 16 }}>{e.idn}</strong>
                       {e.custom ? <span style={styles.smallBadge}>mine</span> : null}
-                      <div style={{ ...styles.muted, fontSize: 14 }}>{e.eng}</div>
+                      {!e.custom && !e.display ? (
+                        <span style={{ ...styles.smallBadge, marginLeft: 6, color: e.casual ? "#fbbf24" : "#93c5fd", borderColor: e.casual ? "#fbbf2455" : "#93c5fd55" }} title={e.casual ? "Casual spoken / texting" : "Standard Indonesian"}>
+                          {e.casual ? "Casual" : "Formal"}
+                        </span>
+                      ) : null}
+                      <div style={{ ...styles.muted, fontSize: 14 }}>{e.eng}{e.standard ? ` · casual for “${e.standard}”` : ""}</div>
                     </button>
                     <span style={{ fontSize: 11, fontWeight: 800, color: st.color, border: `1px solid ${st.color}55`, borderRadius: 999, padding: "3px 8px" }}>{st.label}</span>
                     <button style={{ ...styles.button, minHeight: 38, minWidth: 40, padding: 0, ...(starred.has(e.key) ? styles.warn : {}) }} onClick={() => toggleStar(e.key)} aria-label={starred.has(e.key) ? "Unstar" : "Star"}>{starred.has(e.key) ? "★" : "☆"}</button>
@@ -4489,9 +4726,22 @@ function BaliBahasaApp() {
           </>
         ) : c.type === "words" ? (
           <>
-            <div style={{ fontSize: 64 }}>📖</div>
-            <h1 style={{ margin: "8px 0" }}>{c.count} words!</h1>
-            <p style={styles.text}>You now know {c.count} words of Bahasa Indonesia. That's a real milestone.</p>
+            {(() => {
+              const goal = GOALS.find((g) => g.words === c.count);
+              return goal ? (
+                <>
+                  <div style={{ fontSize: 64 }}>{goal.icon}</div>
+                  <h1 style={{ margin: "8px 0" }}>{goal.label} level reached!</h1>
+                  <p style={styles.text}>You know {c.count} words of Bahasa Indonesia. {goal.about}</p>
+                </>
+              ) : (
+                <>
+                  <div style={{ fontSize: 64 }}>📖</div>
+                  <h1 style={{ margin: "8px 0" }}>{c.count} words!</h1>
+                  <p style={styles.text}>You now know {c.count} words of Bahasa Indonesia. That's a real milestone.</p>
+                </>
+              );
+            })()}
             <button style={{ ...styles.button, width: "100%", marginTop: 14 }} onClick={() => shareMilestone(c.count)}>📤 Share your milestone</button>
           </>
         ) : (
