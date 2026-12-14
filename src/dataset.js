@@ -250,7 +250,7 @@ const commonWords = [
   ["waktu", "time / when", "noun"],
   ["dulu", "first (before something else)", "adverb", "Makan dulu = eat first. Also means 'in the past'."],
   ["tadi", "earlier today", "time"],
-  ["mana", "which", "question", "di mana = where, yang mana = which one"],
+  ["mana", "where", "question", "Mana? = Where? Usually with di/ke/dari: di mana = where (at), ke mana = where to, dari mana = where from. Which one = yang mana."],
   ["sendiri", "alone / by yourself", "adverb"],
   ["pulang", "go home", "verb"],
   ["bilang", "say / tell", "verb"],
@@ -270,9 +270,9 @@ const commonWords = [
 export const commonWordOrder = [
   // Level 1
   "saya", "kamu", "ya", "tidak", "terima kasih", "tolong", "maaf", "ini", "itu", "ada", "apa", "mau", "bisa", "berapa",
-  "di", "ke", "dari", "makan", "minum", "baik",
+  "di", "ke", "dari", "mana", "makan", "minum",
   // Level 2
-  "sudah", "belum", "tahu#know", "yang", "dan", "tapi", "dia", "kita", "dengan", "untuk", "juga", "lagi", "saja", "kalau", "sama",
+  "baik", "sudah", "belum", "tahu#know", "yang", "dan", "tapi", "dia", "kita", "dengan", "untuk", "juga", "lagi", "saja", "kalau", "sama",
   "banyak", "sekarang", "nanti", "besok", "enak", "mahal", "minta",
   // Level 3
   "siapa", "kapan", "kenapa", "harus", "boleh", "jangan", "tadi", "masih", "baru", "semua", "sangat", "bukan", "jadi",
@@ -1080,7 +1080,7 @@ const slangWords = [
   texting("tx006", "otw", "on the way", "on the way"),
   texting("tx007", "bsk", "tomorrow", "besok"),
   texting("tx008", "mksh", "thanks", "makasih"),
-  texting("tx009", "wkwk", "haha", "laughter"),
+  { ...texting("tx009", "wkwk", "haha", "laughter"), note: "Typed laughter, like 'haha'. More w's and k's = funnier." },
   texting("tx010", "sy", "I / me", "saya"),
   texting("tx011", "dmn", "where", "di mana"),
   texting("tx012", "jg", "also", "juga"),
@@ -1852,7 +1852,7 @@ const family_peoplePhrases = [
   makePhrase("famP008", "Saya rindu keluarga saya.", "I miss my family.", 1, ["v4"]),
   makePhrase("famP009", "Anak kamu pintar sekali.", "Your child is very clever.", 1, ["v4"]),
   makePhrase("famP010", "Keluarga kamu tinggal di mana?", "Where does your family live?", 1, ["v4"]),
-  makePhrase("famP011", "Dia mirip ibu dia.", "She looks like her mother.", 1, ["v4"]),
+  makePhrase("famP011", "Dia mirip ibunya.", "She looks like her mother.", 1, ["v4"]),
   makePhrase("famP012", "Salam untuk keluarga, ya.", "Say hi to your family.", 1, ["v4"]),
 ];
 const home_houseWords = [
@@ -2501,7 +2501,7 @@ const casualWords = [
   makeWord("cas001", "nggak", "no / not (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "tidak", "register": "informal", "sentences": [["Saya nggak tahu.", "I dunno."], ["Nggak apa-apa.", "It's fine."]]}),
   makeWord("cas002", "makasih", "thanks (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "terima kasih", "register": "informal", "sentences": [["Makasih, ya!", "Thanks!"], ["Makasih banyak, Mbak.", "Thanks a lot."]]}),
   makeWord("cas003", "gitu", "like that (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "begitu", "register": "informal", "sentences": [["Oh, gitu.", "Oh, I see."], ["Jangan gitu, dong.", "Don't be like that."]]}),
-  makeWord("cas004", "gini", "like this (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "begini", "register": "informal", "sentences": [["Caranya gini.", "You do it like this."], ["Gini aja, besok saja.", "How about this — just tomorrow."]]}),
+  makeWord("cas004", "gini", "like this (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "begini", "register": "informal", "sentences": [["Caranya gini.", "You do it like this."], ["Gini aja, kita pergi besok.", "How about this — we go tomorrow."]]}),
   makeWord("cas005", "cuma", "only / just (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "hanya", "register": "informal", "sentences": [["Saya cuma mau teh.", "I just want tea."], ["Cuma lima menit.", "Only five minutes."]]}),
   makeWord("cas006", "bikin", "make (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "buat", "register": "informal", "sentences": [["Saya bikin kopi.", "I'm making coffee."], ["Siapa bikin ini?", "Who made this?"]]}),
   makeWord("cas007", "ketemu", "meet (casual)", "casual", 2, ["casual", "v4"], {"casual": true, "standard": "bertemu", "register": "informal", "sentences": [["Ketemu di mana?", "Where shall we meet?"], ["Sampai ketemu besok!", "See you tomorrow!"]]}),
@@ -2541,6 +2541,7 @@ slangPhrases.push(...casualPhrases);
 const CASUAL_LINKS = {"gak": "tidak", "udah": "sudah", "belom": "belum", "aja": "saja", "banget": "sangat", "emang": "memang", "gimana": "bagaimana", "kayak": "seperti", "bener": "benar", "ngerti": "mengerti", "tau": "tahu", "pengen": "ingin", "kalo": "kalau", "yg": "yang", "sdh": "sudah", "blm": "belum", "tdk": "tidak", "jg": "juga", "tp": "tapi", "utk": "untuk", "bgt": "sangat", "skrg": "sekarang", "sy": "saya", "dmn": "di mana", "bsk": "besok", "mksh": "terima kasih", "gpp": "tidak apa-apa"};
 // Example sentences for existing words that had none (or only one) — used for sentence practice.
 const EXTRA_SENTENCES = {
+  "mana": [["Mau ke mana?", "Where are you going?"], ["Toilet di mana?", "Where is the toilet?"], ["Kamu dari mana?", "Where are you from?"]],
   "aku": [["Aku mau kopi.", "I want coffee."], ["Aku sangat capek.", "I'm really tired."]],
   "Anda": [["Anda dari mana?", "Where are you from?"], ["Terima kasih, Anda sangat baik.", "Thank you, you're very kind."]],
   "sepi": [["Pantai ini sepi.", "This beach is quiet."], ["Jalan sepi malam ini.", "The road is quiet tonight."]],
@@ -2581,7 +2582,7 @@ const EXTRA_SENTENCES = {
   "antar": [["Bisa antar saya ke pantai?", "Can you take me to the beach?"], ["Tolong antar makanan ke villa.", "Please deliver the food to the villa."]],
   "bensin": [["Bensin di sini mahal.", "Petrol is expensive here."], ["Saya perlu beli bensin.", "I need to buy petrol."]],
   "pom bensin": [["Pom bensin di mana?", "Where's the petrol station?"], ["Ada pom bensin dekat sini.", "There's a petrol station near here."]],
-  "tilang": [["Polisi kasih saya tilang.", "The police gave me a fine."], ["Ada tilang di depan, pakai helm.", "There's a police check ahead, wear a helmet."]],
+  "tilang": [["Polisi kasih saya tilang.", "The police gave me a fine."], ["Saya kena tilang kemarin.", "I got a traffic fine yesterday."]],
   "tukang parkir": [["Bayar tukang parkir dua ribu.", "Pay the parking attendant two thousand."], ["Tukang parkir ada di depan.", "The parking attendant is out the front."]],
   "ojol": [["Saya pesan ojol.", "I'm ordering an app ojek."], ["Ojol sudah datang.", "The ojek has arrived."]],
   "tujuan": [["Tujuan saya ke Ubud.", "My destination is Ubud."], ["Tujuan kamu di mana?", "Where's your destination?"]],
@@ -2744,6 +2745,25 @@ topics.forEach((t) => t.coreWords.forEach((w) => {
     if (std && !w.standard) w.standard = std;
   }
 }));
+
+
+/* Natural English for pattern phrases whose word-for-word English reads oddly. */
+const PHRASE_ENGLISH = {
+  coreAlready002: "I've already had a drink", coreAlready003: "I've already left", coreAlready004: "I've already arrived",
+  coreAlready007: "I'm already working", coreAlready008: "I've already bought it",
+  coreNotYet002: "I haven't had a drink yet", coreNotYet003: "I haven't left yet", coreNotYet004: "I haven't arrived yet",
+  coreNotYet007: "I'm not working yet", coreNotYet008: "I haven't bought it yet",
+  socAlready001: "Have you had a drink yet?", socAlready002: "Have you left yet?", socAlready003: "Have you arrived yet?",
+  socAlready006: "Are you working yet?", socAlready007: "Have you bought it yet?"
+};
+topics.forEach((t) => t.phrases.forEach((p) => { if (PHRASE_ENGLISH[p.id]) p.eng = PHRASE_ENGLISH[p.id]; }));
+
+/* Removed content (filtered here so other items keep their ids and learners keep their progress). */
+const REMOVED = /\bbetutu\b/i; // Balinese dish name — this app teaches Indonesian only
+topics.forEach((t) => {
+  t.coreWords = t.coreWords.filter((w) => !REMOVED.test(w.idn));
+  t.phrases = t.phrases.filter((p) => !REMOVED.test(p.idn));
+});
 
 
 /* ------------------------------------------------------------------ */
