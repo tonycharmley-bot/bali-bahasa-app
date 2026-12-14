@@ -415,6 +415,66 @@ const ALT_BY_PROMPT = (() => {
 })();
 const withAlternatives = (prompt, answer) => [answer, ...(ALT_BY_PROMPT.get(normalize(prompt)) || []).filter((a) => normalize(a) !== normalize(answer))];
 
+/* Where-questions can put the question word at the end or the front:
+   "Kamu tinggal di mana?" = "Di mana kamu tinggal?". Not after lagi/mau/posisi, where moving it changes the meaning or sounds wrong. */
+const LOWERCASE_WORDS = new Set(allWords.map((w) => w.idn).filter((x) => x === x.toLowerCase()).map((x) => x.toLowerCase()));
+const softCap = (s) => (LOWERCASE_WORDS.has(s.split(" ")[0].toLowerCase()) ? s[0].toLowerCase() + s.slice(1) : s);
+export function reorderedQuestion(idn) {
+  const s = String(idn || "").trim();
+  let m = s.match(/^(.+?)\s+(di mana|dari mana)\?$/i);
+  if (m && !/^(lagi|mau|posisi)\b/i.test(m[1])) return `${m[2][0].toUpperCase()}${m[2].slice(1).toLowerCase()} ${softCap(m[1])}?`;
+  m = s.match(/^di mana\s+(.+?)\?$/i);
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} di mana?`;
+  return null;
+}
+const withReorder = (answers, idn) => {
+  const alt = reorderedQuestion(idn);
+  return alt && !answers.some((a) => normalize(a) === normalize(alt)) ? [...answers, alt] : answers;
+};
+
+/* Breakdown: every word of a phrase, not just the glosses written into the dataset. */
+const WORD_GLOSSES = (() => {
+  const m = new Map();
+  allWords.forEach((w) => [w.idn, ...(w.also || [])].forEach((f) => {
+    const k = normalize(f);
+    if (!m.has(k)) m.set(k, []);
+    if (!m.get(k).some((g) => g.eng === w.eng)) m.get(k).push({ eng: w.eng, topicId: w.topicId });
+  }));
+  return m;
+})();
+const glossFor = (k, topicId) => {
+  const gs = WORD_GLOSSES.get(k);
+  if (!gs) return null;
+  return (gs.find((g) => g.topicId === topicId) || gs[0]).eng;
+};
+export function fullBreakdown(idn, given = [], topicId) {
+  const toks = String(idn || "").replace(/[?.!,;:"()]/g, " ").split(/\s+/).filter(Boolean);
+  const givenMap = new Map((given || []).map((g) => [normalize(g[0]), g]));
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < toks.length;) {
+    let step = 1;
+    let pair = null;
+    for (let n = Math.min(4, toks.length - i); n >= 1; n--) {
+      const piece = toks.slice(i, i + n).join(" ");
+      const k = normalize(piece);
+      if (givenMap.has(k)) { pair = givenMap.get(k); step = n; break; }
+      const g = glossFor(k, topicId);
+      if (g) { pair = [piece, g]; step = n; break; }
+    }
+    if (!pair) {
+      const k = normalize(toks[i]);
+      const root = k.endsWith("nya") ? k.slice(0, -3) : null;
+      const g = root && glossFor(root, topicId);
+      if (g) pair = [toks[i], `${g} + -nya (the / his / her)`];
+    }
+    if (pair && !seen.has(normalize(pair[0]))) { out.push(pair); seen.add(normalize(pair[0])); }
+    i += step;
+  }
+  (given || []).forEach((g) => { if (!seen.has(normalize(g[0]))) out.push(g); });
+  return out;
+}
+
 const stripArticle = (p) => p.replace(/^(the|a|an|to) +/, "");
 // The alternatives in a slash answer: "he / she" -> ["he", "she"].
 const slashParts = (answers) =>
