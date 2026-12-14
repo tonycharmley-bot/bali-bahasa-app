@@ -5,7 +5,7 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.0.0";
+const APP_VERSION = "4.0.1";
 const APP_VERSION_LABEL = "Version 4.0 — From Survival to Conversation";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
@@ -350,7 +350,7 @@ function makeSentenceDrills(words) {
       const m = sn.idn.match(re);
       const shown = m ? m[2] : w.idn;
       const gapped = m ? sn.idn.replace(re, `$1___`) : sn.idn;
-      const common = { sourceKey: `sent-${key}`, wordKey: key, sentenceIdx: i, sentenceToks: sn.toks, targetToks: wt, topicId: w.topicId, category: "Sentence", level: w.level || 1, register: w.register, breakdown: [[w.idn, w.eng]], explanation: `${sn.idn} = ${sn.eng}` };
+      const common = { sourceKey: `sent-${key}`, wordKey: key, sentenceIdx: i, sentenceToks: sn.toks, targetToks: wt, topicId: w.topicId, category: "Sentence", level: w.level || 1, register: w.register, breakdown: fullBreakdown(sn.idn, [[w.idn, w.eng]], w.topicId), explanation: `${sn.idn} = ${sn.eng}` };
       return i % 2 === 0
         ? [{ ...common, id: `sent-gap-${key}-${i}`, type: "typing", gap: true, scenario: "Word in a sentence", instruction: "Fill the gap", prompt: gapped, gapEng: sn.eng, answers: [shown, w.idn, ...(w.also || [])] }]
         : [{ ...common, id: `sent-listen-${key}-${i}`, type: "listening", scenario: "Sentence listening", instruction: "Listen, then choose the meaning", prompt: sn.idn, answers: [sn.eng], optionSource: "sentence-eng" }];
@@ -435,11 +435,15 @@ const withReorder = (answers, idn) => {
 /* Breakdown: every word of a phrase, not just the glosses written into the dataset. */
 const WORD_GLOSSES = (() => {
   const m = new Map();
-  allWords.forEach((w) => [w.idn, ...(w.also || [])].forEach((f) => {
+  const SIGNS = new Set(["public_signs", "road_signs"]);
+  allWords.forEach((w) => [w.idn, ...(w.also || [])].forEach((f, i) => {
     const k = normalize(f);
     if (!m.has(k)) m.set(k, []);
-    if (!m.get(k).some((g) => g.eng === w.eng)) m.get(k).push({ eng: w.eng, topicId: w.topicId });
+    // Rank: the word itself before an alternative spelling (Ibu = mother before Bu = Ma'am), and ordinary words before signs.
+    const rank = (i === 0 ? 0 : 2) + (SIGNS.has(w.topicId) ? 1 : 0);
+    if (!m.get(k).some((g) => g.eng === w.eng)) m.get(k).push({ eng: SIGNS.has(w.topicId) ? w.eng.toLowerCase() : w.eng, topicId: w.topicId, rank });
   }));
+  m.forEach((gs) => gs.sort((a, b) => a.rank - b.rank));
   return m;
 })();
 const glossFor = (k, topicId) => {
@@ -616,7 +620,7 @@ function makePhraseDrills(phrases) {
     topicId: p.topicId,
     scenario: p.category,
     explanation: withNote(`${p.idn} = ${p.eng}`, p.note),
-    breakdown: p.breakdown || [],
+    breakdown: fullBreakdown(p.idn, p.breakdown || [], p.topicId),
     level: p.level || 1,
     tags: p.tags || [],
     ageGate: p.ageGate,
@@ -624,14 +628,14 @@ function makePhraseDrills(phrases) {
   });
   const producible = phrases.filter((p) => !p.recogniseOnly);
 
-  const typing = producible.map((p) => ({ ...base(p), id: `phrase-${itemKey(p)}`, type: "typing", instruction: "Say this in Bahasa Indonesia", prompt: p.eng, answers: withAlternatives(p.eng, p.idn) }));
+  const typing = producible.map((p) => ({ ...base(p), id: `phrase-${itemKey(p)}`, type: "typing", instruction: "Say this in Bahasa Indonesia", prompt: p.eng, answers: withReorder(withAlternatives(p.eng, p.idn), p.idn) }));
 
   const builder = producible
     .filter((p) => {
       const n = p.idn.split(" ").length;
       return n >= 3 && n <= 8 && !/[/()]/.test(p.idn);
     })
-    .map((p) => ({ ...base(p), id: `builder-${itemKey(p)}`, type: "builder", instruction: "Build the sentence", prompt: p.eng, answers: [p.idn], tiles: p.idn.split(" ").map((w) => w.replace(/[?.!,;:]+$/g, "")) }));
+    .map((p) => ({ ...base(p), id: `builder-${itemKey(p)}`, type: "builder", instruction: "Build the sentence", prompt: p.eng, answers: withReorder([p.idn], p.idn), tiles: p.idn.split(" ").map((w) => w.replace(/[?.!,;:]+$/g, "")) }));
 
   const listening = phrases.map((p) => ({ ...base(p), id: `listen-${itemKey(p)}`, type: "listening", instruction: "Listen, then choose the meaning", prompt: p.idn, answers: [p.eng], optionSource: "phrase-eng" }));
 
@@ -3594,7 +3598,7 @@ function BaliBahasaApp() {
   /* ---------- small render helpers ---------- */
 
   const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: "linear-gradient(90deg,#34d399,#10b981)", transition: "width .4s" });
-  const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL} · v{APP_VERSION}</div>;
+  const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL} · v{APP_VERSION} · words v{baliBahasaDataset?.meta?.version || "?"}</div>;
   // Colour-coded 1–5 pronunciation score, with each word marked heard / nearly / missed.
   const renderSpeechScore = (score, words = [], compact = false) => {
     const color = SPEECH_SCORE_COLORS[score];
