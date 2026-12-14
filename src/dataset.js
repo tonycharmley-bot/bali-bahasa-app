@@ -18,7 +18,7 @@
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path),
 //   levelPath (v4.0 topics: the level that teaches them, 7–10).
 
-export const DATASET_VERSION = "4.0.0";
+export const DATASET_VERSION = "4.0.1";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
