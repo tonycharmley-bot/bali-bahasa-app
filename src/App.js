@@ -5320,7 +5320,7 @@ function BaliBahasaApp() {
               </div>
             </div>
             <h1 style={styles.title}>Talk with the people around you</h1>
-            <p style={styles.text}>Everyday Indonesian for life in Bali: words, then phrases, then real conversations. A few minutes a day.</p>
+            <p style={styles.text}>Everyday Indonesian. Ten minutes a day.</p>
             <h3 style={{ marginBottom: 8 }}>Your name</h3>
             <input style={styles.input} value={welcomeName} onChange={(e) => setWelcomeName(e.target.value)} placeholder={activeProfile && activeProfile !== "Tony" ? activeProfile : "e.g. Sarah"} aria-label="Your name" />
             <h3 style={{ marginBottom: 8 }}>What do you need Indonesian for?</h3>
