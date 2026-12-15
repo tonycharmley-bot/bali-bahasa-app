@@ -5,8 +5,11 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.0.1";
-const APP_VERSION_LABEL = "Version 4.0 — From Survival to Conversation";
+const APP_VERSION = "4.2.0";
+const APP_VERSION_LABEL = "Kawani 4.2";
+/* Kawani brand colours (Sawah) and heading font */
+const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
+const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
 // Stable key from now on. Older keys are read once and migrated, so updates never wipe progress.
 const STORAGE_KEY = "bali-bahasa-profiles";
 const INSTALL_DISMISS_KEY = "bali-bahasa-install-dismissed"; // per device: when "Not now" was tapped
@@ -159,18 +162,18 @@ const ADAPTIVE = {
 
 // Background themes, bought with coins.
 const THEMES = {
-  night: { name: "Bali Night", cost: 0, bg: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", swatch: "#0f172a" },
-  ocean: { name: "Ocean", cost: THEME_COST, bg: "linear-gradient(160deg,#031b34 0%,#0b3c5d 55%,#0e7490 100%)", swatch: "#0e7490" },
-  sunset: { name: "Sunset Uluwatu", cost: THEME_COST, bg: "linear-gradient(160deg,#1f0a24 0%,#5b1a3a 55%,#b45309 100%)", swatch: "#b45309" },
-  jungle: { name: "Ubud Jungle", cost: THEME_COST, bg: "linear-gradient(160deg,#04140c 0%,#0f3d24 55%,#3f6212 100%)", swatch: "#3f6212" },
-  temple: { name: "Temple Stone", cost: THEME_COST, bg: "linear-gradient(160deg,#111111 0%,#2b2620 55%,#57432a 100%)", swatch: "#57432a" }
+  night: { name: "Rice paper", cost: 0, bg: "#F7F5EE", swatch: "#F7F5EE" },
+  ocean: { name: "Pantai", cost: THEME_COST, bg: "#EAF3F4", swatch: "#7FB7C4" },
+  sunset: { name: "Senja", cost: THEME_COST, bg: "#FBF0E4", swatch: "#E8955A" },
+  jungle: { name: "Hutan", cost: THEME_COST, bg: "#ECF2E8", swatch: "#6FAE7F" },
+  temple: { name: "Batu", cost: THEME_COST, bg: "#F1EEE8", swatch: "#A39582" }
 };
 
 const WORD_STATUS = {
-  new: { label: "New", color: "#94a3b8" },
-  learning: { label: "Learning", color: "#fbbf24" },
-  known: { label: "Known", color: "#34d399" },
-  mastered: { label: "Mastered", color: "#facc15" }
+  new: { label: "New", color: BRAND.muted },
+  learning: { label: "Learning", color: "#8A5A00" },
+  known: { label: "Known", color: BRAND.green },
+  mastered: { label: "Mastered", color: "#9A6A00" }
 };
 
 const STAGES = ["word-choice", "word-typing", "phrases", "conversation", "test"];
@@ -1387,7 +1390,7 @@ export function reminderIcs(time, startKey) {
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Bali Bahasa//Reminder//EN",
+    "PRODID:-//Kawani//Reminder//EN",
     "BEGIN:VEVENT",
     `UID:bali-bahasa-reminder-${startKey}-${hh}${mm}@bali-bahasa`,
     `DTSTAMP:${stamp}`,
@@ -1395,7 +1398,7 @@ export function reminderIcs(time, startKey) {
     "DURATION:PT10M",
     "RRULE:FREQ=DAILY",
     "SUMMARY:🔥 Bahasa practice — keep your streak",
-    "DESCRIPTION:10 minutes of Bali Bahasa. Hit your daily goal to keep your streak alive.",
+    "DESCRIPTION:10 minutes of Kawani. Hit your daily goal to keep your streak alive.",
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
     "DESCRIPTION:Time for Bahasa practice",
@@ -1599,43 +1602,173 @@ const SIGN_COLORS = {
 };
 
 const styles = {
-  page: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 128px", boxSizing: "border-box" },
-  focusPage: { minHeight: "100vh", background: "linear-gradient(135deg,#06111f 0%,#0f172a 55%,#062a27 100%)", color: "#fff", fontFamily: "Inter, Arial, sans-serif", padding: "14px 14px 28px", boxSizing: "border-box" },
+  page: { minHeight: "100vh", background: BRAND.paper, color: BRAND.ink, fontFamily: "Inter, system-ui, Arial, sans-serif", padding: "14px 14px 128px", boxSizing: "border-box" },
+  focusPage: { minHeight: "100vh", background: BRAND.paper, color: BRAND.ink, fontFamily: "Inter, system-ui, Arial, sans-serif", padding: "14px 14px 28px", boxSizing: "border-box" },
   wrap: { maxWidth: 540, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 },
-  card: { background: "rgba(255,255,255,.06)", border: "1px solid rgba(255,255,255,.10)", borderRadius: 24, padding: 16, boxShadow: "0 18px 50px rgba(0,0,0,.24)", backdropFilter: "blur(12px)" },
-  hero: { background: "linear-gradient(135deg,rgba(16,185,129,.22),rgba(34,211,238,.12))", border: "1px solid rgba(134,239,172,.25)", borderRadius: 28, padding: 18 },
-  title: { fontSize: 31, lineHeight: 1.05, margin: "8px 0", fontWeight: 900 },
-  text: { color: "#b8c5d7", lineHeight: 1.5, margin: 0 },
-  muted: { color: "#94a3b8" },
-  pill: { display: "inline-flex", padding: "6px 12px", borderRadius: 999, background: "rgba(16,185,129,.12)", color: "#9af3d4", border: "1px solid rgba(16,185,129,.28)", fontSize: 13, fontWeight: 800 },
+  card: { background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 24, padding: 16 },
+  hero: { background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 28, padding: 18 },
+  title: { fontSize: 31, lineHeight: 1.05, margin: "8px 0", fontWeight: 800, fontFamily: HEADING_FONT, letterSpacing: "-0.02em" },
+  text: { color: "#3D4A42", lineHeight: 1.5, margin: 0 },
+  muted: { color: BRAND.muted },
+  pill: { display: "inline-flex", padding: "6px 12px", borderRadius: 999, background: BRAND.soft, color: BRAND.green, border: `1px solid #CFE3D6`, fontSize: 13, fontWeight: 700 },
   row: { display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between" },
   grid2: { display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 8 },
   grid3: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10 },
-  button: { minHeight: 46, borderRadius: 18, border: "1px solid rgba(255,255,255,.12)", background: "rgba(255,255,255,.055)", color: "#fff", padding: "0 14px", cursor: "pointer", fontWeight: 800 },
-  primary: { minHeight: 52, borderRadius: 18, border: "none", background: "#10b981", color: "white", padding: "0 16px", cursor: "pointer", fontWeight: 900, fontSize: 16 },
-  active: { background: "rgba(34,211,238,.18)", border: "1px solid rgba(103,232,249,.28)", color: "#d7fbff" },
-  warn: { background: "rgba(245,158,11,.14)", border: "1px solid rgba(245,158,11,.22)", color: "#fde68a" },
-  input: { width: "100%", minHeight: 52, background: "rgba(15,23,42,.82)", border: "1px solid rgba(255,255,255,.14)", color: "white", borderRadius: 18, padding: "0 16px", fontSize: 16, outline: "none", boxSizing: "border-box" },
-  textarea: { width: "100%", minHeight: 86, background: "rgba(15,23,42,.82)", border: "1px solid rgba(255,255,255,.14)", color: "white", borderRadius: 18, padding: 14, fontSize: 16, outline: "none", boxSizing: "border-box", resize: "vertical", lineHeight: 1.45 },
-  stat: { background: "rgba(15,23,42,.72)", borderRadius: 18, padding: 12, textAlign: "center", border: "1px solid rgba(255,255,255,.07)" },
-  item: { borderRadius: 18, padding: 12, border: "1px solid rgba(255,255,255,.10)", background: "rgba(15,23,42,.68)" },
-  choice: { textAlign: "left", minHeight: 54, padding: "12px 14px", borderRadius: 18, border: "1px solid rgba(255,255,255,.10)", background: "rgba(15,23,42,.82)", color: "white", cursor: "pointer", fontWeight: 700, lineHeight: 1.35 },
-  choiceRight: { border: "1px solid rgba(52,211,153,.7)", background: "rgba(16,185,129,.2)" },
-  choiceWrong: { border: "1px solid rgba(251,113,133,.7)", background: "rgba(244,63,94,.2)" },
-  badge: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: "rgba(34,211,238,.14)", color: "#c8fbff", border: "1px solid rgba(34,211,238,.22)", fontSize: 12, fontWeight: 800 },
-  smallBadge: { display: "inline-flex", padding: "3px 8px", borderRadius: 999, background: "rgba(255,255,255,.08)", color: "#cbd5e1", fontSize: 11, fontWeight: 800, marginLeft: 6 },
-  progress: { width: "100%", height: 9, background: "rgba(255,255,255,.08)", borderRadius: 999, overflow: "hidden" },
-  good: { borderRadius: 18, padding: 14, border: "1px solid rgba(52,211,153,.24)", background: "rgba(16,185,129,.12)", whiteSpace: "pre-line" },
-  bad: { borderRadius: 18, padding: 14, border: "1px solid rgba(251,113,133,.24)", background: "rgba(244,63,94,.12)", whiteSpace: "pre-line" },
-  banner: { borderRadius: 18, padding: 12, border: "1px solid rgba(250,204,21,.3)", background: "rgba(250,204,21,.12)", color: "#fef08a" },
-  sign: { borderRadius: 12, border: "4px solid #fff", padding: "20px 14px", textAlign: "center", fontWeight: 900, fontSize: 26, textTransform: "uppercase", letterSpacing: 0.5, boxShadow: "0 8px 24px rgba(0,0,0,.35)", margin: "14px 0" },
-  combo: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: "rgba(249,115,22,.18)", color: "#fdba74", border: "1px solid rgba(249,115,22,.35)", fontSize: 12, fontWeight: 900 },
-  bottomNav: { position: "fixed", left: 0, right: 0, bottom: 0, background: "rgba(2,6,23,.92)", backdropFilter: "blur(14px)", borderTop: "1px solid rgba(255,255,255,.10)", padding: "8px 8px 12px", zIndex: 20 },
+  button: { minHeight: 46, borderRadius: 16, border: `1px solid ${BRAND.line}`, background: "#FFFFFF", color: BRAND.ink, padding: "0 14px", cursor: "pointer", fontWeight: 600 },
+  primary: { minHeight: 52, borderRadius: 18, border: "none", background: BRAND.green, color: "#FFFFFF", padding: "0 16px", cursor: "pointer", fontWeight: 700, fontSize: 16 },
+  active: { background: BRAND.soft, border: `1px solid ${BRAND.green}`, color: BRAND.green },
+  warn: { background: "#FFF6E0", border: "1px solid #F2D58A", color: "#7A4F00" },
+  input: { width: "100%", minHeight: 52, background: "#FFFFFF", border: `1.5px solid #CFCBBE`, color: BRAND.ink, borderRadius: 16, padding: "0 16px", fontSize: 16, outline: "none", boxSizing: "border-box" },
+  textarea: { width: "100%", minHeight: 86, background: "#FFFFFF", border: `1.5px solid #CFCBBE`, color: BRAND.ink, borderRadius: 16, padding: 14, fontSize: 16, outline: "none", boxSizing: "border-box", resize: "vertical", lineHeight: 1.45 },
+  stat: { background: BRAND.paper, borderRadius: 18, padding: 12, textAlign: "center", border: `1px solid ${BRAND.line}` },
+  item: { borderRadius: 18, padding: 12, border: `1px solid ${BRAND.line}`, background: "#FFFFFF" },
+  choice: { textAlign: "left", minHeight: 54, padding: "12px 14px", borderRadius: 18, border: `1.5px solid ${BRAND.line}`, background: "#FFFFFF", color: BRAND.ink, cursor: "pointer", fontWeight: 600, lineHeight: 1.35 },
+  choiceRight: { border: `1.5px solid ${BRAND.green}`, background: BRAND.soft },
+  choiceWrong: { border: "1.5px solid #D9534F", background: "#FCEDEC" },
+  badge: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: BRAND.soft, color: BRAND.green, border: "1px solid #CFE3D6", fontSize: 12, fontWeight: 700 },
+  smallBadge: { display: "inline-flex", padding: "3px 8px", borderRadius: 999, background: "#F0EEE6", color: BRAND.muted, fontSize: 11, fontWeight: 700, marginLeft: 6 },
+  progress: { width: "100%", height: 9, background: BRAND.line, borderRadius: 999, overflow: "hidden" },
+  good: { borderRadius: 18, padding: 14, border: "1px solid #CFE3D6", background: BRAND.soft, whiteSpace: "pre-line" },
+  bad: { borderRadius: 18, padding: 14, border: "1px solid #F2C7C4", background: "#FCEDEC", whiteSpace: "pre-line" },
+  banner: { borderRadius: 18, padding: 12, border: "1px solid #F2D58A", background: "#FFF6E0", color: "#7A4F00" },
+  sign: { borderRadius: 12, border: "4px solid #fff", padding: "20px 14px", textAlign: "center", fontWeight: 900, fontSize: 26, textTransform: "uppercase", letterSpacing: 0.5, boxShadow: "0 6px 18px rgba(22,35,28,.18)", margin: "14px 0" },
+  combo: { display: "inline-flex", padding: "6px 10px", borderRadius: 999, background: "#FFF1E6", color: "#9A4A12", border: "1px solid #F5C9A6", fontSize: 12, fontWeight: 700 },
+  bottomNav: { position: "fixed", left: 0, right: 0, bottom: 0, background: "#FFFFFF", borderTop: `1px solid ${BRAND.line}`, padding: "6px 8px 14px", zIndex: 20 },
   navInner: { maxWidth: 540, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 6 },
-  navBtn: { border: "none", borderRadius: 16, minHeight: 52, background: "transparent", color: "#94a3b8", fontWeight: 800, fontSize: 11, cursor: "pointer" },
-  navActive: { background: "rgba(16,185,129,.16)", color: "#a7f3d0" },
-  footer: { textAlign: "center", fontSize: 12, color: "rgba(255,255,255,.45)", padding: "8px 0 18px" }
+  navBtn: { border: "none", borderRadius: 16, minHeight: 54, background: "transparent", color: BRAND.muted, fontWeight: 500, fontSize: 12, cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3 },
+  navActive: { color: BRAND.green, fontWeight: 700 },
+  footer: { textAlign: "center", fontSize: 12, color: BRAND.muted, padding: "8px 0 18px" }
 };
+
+/* ---------- Kawani brand: logo, Toki the gecko, nav icons ---------- */
+// Load the brand fonts once (Bricolage Grotesque for headings, Inter for text).
+if (typeof document !== "undefined" && !document.getElementById("kawani-fonts")) {
+  const link = document.createElement("link");
+  link.id = "kawani-fonts";
+  link.rel = "stylesheet";
+  link.href = "https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&display=swap";
+  document.head.appendChild(link);  const css = document.createElement("style");
+  css.id = "kawani-type";
+  css.textContent = "h1,h2,h3{font-family:'Bricolage Grotesque',Inter,system-ui,sans-serif;letter-spacing:-0.01em}";
+  document.head.appendChild(css);
+}
+
+const BUBBLE_PATH = "M54 30h72a26 26 0 0 1 26 26v52a26 26 0 0 1-26 26H86l-30 24v-24h-2a26 26 0 0 1-26-26V56a26 26 0 0 1 26-26z";
+function KawaniIcon({ size = 36 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 180 180" role="img" aria-label="Kawani" style={{ borderRadius: size * 0.225, flexShrink: 0, display: "block" }}>
+      <rect width="180" height="180" fill={BRAND.green} />
+      <path d={BUBBLE_PATH} fill={BRAND.paper} />
+      <g transform="translate(90 82)">
+        {[0, 1, 2, 3, 4].map((k) => <ellipse key={k} cx="0" cy="-19" rx="11.5" ry="19" transform={`rotate(${18 + k * 72})`} fill={BRAND.green} />)}
+      </g>
+      <circle cx="90" cy="82" r="8" fill={BRAND.sun} />
+    </svg>
+  );
+}
+function KawaniLogo({ size = 30 }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <KawaniIcon size={size} />
+      <span style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: Math.round(size * 0.68), letterSpacing: "-0.03em", color: BRAND.ink }}>kawani</span>
+    </div>
+  );
+}
+
+// Toki, the tokek gecko. mood: happy, wave, thinking, celebrate, oops, sleepy.
+function Toki({ mood = "happy", size = 96, label }) {
+  const T = BRAND.toki;
+  const D = BRAND.ink;
+  const up = mood === "celebrate";
+  const leg = (sx) => {
+    const fx = 80 + sx * 34;
+    return (
+      <g key={`l${sx}`}>
+        <path d={`M${80 + sx * 18} 124 Q${80 + sx * 30} 134 ${fx} 138`} fill="none" stroke={T} strokeWidth="11" strokeLinecap="round" />
+        {[[-7, 2], [0, 6], [7, 3]].map(([dx, dy]) => <circle key={dx} cx={fx + dx * sx} cy={138 + dy} r="4.6" fill={T} />)}
+      </g>
+    );
+  };
+  const arm = (sx, raised) => {
+    const ex = 80 + sx * (raised ? 44 : 30);
+    const ey = raised ? 58 : 122;
+    const toes = raised ? [[-6, -2], [0, -6], [6, -2]] : [[-6, 2], [0, 5], [6, 2]];
+    return (
+      <g key={`a${sx}`}>
+        <path d={raised ? `M${80 + sx * 24} 96 Q${80 + sx * 40} 84 ${ex} ${ey}` : `M${80 + sx * 24} 94 Q${80 + sx * 34} 106 ${ex} ${ey}`} fill="none" stroke={T} strokeWidth="10" strokeLinecap="round" />
+        {toes.map(([dx, dy]) => <circle key={dx} cx={ex + dx * sx} cy={ey + dy} r="4.2" fill={T} />)}
+      </g>
+    );
+  };
+  const arms = up ? [arm(-1, true), arm(1, true)]
+    : mood === "wave" ? [arm(-1, false), arm(1, true)]
+      : mood === "thinking" ? [arm(1, false), <g key="chin"><path d="M56 94 Q50 84 66 80" fill="none" stroke={T} strokeWidth="10" strokeLinecap="round" /><circle cx="67" cy="80" r="4.4" fill={T} /></g>]
+        : [arm(-1, false), arm(1, false)];
+  const pupil = mood === "thinking" ? [-3, -4] : mood === "oops" ? [0, 0] : [1, 2];
+  const eyes = up
+    ? [62, 98].map((x) => <path key={x} d={`M${x - 9} 54 Q${x} 44 ${x + 9} 54`} fill="none" stroke={D} strokeWidth="3.5" strokeLinecap="round" />)
+    : mood === "sleepy"
+      ? [62, 98].map((x) => <path key={x} d={`M${x - 9} 52 Q${x} 58 ${x + 9} 52`} fill="none" stroke={D} strokeWidth="3.5" strokeLinecap="round" />)
+      : [62, 98].map((x) => (
+        <g key={x}>
+          <circle cx={x} cy="50" r="13.5" fill="#FFFFFF" />
+          <circle cx={x + pupil[0]} cy={50 + pupil[1]} r={mood === "oops" ? 5 : 7.5} fill={D} />
+          <circle cx={x + pupil[0] + 2.5} cy={50 + pupil[1] - 3} r="2.4" fill="#FFFFFF" />
+        </g>
+      ));
+  const mouth = {
+    happy: <path d="M68 72 Q80 82 92 72" fill="none" stroke={D} strokeWidth="3.2" strokeLinecap="round" />,
+    wave: <g><path d="M66 70 Q80 86 94 70 Z" fill={D} /><path d="M74 78 Q80 84 86 78 Z" fill="#E58F8F" /></g>,
+    celebrate: <g><path d="M64 68 Q80 92 96 68 Z" fill={D} /><path d="M72 78 Q80 86 88 78 Z" fill="#E58F8F" /></g>,
+    thinking: <path d="M74 76 h12" stroke={D} strokeWidth="3.2" strokeLinecap="round" />,
+    oops: <path d="M66 76 q3.5 -4 7 0 t7 0 t7 0 t7 0" fill="none" stroke={D} strokeWidth="3" strokeLinecap="round" />,
+    sleepy: <ellipse cx="80" cy="75" rx="4" ry="5" fill={D} />
+  }[mood] || null;
+  return (
+    <svg width={size} height={size} viewBox="0 0 160 160" role="img" aria-label={label || `Toki the gecko (${mood})`} style={{ flexShrink: 0, display: "block" }}>
+      <path d="M104 130 C146 134 154 98 134 90 C120 85 114 102 126 105" fill="none" stroke={T} strokeWidth="12" strokeLinecap="round" />
+      {leg(-1)}{leg(1)}
+      <ellipse cx="80" cy="108" rx="30" ry="31" fill={T} />
+      <ellipse cx="80" cy="114" rx="18" ry="20" fill={BRAND.belly} />
+      {[[58, 100], [102, 100], [62, 118], [98, 118]].map(([x, y]) => <circle key={`${x}${y}`} cx={x} cy={y} r="3.2" fill={BRAND.sun} />)}
+      {arms}
+      <ellipse cx="80" cy="60" rx="42" ry="32" fill={T} />
+      <circle cx="58" cy="74" r="5.5" fill={BRAND.sun} opacity="0.55" />
+      <circle cx="102" cy="74" r="5.5" fill={BRAND.sun} opacity="0.55" />
+      {eyes}
+      {mouth}
+      {up ? [[22, 30, BRAND.sun], [140, 26, BRAND.green], [30, 70, BRAND.green], [138, 64, BRAND.sun], [12, 52, "#E58FA6"], [150, 44, "#E58FA6"]].map(([x, y, c]) => <rect key={`${x}${y}`} x={x} y={y} width="7" height="7" rx="1.5" fill={c} transform={`rotate(20 ${x} ${y})`} />) : null}
+      {mood === "oops" ? <path d="M122 30 q6 10 0 14 q-6 -4 0 -14z" fill="#7FB7E8" /> : null}
+      {mood === "sleepy" ? <text x="118" y="34" fontFamily="Inter, sans-serif" fontWeight="600" fontSize="16" fill={BRAND.muted}>z</text> : null}
+      {mood === "thinking" ? <g><circle cx="126" cy="26" r="9" fill="#FFFFFF" stroke={BRAND.line} strokeWidth="2" /><circle cx="114" cy="40" r="4" fill="#FFFFFF" stroke={BRAND.line} strokeWidth="2" /></g> : null}
+    </svg>
+  );
+}
+
+// What Toki says on Home: a greeting for this learner, by time of day and how their day is going.
+export function tokiGreeting(name, { hour = new Date().getHours(), practisedToday = false, goalMet = false, streak = 0, firstVisit = false } = {}) {
+  const who = String(name || "").trim() || "kawan";
+  const time = hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam";
+  if (firstVisit) return { mood: "wave", line: `Hai, ${who}! Saya Toki.`, sub: "I'm Toki, your gecko kawan. Let's learn some Indonesian together!" };
+  if (goalMet) return { mood: "celebrate", line: `Mantap, ${who}!`, sub: "Today's goal is done. Anything more is a bonus." };
+  if (practisedToday) return { mood: "happy", line: `Ayo, lanjut, ${who}!`, sub: "Let's keep going. You're doing well today." };
+  if (hour >= 21) return { mood: "sleepy", line: `${time}, ${who}.`, sub: streak > 0 ? `A quick lesson keeps your ${streak}-day streak alive.` : "A short lesson before bed?" };
+  return { mood: "wave", line: `${time}, ${who}!`, sub: streak > 1 ? `Day ${streak + 1} of your streak starts here.` : "Ready for today's lesson?" };
+}
+
+const NAV_ICONS = {
+  learn: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  words: "M4 6h16M4 12h16M4 18h10",
+  topics: "M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4zM8 9h8M8 13h5",
+  profile: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"
+};
+function NavIcon({ name }) {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={NAV_ICONS[name]} />
+    </svg>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* App                                                                 */
@@ -1709,7 +1842,7 @@ function MicMeter({ active, live, peakRef }) {
             // The wave itself, boosted so normal speech fills the box
             const gain = Math.min(5, 0.24 / Math.max(rms, 0.02));
             g.lineWidth = 2.5;
-            g.strokeStyle = rms > MIC_QUIET_LEVEL ? "#34d399" : "#64748b";
+            g.strokeStyle = rms > MIC_QUIET_LEVEL ? "#1F6B47" : "#A3ACA0";
             g.beginPath();
             const step = Math.max(1, Math.floor(data.length / w));
             for (let x = 0, i = 0; x < w && i < data.length; x += 1, i += step) {
@@ -1742,15 +1875,15 @@ function MicMeter({ active, live, peakRef }) {
       <div aria-hidden="true" style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 5, height: 44, marginTop: 10 }}>
         <style>{"@keyframes bbMicPulse{0%,100%{transform:scaleY(.35);opacity:.45}50%{transform:scaleY(1);opacity:1}}"}</style>
         {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-          <span key={i} style={{ width: 6, height: 34, borderRadius: 3, background: "#34d399", animation: `bbMicPulse 1s ease-in-out ${i * 0.12}s infinite` }} />
+          <span key={i} style={{ width: 6, height: 34, borderRadius: 3, background: BRAND.green, animation: `bbMicPulse 1s ease-in-out ${i * 0.12}s infinite` }} />
         ))}
       </div>
     );
   }
   return (
     <div style={{ marginTop: 10 }}>
-      <canvas ref={canvasRef} data-mic-meter="live" aria-label="Microphone level" style={{ width: "100%", height: 56, display: "block", borderRadius: 14, background: "rgba(255,255,255,.04)", border: "1px solid rgba(255,255,255,.08)" }} />
-      {quiet ? <div style={{ color: "#fde68a", fontSize: 13, marginTop: 6, textAlign: "center" }}>🔇 Speak a bit louder — or move closer to the phone</div> : null}
+      <canvas ref={canvasRef} data-mic-meter="live" aria-label="Microphone level" style={{ width: "100%", height: 56, display: "block", borderRadius: 14, background: "#FFFFFF", border: "1px solid #E3E0D5" }} />
+      {quiet ? <div style={{ color: "#7A4F00", fontSize: 13, marginTop: 6, textAlign: "center" }}>🔇 Speak a bit louder — or move closer to the phone</div> : null}
     </div>
   );
 }
@@ -2078,9 +2211,9 @@ function BaliBahasaApp() {
     const body = user.dayStreak ? `${left} XP to keep your ${user.dayStreak}-day streak 🔥` : `${left} XP to hit today's goal`;
     try {
       if ("Notification" in window && Notification.permission === "granted") {
-        const show = () => new Notification("Bali Bahasa", { body, tag: "daily-reminder" });
+        const show = () => new Notification("Kawani", { body, tag: "daily-reminder" });
         if (navigator.serviceWorker?.getRegistration) {
-          navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.showNotification("Bali Bahasa", { body, tag: "daily-reminder" }) : show())).catch(show);
+          navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.showNotification("Kawani", { body, tag: "daily-reminder" }) : show())).catch(show);
         } else {
           show();
         }
@@ -2921,7 +3054,7 @@ function BaliBahasaApp() {
     try {
       if (restoreData(JSON.parse(await file.text()), "this file")) setBackupMessage("Progress restored ✓");
     } catch {
-      setBackupMessage("That file isn't a Bali Bahasa backup.");
+      setBackupMessage("That file isn't a Kawani backup.");
     } finally {
       if (importRef.current) importRef.current.value = "";
     }
@@ -3561,23 +3694,23 @@ function BaliBahasaApp() {
       c.height = 1080;
       const g = c.getContext("2d");
       const grad = g.createLinearGradient(0, 0, 1080, 1080);
-      grad.addColorStop(0, "#06111f");
-      grad.addColorStop(1, "#065f46");
+      grad.addColorStop(0, "#1F6B47");
+      grad.addColorStop(1, "#16492F");
       g.fillStyle = grad;
       g.fillRect(0, 0, 1080, 1080);
       g.textAlign = "center";
-      g.fillStyle = "#a7f3d0";
+      g.fillStyle = "#CFE3D6";
       g.font = "bold 54px Arial";
-      g.fillText("BALI BAHASA", 540, 200);
+      g.fillText("KAWANI", 540, 200);
       g.fillStyle = "#ffffff";
       g.font = "bold 260px Arial";
       g.fillText(String(count), 540, 560);
       g.font = "bold 72px Arial";
       g.fillText("words of Bahasa Indonesia", 540, 680);
-      g.fillStyle = "#fde68a";
+      g.fillStyle = "#F2B33D";
       g.font = "bold 56px Arial";
       g.fillText(`🔥 ${user.dayStreak || 0}-day streak`, 540, 820);
-      g.fillStyle = "#94a3b8";
+      g.fillStyle = "#CFE3D6";
       g.font = "40px Arial";
       g.fillText(activeProfile, 540, 940);
       const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
@@ -3597,7 +3730,7 @@ function BaliBahasaApp() {
 
   /* ---------- small render helpers ---------- */
 
-  const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: "linear-gradient(90deg,#34d399,#10b981)", transition: "width .4s" });
+  const progressFill = (value) => ({ width: `${Math.max(0, Math.min(100, value))}%`, height: "100%", background: BRAND.green, transition: "width .4s" });
   const footer = <div style={styles.footer}>Created by Tony Charmley · {APP_VERSION_LABEL} · v{APP_VERSION} · words v{baliBahasaDataset?.meta?.version || "?"}</div>;
   // Colour-coded 1–5 pronunciation score, with each word marked heard / nearly / missed.
   const renderSpeechScore = (score, words = [], compact = false) => {
@@ -3608,7 +3741,7 @@ function BaliBahasaApp() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 4, flex: 1 }}>
             {[1, 2, 3, 4, 5].map((n) => (
-              <div key={n} style={{ height: compact ? 8 : 12, borderRadius: 999, background: n <= score ? color : "rgba(255,255,255,.12)" }} />
+              <div key={n} style={{ height: compact ? 8 : 12, borderRadius: 999, background: n <= score ? color : BRAND.line }} />
             ))}
           </div>
           <strong style={{ color, minWidth: compact ? 34 : 120, textAlign: "right", fontSize: compact ? 13 : 15 }}>{score}/5{compact ? "" : ` · ${SPEECH_SCORE_LABELS[score]}`}</strong>
@@ -3631,16 +3764,16 @@ function BaliBahasaApp() {
     const pair = answerPair(drill);
     if (!pair.idn) return null;
     return (
-      <div style={{ ...styles.item, marginTop: 14, borderColor: "rgba(134,239,172,.35)" }} aria-label="Answer">
+      <div style={{ ...styles.item, marginTop: 14, borderColor: "#CFE3D6" }} aria-label="Answer">
         <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800 }}>ANSWER</div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-          <div style={{ flex: 1, fontSize: 24, fontWeight: 900, color: "#86efac", lineHeight: 1.2 }}>{pair.idn}</div>
+          <div style={{ flex: 1, fontSize: 24, fontWeight: 900, color: BRAND.green, lineHeight: 1.2 }}>{pair.idn}</div>
           <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn)} aria-label="Hear the Bahasa">🔊</button>
           <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn, SLOW_RATE)} aria-label="Hear the Bahasa slowly">🐢</button>
         </div>
         {pair.eng ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
-            <div style={{ flex: 1, fontSize: 16, color: "#e2e8f0" }}>{pair.eng}</div>
+            <div style={{ flex: 1, fontSize: 16, color: "#3D4A42" }}>{pair.eng}</div>
             <button style={{ ...styles.button, minWidth: 44, minHeight: 36, padding: 0, fontSize: 12 }} onClick={() => speak(pair.eng.replace(/\s*\([^)]*\)/g, ""), NORMAL_RATE, "en")} aria-label="Hear the English">🔊 EN</button>
           </div>
         ) : null}
@@ -3650,13 +3783,16 @@ function BaliBahasaApp() {
 
   const renderFeedback = (fb = user.feedback, hideLines = []) =>
     fb ? (
-      <div style={{ marginTop: 14, ...(fb.ok ? styles.good : styles.bad) }}>
-        <strong>{fb.text}</strong>
+      <div style={{ marginTop: 14, ...(fb.ok ? styles.good : styles.bad), display: "flex", gap: 10, alignItems: "flex-start" }}>
+        <Toki mood={fb.ok ? "happy" : "oops"} size={52} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+        <strong style={{ fontFamily: HEADING_FONT, fontSize: 17, color: fb.ok ? BRAND.green : "#B42318" }}>{fb.text}</strong>
         {fb.speech ? renderSpeechScore(fb.speech.score, fb.speech.words) : null}
         {(() => {
           const text = String(fb.explanation || "").split("\n").filter((l) => l && !hideLines.includes(l) && !(hideLines.length && l.startsWith("Correct: "))).join("\n");
-          return text ? <div style={{ marginTop: 6, color: "#d6deea", lineHeight: 1.45 }}>{text}</div> : null;
+          return text ? <div style={{ marginTop: 6, color: "#3D4A42", lineHeight: 1.45 }}>{text}</div> : null;
         })()}
+        </div>
       </div>
     ) : null;
 
@@ -3666,18 +3802,18 @@ function BaliBahasaApp() {
     const c = 2 * Math.PI * r;
     return (
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${value} of ${goal} XP today`}>
-        <circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(255,255,255,.12)" strokeWidth="9" fill="none" />
-        <circle cx={size / 2} cy={size / 2} r={r} stroke={pct >= 1 ? "#facc15" : "#34d399"} strokeWidth="9" fill="none" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ transition: "stroke-dashoffset .6s" }} />
-        <text x="50%" y="47%" textAnchor="middle" fill="#fff" fontSize="20" fontWeight="900">{pct >= 1 ? "✓" : value}</text>
-        <text x="50%" y="67%" textAnchor="middle" fill="#94a3b8" fontSize="11">{pct >= 1 ? "goal hit" : `/ ${goal} XP`}</text>
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={BRAND.line} strokeWidth="9" fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={pct >= 1 ? BRAND.sun : BRAND.green} strokeWidth="9" fill="none" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} transform={`rotate(-90 ${size / 2} ${size / 2})`} style={{ transition: "stroke-dashoffset .6s" }} />
+        <text x="50%" y="47%" textAnchor="middle" fill={BRAND.ink} fontSize="20" fontWeight="900">{pct >= 1 ? "✓" : value}</text>
+        <text x="50%" y="67%" textAnchor="middle" fill={BRAND.muted} fontSize="11">{pct >= 1 ? "goal hit" : `/ ${goal} XP`}</text>
       </svg>
     );
   };
 
   const renderStreakBadge = () => (
     <div style={{ textAlign: "center" }}>
-      <div style={{ fontSize: 30, filter: goalMetToday ? "none" : "grayscale(1) opacity(.55)" }}>🔥</div>
-      <div style={{ fontWeight: 900, fontSize: 20 }}>{user.dayStreak || 0}</div>
+      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke={goalMetToday ? "#C4532D" : "#B9B4A6"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", margin: "0 auto" }}><path d="M12 3c2 4 6 5 6 10a6 6 0 0 1-12 0c0-3 2-4 2-7 2 1 3 2 4 4 0-3 0-5 0-7z" /></svg>
+      <div style={{ fontWeight: 800, fontSize: 20, fontFamily: HEADING_FONT }}>{user.dayStreak || 0}</div>
       <div style={{ ...styles.muted, fontSize: 11 }}>day streak</div>
     </div>
   );
@@ -3693,7 +3829,7 @@ function BaliBahasaApp() {
           return (
             <div key={d} style={{ textAlign: "center" }}>
               <div style={{ height: 80, display: "flex", alignItems: "flex-end" }}>
-                <div style={{ width: "100%", height: `${Math.max(4, (xp / max) * 80)}px`, borderRadius: 8, background: hit ? "#facc15" : "rgba(52,211,153,.6)" }} title={`${xp} XP`} />
+                <div style={{ width: "100%", height: `${Math.max(4, (xp / max) * 80)}px`, borderRadius: 8, background: hit ? BRAND.green : xp ? "#8DBFA2" : BRAND.line }} title={`${xp} XP`} />
               </div>
               <div style={{ ...styles.muted, fontSize: 11, marginTop: 4 }}>{parseKey(d).toLocaleDateString(undefined, { weekday: "narrow" })}</div>
             </div>
@@ -3757,7 +3893,7 @@ function BaliBahasaApp() {
         <div style={styles.row}>
           <button style={styles.button} onClick={exitTraining}>← Exit</button>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            {adaptiveMode !== "steady" ? <span style={{ ...styles.combo, background: adaptiveMode === "stretch" ? "rgba(16,185,129,.18)" : "rgba(250,204,21,.16)", color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a", borderColor: "transparent" }} title={adapt.about}>{adapt.icon} {adapt.label}</span> : null}
+            {adaptiveMode !== "steady" ? <span style={{ ...styles.combo, background: adaptiveMode === "stretch" ? "rgba(16,185,129,.18)" : "rgba(250,204,21,.16)", color: adaptiveMode === "stretch" ? BRAND.green : "#7A4F00", borderColor: "transparent" }} title={adapt.about}>{adapt.icon} {adapt.label}</span> : null}
             {doubleXpActive ? <span style={styles.combo}>⚡ 2x</span> : null}
             {user.combo >= 3 ? <span style={styles.combo}>🔥 x{user.combo}{user.comboShields ? " 🛡️" : ""}</span> : null}
             <span style={styles.badge}>{inLevel ? `Level ${user.currentLevel}` : current.category}</span>
@@ -3819,8 +3955,8 @@ function BaliBahasaApp() {
               <div style={{ ...styles.bad, marginTop: 12, textAlign: "left" }}>
                 <strong>{user.speakTry.score}/5 — say it again to pass (4 or 5 needed)</strong>
                 {renderSpeechScore(user.speakTry.score, user.speakTry.words)}
-                <div style={{ color: "#d6deea", marginTop: 8, fontSize: 14 }}>We heard: "{user.speakTry.heard}"</div>
-                <div style={{ color: "#d6deea", marginTop: 4, fontSize: 13 }}>
+                <div style={{ color: "#3D4A42", marginTop: 8, fontSize: 14 }}>We heard: "{user.speakTry.heard}"</div>
+                <div style={{ color: "#3D4A42", marginTop: 4, fontSize: 13 }}>
                   {user.speakTry.attempts >= 3 ? "Tip: tap 🐢 Slow and copy the rhythm word by word — or Skip and come back to it later." : "Red words weren't heard. Listen again and say them clearly."}
                 </div>
               </div>
@@ -3843,7 +3979,7 @@ function BaliBahasaApp() {
             <button style={{ ...styles.button, marginTop: 4 }} onClick={() => speak(current.prompt)}>🔊</button>
             {textRevealed || answered ? (
               <>
-                <div style={{ fontSize: 22, fontWeight: 800, color: "#86efac", marginTop: 12 }}>{current.answers[0]}</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: BRAND.green, marginTop: 12 }}>{current.answers[0]}</div>
                 {current.note ? <div style={{ ...styles.muted, marginTop: 6 }}>{current.note}</div> : null}
                 {!answered ? (
                   <div style={{ ...styles.grid2, marginTop: 14 }}>
@@ -3902,8 +4038,8 @@ function BaliBahasaApp() {
                     onKeyDown={(e) => { if (e.key !== "Enter") return; if (practiceResult) advance(); else setPracticeResult(checkAnswer(practiceInput, current.answers).ok); }} />
                   <button style={{ ...styles.button, minWidth: 70 }} onClick={() => setPracticeResult(checkAnswer(practiceInput, current.answers).ok)}>Check</button>
                 </div>
-                {practiceResult === true ? <div style={{ color: "#86efac", marginTop: 8, fontWeight: 800 }}>✓ Got it — that's the one.</div> : null}
-                {practiceResult === false ? <div style={{ color: "#fda4af", marginTop: 8 }}>Not quite — {diffHint(practiceInput, current.answers[0])}</div> : null}
+                {practiceResult === true ? <div style={{ color: BRAND.green, marginTop: 8, fontWeight: 800 }}>✓ Got it — that's the one.</div> : null}
+                {practiceResult === false ? <div style={{ color: "#B42318", marginTop: 8 }}>Not quite — {diffHint(practiceInput, current.answers[0])}</div> : null}
               </div>
             ) : (
               <button style={{ ...styles.button, width: "100%", marginTop: 4 }} onClick={() => setPracticeOpen(true)}>✍️ Practise typing it</button>
@@ -3972,7 +4108,7 @@ function BaliBahasaApp() {
             {missed.length && !answered ? (
               <div style={{ ...styles.bad, padding: "10px 12px" }}>
                 <strong>Not quite — try once more.</strong>
-                <div style={{ color: "#d6deea", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try 🐢 Slow) and pick another answer." : "Have another look and pick again."}</div>
+                <div style={{ color: "#3D4A42", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try 🐢 Slow) and pick another answer." : "Have another look and pick again."}</div>
               </div>
             ) : null}
             {currentOptions.map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option)}>{option}</button>)}
@@ -4001,8 +4137,8 @@ function BaliBahasaApp() {
         {renderFeedback(user.feedback, answered ? [answerPair(current).line] : [])}
         {answered && current.breakdown?.length ? (
           <details style={{ marginTop: 12 }}>
-            <summary style={{ color: "#86efac", fontWeight: 800 }}>Breakdown</summary>
-            <div style={{ display: "grid", gap: 6, marginTop: 10 }}>{current.breakdown.map(([p, m]) => <div key={`${p}-${m}`}><strong style={{ color: "#86efac" }}>{p}</strong> = {m}</div>)}</div>
+            <summary style={{ color: BRAND.green, fontWeight: 800 }}>Breakdown</summary>
+            <div style={{ display: "grid", gap: 6, marginTop: 10 }}>{current.breakdown.map(([p, m]) => <div key={`${p}-${m}`}><strong style={{ color: BRAND.green }}>{p}</strong> = {m}</div>)}</div>
           </details>
         ) : null}
       </div>
@@ -4031,7 +4167,7 @@ function BaliBahasaApp() {
     if (onHome && installHidden && !installEnv.inApp) return null;
     const step = (n, text) => (
       <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 8 }}>
-        <span style={{ minWidth: 24, height: 24, borderRadius: 12, background: "rgba(16,185,129,.2)", color: "#6ee7b7", display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 13 }}>{n}</span>
+        <span style={{ minWidth: 24, height: 24, borderRadius: 12, background: BRAND.soft, color: BRAND.green, display: "inline-flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 13 }}>{n}</span>
         <span style={{ fontSize: 14 }}>{text}</span>
       </div>
     );
@@ -4039,7 +4175,7 @@ function BaliBahasaApp() {
       return (
         <div style={{ ...styles.card, border: "1px solid rgba(251,191,36,.5)", background: "rgba(120,53,15,.35)" }}>
           <h3 style={{ marginTop: 0 }}>⚠️ Your progress may not be saved here</h3>
-          <p style={{ ...styles.muted, marginTop: 0, fontSize: 14 }}>You've opened Bali Bahasa inside {installEnv.inApp}. Its built-in browser often forgets everything when you close it.</p>
+          <p style={{ ...styles.muted, marginTop: 0, fontSize: 14 }}>You've opened Kawani inside {installEnv.inApp}. Its built-in browser often forgets everything when you close it.</p>
           {installEnv.ios ? (
             <>
               {step(1, <>Tap <strong>•••</strong> or the <strong>Share</strong> button in this screen.</>)}
@@ -4060,7 +4196,7 @@ function BaliBahasaApp() {
     return (
       <div style={{ ...styles.card, border: "1px solid rgba(16,185,129,.4)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
-          <h3 style={{ margin: 0 }}>📲 Put Bali Bahasa on your home screen</h3>
+          <h3 style={{ margin: 0 }}>Put Kawani on your home screen</h3>
           {onHome ? <button style={{ ...styles.button, minHeight: 30, padding: "0 10px", fontSize: 12 }} onClick={dismissInstall}>Not now</button> : null}
         </div>
         <p style={{ ...styles.muted, fontSize: 14, margin: "6px 0 0" }}>Opens like an app, full screen — and keeps your progress safe. {installEnv.ios ? "On iPhone, Safari can clear websites you haven't opened for a week." : ""}</p>
@@ -4074,7 +4210,7 @@ function BaliBahasaApp() {
               ? step(1, <>Tap the <strong>Share</strong> button <strong>⬆</strong> in the address bar (or open this page in Safari).</>)
               : step(1, <>Tap the <strong>Share</strong> button <strong>⬆</strong> at the bottom of Safari.</>)}
             {step(2, <>Scroll down and tap <strong>Add to Home Screen</strong> ➕</>)}
-            {step(3, <>Tap <strong>Add</strong>, then always open Bali Bahasa from the new icon.</>)}
+            {step(3, <>Tap <strong>Add</strong>, then always open Kawani from the new icon.</>)}
             {step(4, <>Bring your progress: here, go to <strong>Profile › Move my progress</strong> and copy your code, then paste it into the new app.</>)}
             <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>On iPhone the microphone sometimes doesn't work in the home-screen version — you can still say answers out loud and tap “I said it”.</p>
           </>
@@ -4139,8 +4275,8 @@ function BaliBahasaApp() {
     const testNeed = testNeeded(user.levelProgress?.[user.currentLevel]?.testFails || 0);
     const mainLabel = fixFirst
       ? `🎯 Fix your mistakes first (${weakItems.length})`
-      : stage === "test" ? (user.lastTestFailed ? "▶ Retake the Level Test" : "▶ Take the Level Test")
-        : stage === "mastered" ? "▶ Start today's practice" : "▶ Start today's lesson";
+      : stage === "test" ? (user.lastTestFailed ? "Retake the Level Test" : "Take the Level Test")
+        : stage === "mastered" ? "Start today's practice" : "Start today's lesson";
     const mainSub = fixFirst
       ? "Then retake the test"
       : stage === "test" ? `${TEST_LENGTH} questions · pass with ${testNeed}`
@@ -4151,10 +4287,23 @@ function BaliBahasaApp() {
     const revisePlanned = Math.min(dueNow, Math.round(lessonLen * REVIEW_SHARE[adaptiveMode]));
     return (
       <>
-        <div style={{ ...styles.row, padding: "0 4px" }}>
-          <span style={{ ...styles.muted, fontSize: 14 }}>{hour < 11 ? "Selamat pagi" : hour < 15 ? "Selamat siang" : hour < 18 ? "Selamat sore" : "Selamat malam"}, {activeProfile} 👋</span>
-          {Object.keys(profiles).length > 1 ? <button style={{ ...styles.button, minHeight: 32, fontSize: 12, padding: "0 10px" }} onClick={() => setShowProfileManager(true)}>Switch learner</button> : null}
+        <div style={{ ...styles.row, padding: "0 2px" }}>
+          <KawaniLogo size={30} />
+          {Object.keys(profiles).length > 1 ? <button style={{ ...styles.button, minHeight: 36, fontSize: 13, padding: "0 12px" }} onClick={() => setShowProfileManager(true)}>Switch learner</button> : null}
         </div>
+        {(() => {
+          // Toki greets whoever is learning: by name, time of day and how their day is going.
+          const g = tokiGreeting(activeProfile, { hour, practisedToday: dailyXp > 0, goalMet: goalMetToday, streak: user.dayStreak || 0, firstVisit: !user.xp && !Object.keys(user.drillStats || {}).length });
+          return (
+            <div data-toki-greeting style={{ display: "flex", alignItems: "flex-end", gap: 8 }}>
+              <Toki mood={g.mood} size={96} />
+              <div style={{ flex: 1, minWidth: 0, background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: "20px 20px 20px 6px", padding: "12px 14px", marginBottom: 30 }}>
+                <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 21, lineHeight: 1.15, letterSpacing: "-0.01em" }}>{g.line}</div>
+                <div style={{ ...styles.muted, fontSize: 14, marginTop: 4, lineHeight: 1.4 }}>{g.sub}</div>
+              </div>
+            </div>
+          );
+        })()}
         {renderInstallCard("home")}
         {(() => {
           // Week-one check: placed above Level 1 but finding it hard → offer the level below.
@@ -4189,20 +4338,20 @@ function BaliBahasaApp() {
           {(() => {
             // The next big goal: Survival (500 words), then Basic conversation (1,000).
             const goal = GOALS.find((g) => wordsKnown < g.words);
-            if (!goal) return <div style={{ marginTop: 8, fontSize: 13, color: "#a7f3d0" }}>💬 Basic conversation reached — {wordsKnown} words known 🎉</div>;
+            if (!goal) return <div style={{ marginTop: 8, fontSize: 13, color: BRAND.green }}>💬 Basic conversation reached — {wordsKnown} words known 🎉</div>;
             const prevGoal = GOALS[GOALS.indexOf(goal) - 1]?.words || 0;
             return (
               <div style={{ marginTop: 10 }} title={goal.about}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                  <span>{goal.icon} {goal.label}: <strong>{wordsKnown}</strong> / {goal.words.toLocaleString("en-AU")} words</span>
+                  <span>{goal.label} goal: <strong>{wordsKnown}</strong> / {goal.words.toLocaleString("en-AU")} words</span>
                   <span style={{ opacity: 0.7 }}>{Math.round((wordsKnown / goal.words) * 100)}%</span>
                 </div>
                 <div style={{ ...styles.progress, height: 6, marginTop: 4 }}><div style={progressFill(((wordsKnown - prevGoal) / (goal.words - prevGoal)) * 100)} /></div>
               </div>
             );
           })()}
-          {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? "#a7f3d0" : "#fde68a" }}>{adapt.icon} {adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
-          {atRisk ? <div style={{ color: "#fde68a", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
+          {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? BRAND.green : "#7A4F00" }}>{adapt.icon} {adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
+          {atRisk ? <div style={{ color: "#7A4F00", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
           <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 64, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : () => startLevel()}>
             <div style={{ fontSize: 18 }}>{mainLabel}</div>
             <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.85, marginTop: 2 }}>{mainSub}</div>
@@ -4221,7 +4370,7 @@ function BaliBahasaApp() {
                 ))}
               </div>
               <div style={{ ...styles.muted, fontSize: 13, marginTop: 10, lineHeight: 1.5 }}>
-                <strong style={{ color: "#e2e8f0" }}>In this lesson:</strong>{" "}
+                <strong style={{ color: "#3D4A42" }}>In this lesson:</strong>{" "}
                 {revisePlanned ? `🔁 ${revisePlanned} to revise (${dueNow} due) · ` : ""}
                 ✨ {stage === "mastered" ? "practice across all topics" : `new: ${STAGE_LABELS[stepStage]}`} · 🔀 mixed styles 👆 🎧 🗣️ {stage === "word-choice" || stage === "word-typing" || stage === "intro" ? "" : "🧩 "}✍️
               </div>
@@ -4230,7 +4379,7 @@ function BaliBahasaApp() {
           {stage === "intro" ? (
             <details style={{ marginTop: 12 }}>
               <summary style={{ ...styles.muted, cursor: "pointer", fontSize: 14 }}>👀 Preview this level's words</summary>
-              <div style={{ ...styles.grid2, marginTop: 10 }}>{levelWords.slice(0, 16).map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: "#86efac" }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
+              <div style={{ ...styles.grid2, marginTop: 10 }}>{levelWords.slice(0, 16).map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: BRAND.green }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
             </details>
           ) : null}
         </div>
@@ -4245,7 +4394,7 @@ function BaliBahasaApp() {
                 <div style={styles.row}>
                   <div>
                     <div style={{ ...styles.muted, fontSize: 12 }}>⭐ Word of the day {user.wotdDoneDate === today ? "· bonus collected ✓" : `· +${WOTD_XP} XP`}</div>
-                    <div style={{ fontSize: 20, fontWeight: 900, color: "#86efac" }}>{wotd.idn} <span style={{ ...styles.muted, fontSize: 14, fontWeight: 600 }}>— {wotd.eng}</span></div>
+                    <div style={{ fontSize: 20, fontWeight: 900, color: BRAND.green }}>{wotd.idn} <span style={{ ...styles.muted, fontSize: 14, fontWeight: 600 }}>— {wotd.eng}</span></div>
                   </div>
                   <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(wotd.idn)} aria-label="Hear the word of the day">🔊</button>
                 </div>
@@ -4260,7 +4409,7 @@ function BaliBahasaApp() {
                 <div style={{ ...styles.muted, fontSize: 12 }}>🌴 Real-world mission · +{MISSION_XP} XP</div>
                 <div style={{ fontWeight: 800, marginTop: 2 }}>{mission.title}</div>
                 <div style={{ ...styles.row, marginTop: 6 }}>
-                  <div><strong style={{ color: "#86efac" }}>{mission.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{mission.eng}</div></div>
+                  <div><strong style={{ color: BRAND.green }}>{mission.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{mission.eng}</div></div>
                   <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(mission.idn)} aria-label="Hear the mission phrase">🔊</button>
                 </div>
                 {mission.tip ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 12 }}>💡 {mission.tip}</div> : null}
@@ -4365,7 +4514,7 @@ function BaliBahasaApp() {
             return (
               <div key={l} style={{ ...styles.item, display: "flex", justifyContent: "space-between" }}>
                 <span><strong>Level {l}</strong> · {levelRoadmap[l - 1].title}</span>
-                <span style={{ color: ok ? "#86efac" : "#94a3b8" }}>{mine.filter((a) => a.ok).length}/{mine.length} {ok ? "✓" : ""}</span>
+                <span style={{ color: ok ? BRAND.green : BRAND.muted }}>{mine.filter((a) => a.ok).length}/{mine.length} {ok ? "✓" : ""}</span>
               </div>
             );
           })}
@@ -4407,7 +4556,7 @@ function BaliBahasaApp() {
             return (
               <div key={lvl} style={{ ...styles.item, display: "flex", justifyContent: "space-between" }}>
                 <span><strong>Level {lvl}</strong> · {levelRoadmap[lvl - 1].title}</span>
-                <span style={{ color: skip ? "#86efac" : "#94a3b8" }}>{c}/{mine.length} {skip ? "✓ skipped" : ""}</span>
+                <span style={{ color: skip ? BRAND.green : BRAND.muted }}>{c}/{mine.length} {skip ? "✓ skipped" : ""}</span>
               </div>
             );
           })}
@@ -4427,12 +4576,12 @@ function BaliBahasaApp() {
       const mine = m.you;
       return (
         <div key={i} style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start" }}>
-          <div style={{ maxWidth: "82%", borderRadius: 18, padding: "10px 12px", background: mine ? (m.ok ? "rgba(16,185,129,.22)" : "rgba(244,63,94,.18)") : "rgba(255,255,255,.08)", border: `1px solid ${mine ? (m.ok ? "rgba(52,211,153,.35)" : "rgba(251,113,133,.35)") : "rgba(255,255,255,.1)"}` }}>
+          <div style={{ maxWidth: "82%", borderRadius: 18, padding: "10px 12px", background: mine ? (m.ok ? BRAND.soft : "#FCEDEC") : "#FFFFFF", border: `1px solid ${mine ? (m.ok ? "#CFE3D6" : "#F2C7C4") : BRAND.line}` }}>
             <div style={{ ...styles.muted, fontSize: 11, textTransform: "capitalize" }}>{mine ? "You" : m.speaker}</div>
             <div style={{ fontWeight: 800 }}>{m.idn}</div>
             <div style={{ ...styles.muted, fontSize: 12 }}>{m.eng}</div>
             {mine && m.score ? renderSpeechScore(m.score, [], true) : null}
-            {mine && !m.ok ? <div style={{ fontSize: 12, color: "#fda4af", marginTop: 4 }}>You {m.said && rp.chain ? "said" : "chose"}: {m.said || "—"}</div> : null}
+            {mine && !m.ok ? <div style={{ fontSize: 12, color: "#B42318", marginTop: 4 }}>You {m.said && rp.chain ? "said" : "chose"}: {m.said || "—"}</div> : null}
             {!mine ? (
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                 <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn)}>🔊</button>
@@ -4475,7 +4624,7 @@ function BaliBahasaApp() {
               <div style={{ ...styles.bad, marginTop: 10 }}>
                 <strong>{rp.lastScore.score}/5 — say it again (4 or 5 needed), or tap a reply</strong>
                 {renderSpeechScore(rp.lastScore.score, rp.lastScore.words)}
-                <div style={{ color: "#d6deea", marginTop: 6, fontSize: 13 }}>We heard: "{rp.lastScore.heard}"</div>
+                <div style={{ color: "#3D4A42", marginTop: 6, fontSize: 13 }}>We heard: "{rp.lastScore.heard}"</div>
               </div>
             ) : null}
           </div>
@@ -4563,7 +4712,7 @@ function BaliBahasaApp() {
                     <div style={{ ...styles.grid2, gap: 6 }}>
                       {p.examples.map(([root, rootEng, word, eng]) => (
                         <div key={word} style={{ ...styles.item, fontSize: 13 }}>
-                          <span style={styles.muted}>{root} ({rootEng}) →</span> <strong style={{ color: "#86efac" }}>{word}</strong>
+                          <span style={styles.muted}>{root} ({rootEng}) →</span> <strong style={{ color: BRAND.green }}>{word}</strong>
                           <div style={styles.muted}>{eng}</div>
                         </div>
                       ))}
@@ -4644,7 +4793,7 @@ function BaliBahasaApp() {
               <div style={styles.muted}>words known · {allCounts.mastered || 0} mastered</div>
             </div>
             <div style={{ textAlign: "right", ...styles.muted, fontSize: 13 }}>
-              {nextMilestone ? <>Next milestone<br /><strong style={{ color: "#fff", fontSize: 20 }}>{nextMilestone}</strong></> : "All milestones done 🏆"}
+              {nextMilestone ? <>Next milestone<br /><strong style={{ color: BRAND.ink, fontSize: 20 }}>{nextMilestone}</strong></> : "All milestones done 🏆"}
             </div>
           </div>
           {nextMilestone ? <div style={{ ...styles.progress, marginTop: 12 }}><div style={progressFill(((wordsKnown - prevMilestone) / (nextMilestone - prevMilestone)) * 100)} /></div> : null}
@@ -4666,7 +4815,7 @@ function BaliBahasaApp() {
         {user.activeTab === "words" && user.feedback && !user.feedback.chosen ? renderFeedback() : null}
 
         <div style={styles.card}>
-          <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
+          <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: BRAND.ink, cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
             <h3 style={{ margin: 0 }}>➕ Add a word you heard</h3>
             <span style={styles.muted}>{showAddWord ? "▲" : customEntries.length ? `${customEntries.length} saved ▼` : "▼"}</span>
           </button>
@@ -4708,11 +4857,11 @@ function BaliBahasaApp() {
               return (
                 <div key={e.key} style={{ ...styles.item, padding: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 12 }}>
-                    <button style={{ flex: 1, textAlign: "left", background: "transparent", border: "none", color: "#fff", cursor: "pointer", padding: 0 }} onClick={() => setOpenWord(open ? "" : e.key)} aria-expanded={open}>
-                      <strong style={{ color: "#86efac", fontSize: 16 }}>{e.idn}</strong>
+                    <button style={{ flex: 1, textAlign: "left", background: "transparent", border: "none", color: BRAND.ink, cursor: "pointer", padding: 0 }} onClick={() => setOpenWord(open ? "" : e.key)} aria-expanded={open}>
+                      <strong style={{ color: BRAND.green, fontSize: 16 }}>{e.idn}</strong>
                       {e.custom ? <span style={styles.smallBadge}>mine</span> : null}
                       {!e.custom && !e.display ? (
-                        <span style={{ ...styles.smallBadge, marginLeft: 6, color: e.casual ? "#fbbf24" : "#93c5fd", borderColor: e.casual ? "#fbbf2455" : "#93c5fd55" }} title={e.casual ? "Casual spoken / texting" : "Standard Indonesian"}>
+                        <span style={{ ...styles.smallBadge, marginLeft: 6, color: e.casual ? "#8A5A00" : "#1D4ED8", background: e.casual ? "#FFF6E0" : "#EEF2FC" }} title={e.casual ? "Casual spoken / texting" : "Standard Indonesian"}>
                           {e.casual ? "Casual" : "Formal"}
                         </span>
                       ) : null}
@@ -4722,7 +4871,7 @@ function BaliBahasaApp() {
                     <button style={{ ...styles.button, minHeight: 38, minWidth: 40, padding: 0, ...(starred.has(e.key) ? styles.warn : {}) }} onClick={() => toggleStar(e.key)} aria-label={starred.has(e.key) ? "Unstar" : "Star"}>{starred.has(e.key) ? "★" : "☆"}</button>
                   </div>
                   {open ? (
-                    <div style={{ padding: "0 12px 12px", borderTop: "1px solid rgba(255,255,255,.08)" }}>
+                    <div style={{ padding: "0 12px 12px", borderTop: `1px solid ${BRAND.line}` }}>
                       {e.note ? <div style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>{e.note}</div> : null}
                       <div style={{ ...styles.muted, marginTop: 8, fontSize: 12 }}>{e.custom ? "Added by you" : e.category}</div>
                       {(() => {
@@ -4764,9 +4913,7 @@ function BaliBahasaApp() {
     <div aria-hidden="true" style={{ position: "fixed", inset: 0, pointerEvents: "none", overflow: "hidden", zIndex: 30 }}>
       <style>{"@keyframes bbFall{0%{transform:translateY(-12vh) rotate(0deg);opacity:1}100%{transform:translateY(112vh) rotate(600deg);opacity:.9}}"}</style>
       {Array.from({ length: 36 }, (_, i) => (
-        <span key={i} style={{ position: "absolute", top: 0, left: `${(i * 37) % 100}%`, fontSize: 18 + ((i * 7) % 14), animation: `bbFall ${2.4 + ((i * 13) % 20) / 10}s linear ${((i * 11) % 15) / 10}s 2 both` }}>
-          {["🎉", "✨", "🌺", "🔥", "⭐", "🥥"][i % 6]}
-        </span>
+        <span key={i} style={{ position: "absolute", top: 0, left: `${(i * 37) % 100}%`, width: 8 + ((i * 5) % 6), height: 8 + ((i * 3) % 8), borderRadius: i % 3 ? 2 : 999, background: [BRAND.green, BRAND.sun, "#E58FA6", BRAND.toki][i % 4], animation: `bbFall ${2.4 + ((i * 13) % 20) / 10}s linear ${((i * 11) % 15) / 10}s 2 both` }} />
       ))}
     </div>
   );
@@ -4779,7 +4926,7 @@ function BaliBahasaApp() {
         {confetti}
         {c.type === "goal" ? (
           <>
-            <div style={{ fontSize: 64 }}>🎯</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={150} /></div>
             <h1 style={{ margin: "8px 0" }}>Daily goal reached!</h1>
             <div style={{ display: "flex", justifyContent: "center", gap: 24, margin: "16px 0" }}>
               {renderRing(dailyXp, dailyGoal, 96)}
@@ -4794,13 +4941,13 @@ function BaliBahasaApp() {
               const goal = GOALS.find((g) => g.words === c.count);
               return goal ? (
                 <>
-                  <div style={{ fontSize: 64 }}>{goal.icon}</div>
+                  <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={150} /></div>
                   <h1 style={{ margin: "8px 0" }}>{goal.label} level reached!</h1>
                   <p style={styles.text}>You know {c.count} words of Bahasa Indonesia. {goal.about}</p>
                 </>
               ) : (
                 <>
-                  <div style={{ fontSize: 64 }}>📖</div>
+                  <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={150} /></div>
                   <h1 style={{ margin: "8px 0" }}>{c.count} words!</h1>
                   <p style={styles.text}>You now know {c.count} words of Bahasa Indonesia. That's a real milestone.</p>
                 </>
@@ -4810,7 +4957,7 @@ function BaliBahasaApp() {
           </>
         ) : (
           <>
-            <div style={{ fontSize: 64 }}>🌴</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={150} /></div>
             <h1 style={{ margin: "8px 0" }}>Mission complete!</h1>
             <p style={styles.text}>{c.title}</p>
             <div style={{ ...styles.good, marginTop: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS} 🪙</div>
@@ -4847,12 +4994,12 @@ function BaliBahasaApp() {
       c.height = 1080;
       const g = c.getContext("2d");
       const grad = g.createLinearGradient(0, 0, 1080, 1080);
-      grad.addColorStop(0, "#06111f");
-      grad.addColorStop(1, "#0e7490");
+      grad.addColorStop(0, "#1F6B47");
+      grad.addColorStop(1, "#16492F");
       g.fillStyle = grad;
       g.fillRect(0, 0, 1080, 1080);
       g.textAlign = "center";
-      g.fillStyle = "#a7f3d0";
+      g.fillStyle = "#CFE3D6";
       g.font = "bold 54px Arial";
       g.fillText("MY WEEK IN BAHASA", 540, 170);
       const cells = [[`${w.xp}`, "XP"], [`${w.minutes}`, "minutes"], [`${w.newWords}`, "new words"], [`${w.daysPractised}/7`, "days"]];
@@ -4862,11 +5009,11 @@ function BaliBahasaApp() {
         g.fillStyle = "#ffffff";
         g.font = "bold 150px Arial";
         g.fillText(big, x, y);
-        g.fillStyle = "#cbd5e1";
+        g.fillStyle = "#CFE3D6";
         g.font = "48px Arial";
         g.fillText(small, x, y + 70);
       });
-      g.fillStyle = "#fde68a";
+      g.fillStyle = "#F2B33D";
       g.font = "bold 56px Arial";
       g.fillText(`🔥 ${user.dayStreak || 0}-day streak · ${activeProfile}`, 540, 960);
       const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
@@ -5006,7 +5153,7 @@ function BaliBahasaApp() {
               const owned = (user.ownedThemes || ["night"]).includes(id);
               const active = (user.theme || "night") === id;
               return (
-                <button key={id} style={{ ...styles.button, padding: 8, minHeight: 76, textAlign: "left", background: t.bg, ...(active ? { border: "2px solid #34d399" } : {}), opacity: !owned && user.coins < t.cost ? 0.55 : 1 }} disabled={!owned && user.coins < t.cost} onClick={() => chooseTheme(id)}>
+                <button key={id} style={{ ...styles.button, padding: 8, minHeight: 76, textAlign: "left", background: t.bg, ...(active ? { border: `2px solid ${BRAND.green}` } : {}), opacity: !owned && user.coins < t.cost ? 0.55 : 1 }} disabled={!owned && user.coins < t.cost} onClick={() => chooseTheme(id)}>
                   <strong style={{ fontSize: 13 }}>{t.name}</strong>
                   <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>{active ? "✓ In use" : owned ? "Owned · tap to use" : `${t.cost} 🪙`}</div>
                 </button>
@@ -5074,9 +5221,9 @@ function BaliBahasaApp() {
   const renderBottomNav = () => (
     <div style={styles.bottomNav}>
       <div style={styles.navInner}>
-        {[["learn", "🏠", "Home"], ["words", "📖", "Words"], ["topics", "📚", "Topics"], ["profile", "👤", "Profile"]].map(([tab, icon, label]) => (
-          <button key={tab} style={{ ...styles.navBtn, ...(user.activeTab === tab ? styles.navActive : {}) }} onClick={() => updateUser({ activeTab: tab, feedback: null })}>
-            <div style={{ fontSize: 20 }}>{icon}</div>{label}
+        {[["learn", "Home"], ["words", "Words"], ["topics", "Topics"], ["profile", "Me"]].map(([tab, label]) => (
+          <button key={tab} style={{ ...styles.navBtn, ...(user.activeTab === tab ? styles.navActive : {}) }} onClick={() => updateUser({ activeTab: tab, feedback: null })} aria-current={user.activeTab === tab ? "page" : undefined}>
+            <NavIcon name={tab} />{label}
           </button>
         ))}
       </div>
@@ -5118,8 +5265,11 @@ function BaliBahasaApp() {
       <div style={{ ...styles.page, background: themeBg }}>
         <div style={styles.wrap}>
           <div style={styles.hero}>
-            <div style={styles.pill}>Bali Bahasa</div>
-            <h1 style={styles.title}>Who's learning?</h1>
+            <KawaniLogo />
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 8, marginTop: 10 }}>
+              <Toki mood="wave" size={84} />
+              <h1 style={{ ...styles.title, marginBottom: 24 }}>Who's learning?</h1>
+            </div>
             <p style={styles.text}>Each profile keeps separate levels, streaks, and phrasebook items.</p>
           </div>
           <div style={styles.card}>
@@ -5127,7 +5277,7 @@ function BaliBahasaApp() {
               <div key={name} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "stretch" }}>
                 <button style={{ ...styles.choice, flex: 1, minWidth: 0 }} onClick={() => { setActiveProfile(name); setShowProfileManager(false); setProfileMessage(""); }}>
                   {name}
-                  <div style={styles.muted}>Level {profiles[name]?.currentLevel || 1} · 🔥 {profiles[name]?.dayStreak || 0} day streak</div>
+                  <div style={styles.muted}>Level {profiles[name]?.currentLevel || 1} · {profiles[name]?.dayStreak || 0}-day streak</div>
                 </button>
                 {Object.keys(profiles).length > 1 ? (
                   <button style={{ ...styles.button, ...styles.warn, minWidth: 52 }} onClick={() => deleteProfile(name)} aria-label={`Delete ${name}`} title={`Delete ${name}`}>🗑</button>
@@ -5156,14 +5306,21 @@ function BaliBahasaApp() {
           {installEnv.standalone ? (
             <div style={{ ...styles.card, border: "1px solid rgba(16,185,129,.4)" }}>
               <h3 style={{ marginTop: 0 }}>Already started in Safari?</h3>
-              <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>In Safari, open Bali Bahasa › Profile › Move my progress › Copy my code. Then come back here.</p>
+              <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>In Safari, open Kawani › Profile › Move my progress › Copy my code. Then come back here.</p>
               {renderMoveProgress(true)}
             </div>
           ) : null}
           <div style={styles.hero}>
-            <div style={styles.pill}>Words → Phrases → Conversation</div>
-            <h1 style={styles.title}>Speak useful Bahasa faster</h1>
-            <p style={styles.text}>Short daily lessons: words, then phrases, then real conversations. A few minutes a day keeps your streak alive.</p>
+            <KawaniLogo size={34} />
+            <div data-toki-welcome style={{ display: "flex", alignItems: "flex-end", gap: 8, margin: "14px 0 6px" }}>
+              <Toki mood="wave" size={120} />
+              <div style={{ flex: 1, background: BRAND.paper, border: `1px solid ${BRAND.line}`, borderRadius: "20px 20px 20px 6px", padding: "12px 14px", marginBottom: 40 }}>
+                <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 22 }}>Hai! Saya Toki.</div>
+                <div style={{ ...styles.muted, fontSize: 14 }}>Hi! I'm Toki, your gecko kawan.</div>
+              </div>
+            </div>
+            <h1 style={styles.title}>Talk with the people around you</h1>
+            <p style={styles.text}>Everyday Indonesian for life in Bali: words, then phrases, then real conversations. A few minutes a day.</p>
             <h3 style={{ marginBottom: 8 }}>Your name</h3>
             <input style={styles.input} value={welcomeName} onChange={(e) => setWelcomeName(e.target.value)} placeholder={activeProfile && activeProfile !== "Tony" ? activeProfile : "e.g. Sarah"} aria-label="Your name" />
             <h3 style={{ marginBottom: 8 }}>What do you need Indonesian for?</h3>
@@ -5173,9 +5330,9 @@ function BaliBahasaApp() {
             {renderGoalPicker()}
             <h3 style={{ marginBottom: 8 }}>Have you learned any Indonesian before?</h3>
             <div style={{ display: "grid", gap: 8 }}>
-              <button style={{ ...styles.primary, width: "100%", minHeight: 56 }} onClick={startFromBeginning}>🌱 None — start from scratch</button>
-              <button style={{ ...styles.button, width: "100%", minHeight: 50 }} onClick={() => startAssessmentFromWelcome(2)}>🙂 A little</button>
-              <button style={{ ...styles.button, width: "100%", minHeight: 50 }} onClick={() => startAssessmentFromWelcome(3)}>💪 Quite a bit</button>
+              <button style={{ ...styles.primary, width: "100%", minHeight: 56 }} onClick={startFromBeginning}>None — start from scratch</button>
+              <button style={{ ...styles.button, width: "100%", minHeight: 50 }} onClick={() => startAssessmentFromWelcome(2)}>A little</button>
+              <button style={{ ...styles.button, width: "100%", minHeight: 50 }} onClick={() => startAssessmentFromWelcome(3)}>Quite a bit</button>
             </div>
             <p style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>“A little” or “Quite a bit” starts with a quick check (about 3 minutes, all tapping) so lessons start at the right level.</p>
           </div>
