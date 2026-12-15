@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.2.0";
-const APP_VERSION_LABEL = "Kawani 4.2";
+const APP_VERSION = "4.3.0";
+const APP_VERSION_LABEL = "Kawani 4.3";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -125,6 +125,7 @@ const DOUBLE_XP_MINUTES = 15;
 const COMBO_SHIELD_COST = 25;
 const MAX_COMBO_SHIELDS = 3;
 const HINT_TOKEN_COST = 15;
+const FREE_HINTS_PER_LESSON = 3; // hints are free up to this many per lesson, then hint tokens
 const MAX_HINT_TOKENS = 10;
 const THEME_COST = 150;
 const SLOW_RATE = 0.5;
@@ -1969,6 +1970,8 @@ function BaliBahasaApp() {
   const [openWord, setOpenWord] = useState("");
   const [showAddWord, setShowAddWord] = useState(false);
   const [hintShown, setHintShown] = useState(false);
+  const [hintHidden, setHintHidden] = useState([]); // wrong options a hint took away
+  const [hintNote, setHintNote] = useState(""); // what Toki says with the hint
   const [rp, setRp] = useState(null); // role-play session (local, not saved)
   const [backupMessage, setBackupMessage] = useState("");
   const [welcomeName, setWelcomeName] = useState("");
@@ -2102,6 +2105,8 @@ function BaliBahasaApp() {
     setVoiceMessage("");
     setAudioPlayed(false);
     setHintShown(false);
+    setHintHidden([]);
+    setHintNote("");
     setPracticeOpen(false);
     setPracticeInput("");
     setPracticeResult(null);
@@ -3044,14 +3049,45 @@ function BaliBahasaApp() {
     playSound("level-up");
   };
 
-  const revealHint = () => {
-    if (!current) return;
-    if (!supportMode) {
+  // A hint for any kind of question. plan comes from the question screen (what's on screen decides the hint).
+  // Free in Support mode and for the first FREE_HINTS_PER_LESSON of each lesson; after that, hint tokens.
+  const hintsLeftFree = Math.max(0, FREE_HINTS_PER_LESSON - (user.session?.hintsUsed || 0));
+  const hintCostLabel = supportMode ? "free" : hintsLeftFree > 0 ? `${hintsLeftFree} free left` : (user.hintTokens || 0) > 0 ? `${user.hintTokens} token${user.hintTokens === 1 ? "" : "s"}` : "";
+  const revealHint = (plan) => {
+    if (!current || !plan || hintShown) return;
+    const sess = user.session || blankSession();
+    const patch = { hintUsedId: current.id, session: { ...sess, hintsUsed: (sess.hintsUsed || 0) + 1 } };
+    if (!supportMode && hintsLeftFree < 1) {
       if ((user.hintTokens || 0) < 1) return;
-      updateUser({ hintTokens: user.hintTokens - 1, hintUsedId: current.id });
-    } else {
-      updateUser({ hintUsedId: current.id });
+      patch.hintTokens = user.hintTokens - 1;
     }
+    const answer = String(current.answers?.[0] || "");
+    const isRight = (o) => (current.answers || []).some((a) => normalize(a) === normalize(o));
+    let note = "";
+    if (plan.kind === "fifty") {
+      const wrong = shuffle(plan.options.filter((o) => !isRight(o) && !(plan.missed || []).includes(o)));
+      const take = wrong.slice(0, Math.max(0, Math.min(2, wrong.length - 1)));
+      setHintHidden(take);
+      note = take.length === 2 ? "Psst… I took away two wrong answers." : take.length === 1 ? "Psst… I took away a wrong answer." : "Psst… look at it once more, slowly.";
+      if (plan.slow && plan.audio) { speak(plan.audio, SLOW_RATE); note += " Here it is slowly."; }
+    } else if (plan.kind === "first-tile") {
+      const first = answer.trim().split(/\s+/)[0] || "";
+      const i = plan.tiles.findIndex((t) => normalize(t) === normalize(first));
+      if (i >= 0) patch.builderAnswer = [i];
+      note = `Psst… it starts with “${first}”.`;
+    } else if (plan.kind === "first-letter") {
+      const first = answer.trim().charAt(0);
+      const i = plan.tiles.findIndex((t) => t.toLowerCase() === first.toLowerCase());
+      if (i >= 0) patch.builderAnswer = [i];
+      note = `Psst… it starts with “${first}”.`;
+    } else if (plan.kind === "letters") {
+      note = `Psst… it looks like this: ${hintFor(answer)}`;
+    } else if (plan.kind === "slow") {
+      speak(plan.audio || answer, SLOW_RATE);
+      note = "Psst… listen to it slowly, then copy the rhythm, one word at a time.";
+    }
+    setHintNote(note);
+    updateUser(patch);
     setHintShown(true);
   };
 
@@ -4076,7 +4112,7 @@ function BaliBahasaApp() {
                   <strong>Not quite — try once more.</strong>
                 </div>
               ) : null}
-              {tapPres.options.map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option, false, { tap: "pick" })}>{option}</button>)}
+              {tapPres.options.filter((o) => !hintHidden.includes(o)).map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option, false, { tap: "pick" })}>{option}</button>)}
             </div>
           ) : (
             <div data-tap-kind={tapPres.kind}>
@@ -4101,13 +4137,9 @@ function BaliBahasaApp() {
               {voiceSupported && answerIsBahasa && !answered ? <button style={{ ...styles.button, minWidth: 52, ...(recording ? styles.active : {}) }} onClick={startVoice} aria-label="Answer by voice">🎤</button> : null}
             </div>
             {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
-            {hintShown && !answered ? <div style={{ ...styles.banner, marginTop: 8, letterSpacing: 1.5, fontFamily: "monospace", fontSize: 16 }}>💡 {hintFor(current.answers[0])}</div> : null}
             {!answered ? (
               <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
                 <button style={{ ...styles.primary, flex: 1 }} onClick={() => submitAnswer(draftInput)}>Check</button>
-                {!hintShown && (supportMode || (user.hintTokens || 0) > 0) ? (
-                  <button style={{ ...styles.button, minWidth: 92 }} onClick={revealHint}>💡 Hint{supportMode ? "" : ` (${user.hintTokens})`}</button>
-                ) : null}
               </div>
             ) : null}
           </>
@@ -4134,7 +4166,7 @@ function BaliBahasaApp() {
                 <div style={{ color: "#3D4A42", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try 🐢 Slow) and pick another answer." : "Have another look and pick again."}</div>
               </div>
             ) : null}
-            {currentOptions.map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option)}>{option}</button>)}
+            {currentOptions.filter((o) => !hintHidden.includes(o)).map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option)}>{option}</button>)}
             {audioText && !isListening ? (
               <div style={{ display: "flex", gap: 8 }}>
                 <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(audioText)}>🔊 Play Audio</button>
@@ -4144,6 +4176,29 @@ function BaliBahasaApp() {
           </div>
         )}
 
+        {(() => {
+          // Hints: one per question, on every question type, but never in tests or placement.
+          const gradedNow = (inLevel && user.learningStage === "test") || ["checkpoint", "spotcheck"].includes(injectedKind) || user.currentFlow === "placement";
+          if (answered || gradedNow || isFlash) return null;
+          const plan = isTyping && tapPres
+            ? (tapPres.kind === "pick-id" || tapPres.kind === "pick-en" ? { kind: "fifty", options: tapPres.options, missed }
+              : tapPres.kind === "spell" ? { kind: "first-letter", tiles: tapPres.tiles } : { kind: "first-tile", tiles: tapPres.tiles })
+            : isTyping ? { kind: "letters" }
+              : isBuilder ? { kind: "first-tile", tiles: currentTiles }
+                : isSpeak ? { kind: "slow", audio: current.prompt }
+                  : currentOptions.length >= 3 ? { kind: "fifty", options: currentOptions, missed, slow: isListening, audio: current.prompt } : null;
+          if (!plan) return null;
+          if (hintShown && user.hintUsedId === current.id) {
+            return (
+              <div data-toki-hint style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 18, padding: "8px 12px" }}>
+                <Toki mood="thinking" size={56} />
+                <div style={{ fontSize: 15, lineHeight: 1.4, ...(plan.kind === "letters" ? { fontFamily: "ui-monospace, monospace", letterSpacing: 1 } : {}) }}>{hintNote}</div>
+              </div>
+            );
+          }
+          if (!hintCostLabel) return null;
+          return <button data-hint-btn style={{ ...styles.button, width: "100%", marginTop: 12, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }} onClick={() => revealHint(plan)}>Ask Toki for a hint <span style={{ ...styles.muted, fontWeight: 500, fontSize: 13 }}>· {hintCostLabel}</span></button>;
+        })()}
         <div style={{ ...(isSpeak || isFlash ? {} : styles.grid2), display: "grid", marginTop: 12, gap: 8 }}>
           {isSpeak || isFlash ? null : <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>}
           {(() => {
@@ -4155,7 +4210,7 @@ function BaliBahasaApp() {
               : <button style={styles.button} onClick={markKnown} title="Never show this as a learning item again">I know it ✓</button>;
           })()}
         </div>
-        {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Hint: {safeHint(current)}</div> : null}
+        {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Tip: {safeHint(current)}</div> : null}
         {answered && !isTyping ? renderAnswerCard(current) : null}
         {renderFeedback(user.feedback, answered ? [answerPair(current).line] : [])}
         {answered && current.breakdown?.length ? (
@@ -5106,7 +5161,7 @@ function BaliBahasaApp() {
               { icon: "🧊", name: "Streak freeze", desc: `Protects your streak for one missed day. Own ${user.streakFreezes || 0}/${MAX_STREAK_FREEZES}.`, cost: STREAK_FREEZE_COST, disabled: (user.streakFreezes || 0) >= MAX_STREAK_FREEZES, onBuy: buyFreeze },
               { icon: "⚡", name: `Double XP · ${DOUBLE_XP_MINUTES} min`, desc: doubleXpActive ? `Active — ${Math.max(1, Math.ceil((user.doubleXpUntil - nowMs) / 60000))} min left. Buying adds more time.` : "Every answer earns twice the XP. Great before a long session.", cost: DOUBLE_XP_COST, disabled: false, onBuy: buyDoubleXp },
               { icon: "🛡️", name: "Combo shield", desc: `Saves a combo of 3+ from one mistake. Own ${user.comboShields || 0}/${MAX_COMBO_SHIELDS}.`, cost: COMBO_SHIELD_COST, disabled: (user.comboShields || 0) >= MAX_COMBO_SHIELDS, onBuy: buyShield },
-              { icon: "💡", name: "Hint token", desc: `Shows the first letter of each word on a typed answer. Own ${user.hintTokens || 0}/${MAX_HINT_TOKENS}.`, cost: HINT_TOKEN_COST, disabled: (user.hintTokens || 0) >= MAX_HINT_TOKENS, onBuy: buyHints }
+              { icon: "💡", name: "Hint token", desc: `An extra hint from Toki once your ${FREE_HINTS_PER_LESSON} free hints in a lesson are used. Own ${user.hintTokens || 0}/${MAX_HINT_TOKENS}.`, cost: HINT_TOKEN_COST, disabled: (user.hintTokens || 0) >= MAX_HINT_TOKENS, onBuy: buyHints }
             ].map((item) => (
               <div key={item.name} style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
                 <div style={{ fontSize: 26 }}>{item.icon}</div>
