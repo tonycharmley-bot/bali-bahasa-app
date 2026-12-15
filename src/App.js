@@ -1776,6 +1776,7 @@ function NavIcon({ name }) {
 
 // Safety net: if a screen crashes, show what happened and a way out instead of a blank or frozen app.
 /* ---------- Mic visualiser: a live waveform while you speak ---------- */
+const SPLASH_KEY = "kawani-welcome-day"; // last day each learner saw the welcome moment
 const MIC_PULSE_KEY = "bali-bahasa-mic-pulse"; // this phone uses the simple animation (live waveform clashed with the mic)
 const MIC_QUIET_LEVEL = 0.02; // below this (RMS) for 2 s = "speak a bit louder"
 
@@ -2017,6 +2018,28 @@ function BaliBahasaApp() {
   const dailyXp = user.daily?.date === today ? user.daily.xp : 0;
   const dailyGoal = user.dailyGoal || DEFAULT_DAILY_GOAL;
   const goalMetToday = user.lastGoalDate === today;
+
+  /* ---------- welcome moment: Toki greets the learner on the first open of each day ---------- */
+  const [splash, setSplash] = useState(null); // null | "in" | "out"
+  useEffect(() => {
+    // Only when the app opens (not after the welcome form or a profile switch), once a day per learner.
+    if (!user.started || (typeof window !== "undefined" && window.__noSplash)) return;
+    const key = `${SPLASH_KEY}:${activeProfile}`;
+    let seen = "";
+    try {
+      seen = localStorage.getItem(key) || "";
+      localStorage.setItem(key, todayKey());
+    } catch {
+      /* private mode: show it anyway */
+    }
+    if (seen !== todayKey()) setSplash("in");
+  }, []);
+  useEffect(() => {
+    if (!splash) return undefined;
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const t = setTimeout(() => setSplash(splash === "in" ? "out" : null), splash === "in" ? (reduce ? 1200 : 1800) : 350);
+    return () => clearTimeout(t);
+  }, [splash]);
 
   const updateUser = (patch) =>
     setProfiles((prev) => {
@@ -5363,8 +5386,25 @@ function BaliBahasaApp() {
                 : renderLearn();
   const focus = ["train", "level-complete", "session-summary", "celebrate", "roleplay", "placement-result"].includes(tab);
 
+  const welcomeMoment = splash ? (() => {
+    const g = tokiGreeting(activeProfile, { practisedToday: dailyXp > 0, goalMet: goalMetToday, streak: user.dayStreak || 0 });
+    return (
+      <div data-welcome-moment role="dialog" aria-label={`${g.line} Tap to continue.`} onClick={() => setSplash("out")} style={{ position: "fixed", inset: 0, zIndex: 60, background: BRAND.paper, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 24, opacity: splash === "out" ? 0 : 1, transition: "opacity .35s ease", cursor: "pointer" }}>
+        <style>{"@keyframes kwFade{0%{opacity:0;transform:translateY(10px)}100%{opacity:1;transform:none}}@keyframes kwPop{0%{opacity:0;transform:translateY(40px) scale(.6)}70%{opacity:1;transform:translateY(-6px) scale(1.04)}100%{opacity:1;transform:none}}@media (prefers-reduced-motion: reduce){[data-welcome-moment] *{animation:none!important}}"}</style>
+        <div style={{ animation: "kwFade .45s ease both", marginBottom: 18 }}><KawaniLogo size={44} /></div>
+        <div style={{ animation: "kwFade .4s ease .5s both", background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 22, padding: "14px 20px", textAlign: "center", maxWidth: 320 }}>
+          <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 26, lineHeight: 1.1, letterSpacing: "-0.01em" }}>{g.line}</div>
+          <div style={{ ...styles.muted, fontSize: 15, marginTop: 6, lineHeight: 1.4 }}>{g.sub}</div>
+        </div>
+        <div style={{ animation: "kwPop .6s ease-out .15s both" }}><Toki mood={g.mood} size={190} /></div>
+        <div style={{ ...styles.muted, fontSize: 13, position: "absolute", bottom: 30 }}>Tap to skip</div>
+      </div>
+    );
+  })() : null;
+
   return (
     <div style={{ ...(focus ? styles.focusPage : styles.page), background: themeBg }}>
+      {welcomeMoment}
       {user.streakNotice && tab === "learn" ? (
         <div role="status" style={{ position: "fixed", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 40, width: "min(92vw, 520px)", borderRadius: 16, padding: "10px 14px", background: user.streakNotice.ok ? "rgba(6,78,59,.96)" : "rgba(127,29,29,.96)", boxShadow: "0 10px 30px rgba(0,0,0,.4)", display: "flex", gap: 10, alignItems: "center" }}>
           <div style={{ flex: 1, fontSize: 14 }}><strong>{user.streakNotice.text}</strong> <span style={{ color: "#d6deea" }}>{user.streakNotice.explanation}</span></div>
