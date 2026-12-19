@@ -531,9 +531,9 @@ function withNote(text, note) {
 /* Speaking style — polite, casual or a mix                            */
 /* ------------------------------------------------------------------ */
 export const SPEAKING_STYLES = [
-  { id: "polite", label: "Polite", about: "Saya, Bapak/Ibu and standard words. Right for shops, staff, officials and anyone older. Casual answers still count." },
-  { id: "mix", label: "A mix", about: "Polite where it matters, casual where locals are casual — how most people actually talk. Either style counts." },
-  { id: "casual", label: "Casual", about: "Aku/kamu, nggak, udah — how friends and people your age talk. Polite answers still count." }
+  { id: "casual", label: "Informal", about: "Aku/kamu, nggak, udah — how friends and people your age talk. Formal answers still count." },
+  { id: "polite", label: "Formal", about: "Saya, Bapak/Ibu and standard words. Right for shops, staff, officials and anyone older. Informal answers still count." },
+  { id: "mix", label: "Both", about: "Formal where it matters, informal where locals are relaxed — how most people actually talk. Either style counts." }
 ];
 const STYLE_TYPES = new Set(["typing", "builder", "choice", "speak"]);
 const hashStr = (str) => { let h = 0; for (const ch of String(str)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
@@ -555,9 +555,9 @@ export function styleDrill(d, style = "mix", seed = 0) {
   else if (STYLE_TYPES.has(d.type)) main = styleForm(s, style);
   else return d;
   const lines = [];
-  if (s.polite && normalize(s.polite) !== normalize(main)) lines.push(`Polite: ${s.polite}`);
-  if (normalize(s.casual) !== normalize(main)) lines.push(`Casual: ${s.casual}`);
-  if (s.noPolite) lines.push("Polite: — (no polite way to say this)");
+  if (s.polite && normalize(s.polite) !== normalize(main)) lines.push(`Formal: ${s.polite}`);
+  if (normalize(s.casual) !== normalize(main)) lines.push(`Informal: ${s.casual}`);
+  if (s.noPolite) lines.push("Formal: — (no formal way to say this)");
   const bapak = /\bBapak\b|\bPak\b/.test(main) || lines.some((l) => /\bBapak\b/.test(l));
   const explanation = [`${main} = ${s.eng}`, lines.join(" · "), bapak ? "Say Ibu (Bu) to a woman, Mas or Mbak to someone young." : "", s.note || ""].filter(Boolean).join("\n");
   const out = { ...d, explanation, styleMain: main, styleOthers: forms.filter((f) => normalize(f) !== normalize(main)) };
@@ -578,9 +578,9 @@ export function styleNote(d, answer, style = "mix") {
   const a = normalize(answer);
   if (d.styleOthers.some((f) => normalize(f) === a) && normalize(d.styleMain) !== a) {
     const s = d.styles;
-    const kind = s.casual && normalize(s.casual) === a ? "casual" : "polite";
-    if (style === "mix") return kind === "casual" ? "👍 That's the casual way — good with friends." : "👍 That's the polite way — good with anyone.";
-    return `👍 That's the ${kind} way — it counts. You're practising ${style}.`;
+    const kind = s.casual && normalize(s.casual) === a ? "informal" : "formal";
+    if (style === "mix") return kind === "informal" ? "👍 That's the informal way — good with friends." : "👍 That's the formal way — good with anyone.";
+    return `👍 That's the ${kind} way — it counts. You're practising ${style === "polite" ? "formal" : "informal"}.`;
   }
   return "";
 }
@@ -3419,14 +3419,14 @@ function BaliBahasaApp() {
   // Polite / A mix / Casual picker — used on the welcome screen and in Settings.
   const renderSpeakingStyle = () => (
     <div data-speaking-style>
-      <div role="group" aria-label="Speaking style" style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
+      <div role="group" aria-label="Style of Indonesian" style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
         {SPEAKING_STYLES.map((o) => (
           <button key={o.id} aria-pressed={speakingStyle === o.id} style={{ ...styles.button, minHeight: 40, fontSize: 13, padding: "0 6px", ...(speakingStyle === o.id ? styles.active : {}) }} onClick={() => updateUser({ speakingStyle: o.id })}>
             {o.label}{o.id === "mix" ? " ★" : ""}
           </button>
         ))}
       </div>
-      <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(SPEAKING_STYLES.find((o) => o.id === speakingStyle) || SPEAKING_STYLES[1]).about} You'll hear both styles in listening, and you can change this any time.</p>
+      <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(SPEAKING_STYLES.find((o) => o.id === speakingStyle) || SPEAKING_STYLES[2]).about} You'll hear both styles in listening, and you can change this any time.</p>
     </div>
   );
 
@@ -4062,7 +4062,7 @@ function BaliBahasaApp() {
 
         <div style={{ ...styles.muted, marginTop: 14 }}>
           {tapPres && !user.feedback ? (current.gap ? "Fill the gap" : TAP_INSTRUCTIONS[tapPres.kind]) : current.instruction}
-          {current.styleMain && current.type !== "listening" && speakingStyle !== "mix" && normalize(current.styleMain) !== normalize(current.styles.plain) ? <span style={styles.smallBadge} data-style-badge>{speakingStyle}</span> : current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
+          {current.styleMain && current.type !== "listening" && speakingStyle !== "mix" && normalize(current.styleMain) !== normalize(current.styles.plain) ? <span style={styles.smallBadge} data-style-badge>{speakingStyle === "polite" ? "formal" : "informal"}</span> : current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
           {current.register === "vulgar" ? <span style={styles.smallBadge}>offensive</span> : null}
         </div>
 
@@ -5295,7 +5295,7 @@ function BaliBahasaApp() {
             ))}
           </div>
           <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(ANSWER_STYLES.find((o) => o.id === (user.answerStyle || "auto")) || ANSWER_STYLES[0]).about}</p>
-          <h4 style={{ margin: "14px 0 8px" }}>Speaking style</h4>
+          <h4 style={{ margin: "14px 0 8px" }}>Style of Indonesian</h4>
           {renderSpeakingStyle()}
           <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => startAssessment(Math.min(levelRoadmap.length, Math.max(2, user.currentLevel || 1)), true)}>🧭 Retake the level check (3 min)</button>
           <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
@@ -5485,7 +5485,7 @@ function BaliBahasaApp() {
             {renderPriorityChips()}
             <h3 style={{ marginBottom: 8 }}>Daily goal</h3>
             {renderGoalPicker()}
-            <h3 style={{ marginBottom: 8 }}>How do you want to sound?</h3>
+            <h3 style={{ marginBottom: 8 }}>What style of Indonesian would you like to learn?</h3>
             {renderSpeakingStyle()}
             <h3 style={{ marginBottom: 8 }}>Have you learned any Indonesian before?</h3>
             <div style={{ display: "grid", gap: 8 }}>
