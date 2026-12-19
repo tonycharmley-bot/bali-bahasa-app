@@ -2100,7 +2100,7 @@ function BaliBahasaApp() {
   useEffect(() => {
     if (!splash) return undefined;
     const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    const t = setTimeout(() => setSplash(splash === "in" ? "out" : null), splash === "in" ? (reduce ? 1200 : 1800) : 350);
+    const t = setTimeout(() => setSplash(splash === "in" ? "out" : null), splash === "in" ? (reduce ? 3200 : 3800) : 350);
     return () => clearTimeout(t);
   }, [splash]);
 
@@ -4460,6 +4460,23 @@ function BaliBahasaApp() {
           );
         })()}
         {renderInstallCard("home")}
+        {(() => {
+          // One-time nudge: informal / both learners from Level 3 can opt into extra slang practice.
+          if (speakingStyle === "polite" || (user.currentLevel || 1) < 3 || user.slangNudgeDone) return null;
+          return (
+            <div data-slang-nudge style={{ ...styles.card, display: "flex", gap: 10, alignItems: "flex-start" }}>
+              <Toki mood="happy" size={56} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h3 style={{ margin: "0 0 4px" }}>Want to learn some slang?</h3>
+                <p style={{ ...styles.muted, fontSize: 14, margin: "0 0 10px" }}>The words your friends might use when they talk and text — gpp, otw, mantap, wkwk. Optional — it’s in Topics any time.</p>
+                <div style={styles.grid2}>
+                  <button style={styles.primary} onClick={() => startFlow("topic", undefined, { selectedTopicId: "slang_texting", slangNudgeDone: true })}>Let's go</button>
+                  <button style={styles.button} onClick={() => updateUser({ slangNudgeDone: true })}>No thanks</button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
         {(() => {
           // Week-one check: placed above Level 1 but finding it hard → offer the level below.
           const t = user.placementTrack || {};
