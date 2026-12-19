@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.3.0";
-const APP_VERSION_LABEL = "Kawani 4.3";
+const APP_VERSION = "4.4.0";
+const APP_VERSION_LABEL = "Kawani 4.4";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -308,7 +308,7 @@ function flattenItems(dataset, field) {
 
 const allTopics = baliBahasaDataset?.topics || [];
 const allWords = flattenItems(baliBahasaDataset, "coreWords");
-const allPhrases = flattenItems(baliBahasaDataset, "phrases");
+export const allPhrases = flattenItems(baliBahasaDataset, "phrases");
 const allChains = flattenItems(baliBahasaDataset, "conversationChains");
 
 /* ---------- Sentence practice: each word tested in real sentences ---------- */
@@ -528,6 +528,64 @@ function withNote(text, note) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Speaking style — polite, casual or a mix                            */
+/* ------------------------------------------------------------------ */
+export const SPEAKING_STYLES = [
+  { id: "polite", label: "Polite", about: "Saya, Bapak/Ibu and standard words. Right for shops, staff, officials and anyone older. Casual answers still count." },
+  { id: "mix", label: "A mix", about: "Polite where it matters, casual where locals are casual — how most people actually talk. Either style counts." },
+  { id: "casual", label: "Casual", about: "Aku/kamu, nggak, udah — how friends and people your age talk. Polite answers still count." }
+];
+const STYLE_TYPES = new Set(["typing", "builder", "choice", "speak"]);
+const hashStr = (str) => { let h = 0; for (const ch of String(str)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+const uniqNorm = (list) => { const seen = new Set(); return list.filter((a) => { const k = normalize(a); if (!a || seen.has(k)) return false; seen.add(k); return true; }); };
+// The form a learner with this style is asked to produce.
+export function styleForm(styles, style = "mix") {
+  if (!styles) return null;
+  if (style === "polite") return styles.polite || styles.plain;
+  if (style === "casual") return styles.casual || styles.plain;
+  return styles.plain;
+}
+// Re-target a phrase drill at the learner's speaking style. Listening always uses every style.
+export function styleDrill(d, style = "mix", seed = 0) {
+  const s = d?.styles;
+  if (!s) return d;
+  const forms = uniqNorm([s.plain, s.polite, s.casual]);
+  let main;
+  if (d.type === "listening") main = forms[hashStr(`${d.id}|${seed}`) % forms.length];
+  else if (STYLE_TYPES.has(d.type)) main = styleForm(s, style);
+  else return d;
+  const lines = [];
+  if (s.polite && normalize(s.polite) !== normalize(main)) lines.push(`Polite: ${s.polite}`);
+  if (normalize(s.casual) !== normalize(main)) lines.push(`Casual: ${s.casual}`);
+  if (s.noPolite) lines.push("Polite: — (no polite way to say this)");
+  const bapak = /\bBapak\b|\bPak\b/.test(main) || lines.some((l) => /\bBapak\b/.test(l));
+  const explanation = [`${main} = ${s.eng}`, lines.join(" · "), bapak ? "Say Ibu (Bu) to a woman, Mas or Mbak to someone young." : "", s.note || ""].filter(Boolean).join("\n");
+  const out = { ...d, explanation, styleMain: main, styleOthers: forms.filter((f) => normalize(f) !== normalize(main)) };
+  if (normalize(main) !== normalize(s.plain)) out.breakdown = fullBreakdown(main, s.given, d.topicId);
+  if (d.type === "listening") return { ...out, prompt: main };
+  if (d.type === "speak") return { ...out, prompt: main, answers: uniqNorm([main, ...out.styleOthers]) };
+  if (d.type === "choice") return { ...out, answers: [main], styleField: style === "polite" ? "polite" : style === "casual" ? "casual" : "idn" };
+  if (d.type === "builder") {
+    const n = main.split(" ").length;
+    if (n < 3 || n > 8 || /[/()]/.test(main)) return d;
+    return { ...out, answers: withReorder([main], main), tiles: main.split(" ").map((w) => w.replace(/[?.!,;:]+$/g, "")) };
+  }
+  return { ...out, answers: uniqNorm([...withReorder(withAlternatives(s.eng, main), main), ...d.answers, ...out.styleOthers]) };
+}
+// After a right answer: was it the other style? Say so gently.
+export function styleNote(d, answer, style = "mix") {
+  if (!d?.styleOthers?.length || !answer) return "";
+  const a = normalize(answer);
+  if (d.styleOthers.some((f) => normalize(f) === a) && normalize(d.styleMain) !== a) {
+    const s = d.styles;
+    const kind = s.casual && normalize(s.casual) === a ? "casual" : "polite";
+    if (style === "mix") return kind === "casual" ? "👍 That's the casual way — good with friends." : "👍 That's the polite way — good with anyone.";
+    return `👍 That's the ${kind} way — it counts. You're practising ${style}.`;
+  }
+  return "";
+}
+
+/* ------------------------------------------------------------------ */
 /* Drill builders                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -616,7 +674,7 @@ function makeWordStyleDrills(words) {
   });
 }
 
-function makePhraseDrills(phrases) {
+export function makePhraseDrills(phrases) {
   const base = (p) => ({
     sourceId: p.id,
     sourceKey: itemKey(p),
@@ -628,7 +686,8 @@ function makePhraseDrills(phrases) {
     level: p.level || 1,
     tags: p.tags || [],
     ageGate: p.ageGate,
-    register: p.register
+    register: p.register,
+    styles: p.polite !== p.idn || p.casual !== p.idn || p.noPolite ? { plain: p.idn, polite: p.polite, casual: p.casual, eng: p.eng, note: p.note, given: p.breakdown || [] } : null
   });
   const producible = phrases.filter((p) => !p.recogniseOnly);
 
@@ -861,8 +920,8 @@ export function buildOptions(drill) {
     return pickOptions(drill, others.filter((e) => e.affixId === drill.affixId).map((e) => e.eng), others.filter((e) => e.affixId !== drill.affixId).map((e) => e.eng));
   }
   if (src === "phrase-eng" || src === "phrase-idn") {
-    const field = src === "phrase-eng" ? "eng" : "idn";
-    const pool = allPhrases.filter((p) => p.id !== drill.sourceId && !p.ageGate);
+    const field = src === "phrase-eng" ? "eng" : drill.styleField || "idn";
+    const pool = allPhrases.filter((p) => p.id !== drill.sourceId && !p.ageGate && p[field]);
     return pickOptions(drill, pool.filter((p) => p.topicId === drill.topicId).map((p) => p[field]), pool.filter((p) => p.topicId !== drill.topicId).map((p) => p[field]));
   }
   return [drill.answers[0]];
@@ -1065,6 +1124,7 @@ function blankUser() {
     dailyGoal: DEFAULT_DAILY_GOAL,
     lessonLength: null, // 12 / 20 / 40 questions; null = follow the daily goal
     answerStyle: "auto", // auto | tap | type
+    speakingStyle: "mix", // polite | mix | casual — which form you're asked to say; every form counts
     currentPart: 1, // which part of the current level (levels are split into parts of ~30 words)
     micVisual: "on", // live waveform while speaking: on | off
     placedAt: "", // date of the last level assessment
@@ -2396,7 +2456,9 @@ function BaliBahasaApp() {
   const pool = getPool(user.currentFlow);
   // Keep showing the answered drill during feedback even if it just left the pool (e.g. a review item answered correctly).
   const injectedDrill = user.injected && user.injected.id === user.currentDrillId ? drillById.get(user.injected.id) : null;
-  const current = injectedDrill || pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? drillById.get(user.currentDrillId) : null) || pool[0] || null;
+  const rawCurrent = injectedDrill || pool.find((d) => d.id === user.currentDrillId) || (user.feedback ? drillById.get(user.currentDrillId) : null) || pool[0] || null;
+  const speakingStyle = user.speakingStyle || "mix";
+  const current = useMemo(() => styleDrill(rawCurrent, speakingStyle, drillNonce), [rawCurrent, speakingStyle, drillNonce]);
   // Keep the saved question in step with the one on screen (e.g. after a step finishes and the list changes).
   useEffect(() => {
     if (user.activeTab === "train" && current && !user.feedback && !user.injected && current.id !== user.currentDrillId) {
@@ -2407,9 +2469,9 @@ function BaliBahasaApp() {
 
   // Options/tiles are built when a drill is shown, not at load — fresh distractors every time.
   const currentOptions = useMemo(() => (current && current.type !== "builder" && current.optionSource ? buildOptions(current) : []),
-    [current?.id, drillNonce]);
+    [current?.id, drillNonce, speakingStyle]);
   const currentTiles = useMemo(() => (current?.type === "builder" ? shuffle(current.tiles || []) : []),
-    [current?.id, drillNonce]);
+    [current?.id, drillNonce, speakingStyle]);
 
   // Tap instead of typing? Auto: Levels 1–2 (and the assessment) until a word has stuck; never in Stretch mode.
   const wantsTap = (d) => {
@@ -2453,7 +2515,7 @@ function BaliBahasaApp() {
       return { kind: "tiles", tiles: wordTiles(answer, spare) };
     }
     return answer.length <= 10 ? { kind: "spell", tiles: letterTiles(answer) } : { kind: "pick-id", options: shuffle([answer, ...similarChoices(answer, allWords.map((w) => w.idn))]) };
-  }, [current?.id, drillNonce, user.answerStyle, user.currentFlow]);
+  }, [current?.id, drillNonce, user.answerStyle, user.currentFlow, speakingStyle]);
 
   /* ---------- audio ---------- */
 
@@ -3354,6 +3416,20 @@ function BaliBahasaApp() {
   };
   const unmarkKnown = (key) => updateUser({ knownKeys: (user.knownKeys || []).filter((k) => k !== key) });
 
+  // Polite / A mix / Casual picker — used on the welcome screen and in Settings.
+  const renderSpeakingStyle = () => (
+    <div data-speaking-style>
+      <div role="group" aria-label="Speaking style" style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 }}>
+        {SPEAKING_STYLES.map((o) => (
+          <button key={o.id} aria-pressed={speakingStyle === o.id} style={{ ...styles.button, minHeight: 40, fontSize: 13, padding: "0 6px", ...(speakingStyle === o.id ? styles.active : {}) }} onClick={() => updateUser({ speakingStyle: o.id })}>
+            {o.label}{o.id === "mix" ? " ★" : ""}
+          </button>
+        ))}
+      </div>
+      <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(SPEAKING_STYLES.find((o) => o.id === speakingStyle) || SPEAKING_STYLES[1]).about} You'll hear both styles in listening, and you can change this any time.</p>
+    </div>
+  );
+
   // First run: use the name typed on the welcome screen for this profile.
   const applyWelcomeName = () => {
     const n = welcomeName.trim();
@@ -3522,6 +3598,7 @@ function BaliBahasaApp() {
         result.typo ? `You wrote: ${answer}` : "",
         speech ? `We heard: "${answer}"${speakAttempts ? ` (attempt ${speakAttempts + 1})` : ""}` : "",
         current.explanation,
+        styleNote(current, answer, speakingStyle),
         wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
         isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
         isSpot ? "🔍 Still know it — it stays out of your lessons." : "",
@@ -3985,7 +4062,7 @@ function BaliBahasaApp() {
 
         <div style={{ ...styles.muted, marginTop: 14 }}>
           {tapPres && !user.feedback ? (current.gap ? "Fill the gap" : TAP_INSTRUCTIONS[tapPres.kind]) : current.instruction}
-          {current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
+          {current.styleMain && current.type !== "listening" && speakingStyle !== "mix" && normalize(current.styleMain) !== normalize(current.styles.plain) ? <span style={styles.smallBadge} data-style-badge>{speakingStyle}</span> : current.register === "slang" || current.register === "informal" ? <span style={styles.smallBadge}>casual</span> : null}
           {current.register === "vulgar" ? <span style={styles.smallBadge}>offensive</span> : null}
         </div>
 
@@ -5218,6 +5295,8 @@ function BaliBahasaApp() {
             ))}
           </div>
           <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(ANSWER_STYLES.find((o) => o.id === (user.answerStyle || "auto")) || ANSWER_STYLES[0]).about}</p>
+          <h4 style={{ margin: "14px 0 8px" }}>Speaking style</h4>
+          {renderSpeakingStyle()}
           <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => startAssessment(Math.min(levelRoadmap.length, Math.max(2, user.currentLevel || 1)), true)}>🧭 Retake the level check (3 min)</button>
           <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
           {renderPriorityChips()}
@@ -5406,6 +5485,8 @@ function BaliBahasaApp() {
             {renderPriorityChips()}
             <h3 style={{ marginBottom: 8 }}>Daily goal</h3>
             {renderGoalPicker()}
+            <h3 style={{ marginBottom: 8 }}>How do you want to sound?</h3>
+            {renderSpeakingStyle()}
             <h3 style={{ marginBottom: 8 }}>Have you learned any Indonesian before?</h3>
             <div style={{ display: "grid", gap: 8 }}>
               <button style={{ ...styles.primary, width: "100%", minHeight: 56 }} onClick={startFromBeginning}>None — start from scratch</button>
