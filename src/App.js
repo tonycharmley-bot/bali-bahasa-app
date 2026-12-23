@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.8.0";
-const APP_VERSION_LABEL = "Kawani 4.8";
+const APP_VERSION = "4.9.0";
+const APP_VERSION_LABEL = "Kawani 4.9";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -79,6 +79,7 @@ const LESSON_LENGTHS = [
 const defaultLessonLength = (goal) => (goal <= 100 ? 12 : goal <= 200 ? 20 : 40);
 const ADAPT_SKIP_KNOWN = 0.7; // skip multiple choice when you already know 70% of a level's words
 const STYLE_EVERY = 3; // every 3rd question: something you already know, in a different style
+const PARTICLE_EVERY = 6; // from Level 2, about every 6th question: how locals really talk (kok, dong, sih…)
 const FRAME_EVERY = 4; // about every 4th lesson question practises a sentence frame (Ada …? Mau …? …)
 const BUILD_EVERY = 4; // in the word steps (1 and 2), about every 4th question puts a short phrase in order
 const BUILD_MAX_TILES = 4; // …2–4 words long
@@ -667,6 +668,43 @@ function makeWordDrills(words) {
 
 // Word building: "what does berjalan mean?" then "jalan + ber- → to walk = ?"
 // Sentence frames: say it (build/type) and hear it (listen and pick the meaning), one pair per swapped-in word.
+// Particles and fillers: hear a line and say how it sounds; then pick the particle that fits.
+const PARTICLES = baliBahasaDataset?.particles || [];
+const PARTICLES_BY_ID = new Map(PARTICLES.map((p) => [p.id, p]));
+// Where each particle usually sits. Wrong choices come from the same place in the sentence, so only the
+// meaning (given in English) tells them apart. gitu is a word more than a particle, so it isn't a choice.
+const START_PARTICLES = ["kok", "lho", "anu"];
+const END_PARTICLES = ["ya", "kan", "dong", "sih", "deh", "lho", "nih"];
+export function makeParticleDrills(list) {
+  const feels = list.map((p) => p.feel);
+  return list.flatMap((p) =>
+    p.lines.flatMap(([idn, eng], i) => {
+      const common = {
+        particleId: p.id,
+        sourceKey: `particle-${p.id}-${i}`,
+        topicId: "slang_texting",
+        category: "How locals talk",
+        scenario: `How locals talk · ${p.word}`,
+        level: p.level,
+        breakdown: [[p.word, p.gist]],
+        explanation: `${idn} = ${eng}\n${p.word}: ${p.feel}. ${p.tip}`
+      };
+      const otherFeels = feels.filter((f) => f !== p.feel);
+      // Fill-the-gap only where the particle stands as its own word; wrong choices sit in a different
+      // place in a sentence (start vs end), so only one really fits.
+      const gap = new RegExp(`(^|[\\s,])${p.word}(?=[\\s,.!?]|$)`, "i");
+      const atStart = normalize(idn).startsWith(normalize(p.word));
+      // ya and kan can both mean "…, right?", so neither is offered as the wrong answer for the other.
+      const clash = { ya: ["kan"], kan: ["ya"] }[p.id] || [];
+      const others = (atStart ? START_PARTICLES : END_PARTICLES).filter((w) => w !== p.word && !clash.includes(w));
+      const out = [{ ...common, id: `particle-feel-${p.id}-${i}`, type: "listening", instruction: "Listen — how do they sound?", prompt: idn, answers: [p.feel], optionSource: "fixed", distractors: shuffle(otherFeels).slice(0, 3) }];
+      if (p.id !== "gitu" && gap.test(idn) && others.length >= 2) {
+        out.push({ ...common, id: `particle-fill-${p.id}-${i}`, type: "choice", instruction: `Which word fits? (“${eng}”)`, prompt: idn.replace(gap, (m, pre) => `${pre}___`), answers: [p.word], optionSource: "fixed", distractors: shuffle(others).slice(0, 3) });
+      }
+      return out;
+    })
+  );
+}
 const FRAMES_BY_ID = new Map((baliBahasaDataset?.sentenceFrames || []).map((f) => [f.id, f]));
 export function makeFrameDrills(frames) {
   return (frames || []).flatMap((f) =>
@@ -1017,6 +1055,7 @@ export const baseContent = {
   wordStyle: makeWordStyleDrills(allWords),
   affix: makeAffixDrills(WORD_BUILDING),
   frames: makeFrameDrills(baliBahasaDataset?.sentenceFrames || []),
+  particles: makeParticleDrills(PARTICLES),
   sentence: makeSentenceDrills(allWords),
   dialogue: makeDialogueDrills(DIALOGUES)
 };
@@ -2379,6 +2418,7 @@ function BaliBahasaApp() {
       wordStyle: baseContent.wordStyle.filter(visible),
       affix: baseContent.affix,
       frames: baseContent.frames,
+      particles: baseContent.particles,
       dialogue: baseContent.dialogue,
       sentence: baseContent.sentence,
       phrasebook: phrasebookDrills
@@ -2386,7 +2426,7 @@ function BaliBahasaApp() {
   }, [user.showMature, phrasebookDrills]);
 
   const allDrills = useMemo(
-    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.frames, ...content.dialogue, ...content.sentence, ...phrasebookDrills], (d) => d.id),
+    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.frames, ...content.particles, ...content.dialogue, ...content.sentence, ...phrasebookDrills], (d) => d.id),
     [content, phrasebookDrills]
   );
   const drillById = useMemo(() => new Map(allDrills.map((d) => [d.id, d])), [allDrills]);
@@ -2916,6 +2956,20 @@ function BaliBahasaApp() {
     return top[Math.floor(Math.random() * top.length)];
   };
 
+  // How locals talk: a particle you haven't met yet first, then the least practised.
+  const pickParticle = (avoid) => {
+    const stats = user.drillStats || {};
+    const lvl = user.currentLevel || 1;
+    const cands = (content.particles || []).filter((d) => d.level <= lvl && !avoid.has(d.id) && notKnown(d));
+    if (!cands.length) return null;
+    const metParticle = (pid) => Object.keys(stats).some((id) => id.startsWith(`particle-feel-${pid}-`));
+    // Hear how a particle sounds before you're asked to pick it.
+    const score = (d) => (stats[d.id]?.correct || 0) * 10 + (d.type === "choice" && !metParticle(d.particleId) ? 8 : 0) + (metParticle(d.particleId) ? 2 : 0);
+    const ranked = [...cands].sort((a, b) => score(a) - score(b));
+    const top = ranked.slice(0, 5);
+    return top[Math.floor(Math.random() * top.length)];
+  };
+
   const pickStyleSwitch = (avoid) => {
     const stats = user.drillStats || {};
     const learned = new Set();
@@ -3081,6 +3135,11 @@ function BaliBahasaApp() {
       const d = pickSentence(avoid);
       if (d) return { drill: d, kind: "sentence" };
     }
+    // How locals really talk (from Level 2): particles and fillers.
+    if (st !== "test" && (user.currentLevel || 1) >= 2 && (sess.particled || 0) < Math.floor(n / PARTICLE_EVERY) && lastKind !== "particle") {
+      const d = pickParticle(avoid);
+      if (d) return { drill: d, kind: "particle" };
+    }
     // Sentence frames from Level 1: every new word becomes something you can say.
     if (st !== "test" && (sess.framed || 0) < Math.floor(n / FRAME_EVERY) && lastKind !== "frame") {
       const d = pickFrame(avoid);
@@ -3142,6 +3201,7 @@ function BaliBahasaApp() {
           built: (sess.built || 0) + (inj.kind === "builder" ? 1 : 0),
           sentenced: (sess.sentenced || 0) + (inj.kind === "sentence" ? 1 : 0),
           framed: (sess.framed || 0) + (inj.kind === "frame" ? 1 : 0),
+          particled: (sess.particled || 0) + (inj.kind === "particle" ? 1 : 0),
           dialogues: (sess.dialogues || 0) + (inj.kind === "dialogue" && inj.drill.id.endsWith("-q1") ? 1 : 0),
           dialogueIds: inj.kind === "dialogue" ? [...(sess.dialogueIds || []), inj.drill.id] : sess.dialogueIds || [] } });
       setDrillNonce((x) => x + 1);
@@ -4466,6 +4526,12 @@ function BaliBahasaApp() {
               const shown = speakingStyle === "casual" && f.casual ? f.casual : f.frame;
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`frame-say-${f.id}-`) || id.startsWith(`frame-hear-${f.id}-`));
               return met ? `💬 Pattern · ${shown} = ${f.meaning}` : `💬 New pattern · ${shown} = ${f.meaning} ${f.tip}`;
+            })() : injectedKind === "particle" ? (() => {
+              const p = PARTICLES_BY_ID.get(current.particleId);
+              if (!p) return "🗣️ How locals talk";
+              const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`particle-feel-${p.id}-`) || id.startsWith(`particle-fill-${p.id}-`));
+              // No meaning up front: it's what the question asks. The feedback explains it.
+              return met ? `🗣️ How locals talk · ${p.word}` : `🗣️ New: how locals talk · “${p.word}” — listen for how it sounds`;
             })() : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
           </div>
         ) : null}
