@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.4.0";
-const APP_VERSION_LABEL = "Kawani 4.4";
+const APP_VERSION = "4.5.0";
+const APP_VERSION_LABEL = "Kawani 4.5";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -307,9 +307,9 @@ function flattenItems(dataset, field) {
 }
 
 const allTopics = baliBahasaDataset?.topics || [];
-const allWords = flattenItems(baliBahasaDataset, "coreWords");
+export const allWords = flattenItems(baliBahasaDataset, "coreWords");
 export const allPhrases = flattenItems(baliBahasaDataset, "phrases");
-const allChains = flattenItems(baliBahasaDataset, "conversationChains");
+export const allChains = flattenItems(baliBahasaDataset, "conversationChains");
 
 /* ---------- Sentence practice: each word tested in real sentences ---------- */
 const SENTENCES_PER_WORD = 3;
@@ -396,7 +396,7 @@ const WORD_BUILDING = baliBahasaDataset?.wordBuilding || [];
 const AFFIX_BY_ID = new Map(WORD_BUILDING.map((p) => [p.id, p]));
 const AFFIX_TOPIC_ID = "word_building";
 // Short dialogues at normal speed with comprehension questions.
-const DIALOGUES = baliBahasaDataset?.dialogues || [];
+export const DIALOGUES = baliBahasaDataset?.dialogues || [];
 
 // Every word that exists in the course. A "typo" that is itself a real word (sudah vs susah) is not forgiven.
 // Kept per language: "say" is an English word, but as a typo of "saya" in a Bahasa answer it should be forgiven.
@@ -526,6 +526,52 @@ function sameInBothLanguages(item) {
 function withNote(text, note) {
   return note ? `${text}\n${note}` : text;
 }
+
+/* ------------------------------------------------------------------ */
+/* Recorded audio — Google Cloud voices, made once by scripts/make-audio.mjs */
+/* Files live at /audio/<female|male>/<key>.mp3; /audio/manifest.json lists them. */
+/* Anything without a file is read by the phone's own voice, as before.  */
+/* ------------------------------------------------------------------ */
+export const audioText = (t) => String(t || "").replace(/\s+/g, " ").trim();
+// Stable file name for a piece of text (two 32-bit FNV-style hashes). Must match the script.
+export function audioKey(text) {
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (const ch of audioText(text)) {
+    const c = ch.codePointAt(0);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+    b = (b ^ (b >>> 13)) >>> 0;
+  }
+  return a.toString(36).padStart(7, "0") + b.toString(36).padStart(7, "0");
+}
+export const VOICE_PREVIEW = "Halo, selamat pagi";
+export const VOICE_GENDERS = [{ id: "female", label: "Female" }, { id: "male", label: "Male" }];
+let audioManifest = null; // { female: Set, male: Set } once /audio/manifest.json has loaded
+const loadAudioManifest = () => {
+  try {
+    window.fetch("/audio/manifest.json", { cache: "no-cache" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => { if (m && (m.female || m.male)) audioManifest = { female: new Set(m.female || []), male: new Set(m.male || []) }; })
+      .catch(() => {});
+  } catch { /* no recorded audio */ }
+};
+// Clip URLs for a text in the chosen voice. A dialogue alternates voices so you can tell the speakers apart.
+export function audioClips(text, gender = "female", manifest = audioManifest) {
+  if (!manifest) return null;
+  const lines = String(text || "").split("\n").map(audioText).filter(Boolean);
+  if (!lines.length) return null;
+  const main = gender === "male" ? "male" : "female";
+  const other = main === "male" ? "female" : "male";
+  const urls = lines.map((line, i) => {
+    const k = audioKey(line);
+    const want = lines.length > 1 && i % 2 ? other : main;
+    const v = manifest[want]?.has(k) ? want : manifest[main]?.has(k) ? main : null;
+    return v ? `/audio/${v}/${k}.mp3` : null;
+  });
+  return urls.every(Boolean) ? urls : null;
+}
+const SILENT_MP3 = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//NwwAAAAAAAAAAAAEluZm8AAAAPAAAABgAAAykAWlpaWlpaWlpaWlpaWlpaWnt7e3t7e3t7e3t7e3t7e3t7nJycnJycnJycnJycnJycnL29vb29vb29vb29vb29vb293t7e3t7e3t7e3t7e3t7e3t7/////////////////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQCowAAAAAAAAMpso+sIAAAAAAAAAAAAAAAAAD/80DEAAAAA0gAAAAATEFNRTMuMTAwVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsRbAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxKMAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NAxKQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEowAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=";
 
 /* ------------------------------------------------------------------ */
 /* Speaking style — polite, casual or a mix                            */
@@ -928,7 +974,7 @@ export function buildOptions(drill) {
 }
 
 const phraseDrills = makePhraseDrills(allPhrases);
-const baseContent = {
+export const baseContent = {
   words: makeWordDrills(allWords),
   typing: phraseDrills.typing,
   builder: phraseDrills.builder,
@@ -962,7 +1008,7 @@ const wordBankEntries = uniqueBy(allWords.filter((w) => !sameInBothLanguages(w))
   level: w.level || 1
 }));
 
-const MISSIONS = baliBahasaDataset?.missions || [];
+export const MISSIONS = baliBahasaDataset?.missions || [];
 
 /* ------------------------------------------------------------------ */
 /* Level roadmap — each level gets NEW words/phrases, easiest first    */
@@ -1125,6 +1171,8 @@ function blankUser() {
     lessonLength: null, // 12 / 20 / 40 questions; null = follow the daily goal
     answerStyle: "auto", // auto | tap | type
     speakingStyle: "mix", // polite | mix | casual — which form you're asked to say; every form counts
+    voiceGender: "female", // recorded voice: female | male
+    phoneVoice: false, // true = always use the phone's own voice
     currentPart: 1, // which part of the current level (levels are split into parts of ~30 words)
     micVisual: "on", // live waveform while speaking: on | off
     placedAt: "", // date of the last level assessment
@@ -2061,6 +2109,8 @@ function BaliBahasaApp() {
   const lockRef = useRef(false); // blocks double-submits while feedback is showing
   const timerRef = useRef(null);
   const voiceRef = useRef(null);
+  const clipRef = useRef(null); // one shared <audio> for recorded clips
+  const clipTimerRef = useRef(null);
   const voiceEnvRef = useRef({ supported: false, ios: false, standalone: false, reason: "" });
   const voiceWatchdogRef = useRef(null);
   const enVoiceRef = useRef(null);
@@ -2127,6 +2177,18 @@ function BaliBahasaApp() {
     voiceEnvRef.current = env;
     setVoiceSupported(Boolean(SR) && env.supported);
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    loadAudioManifest();
+    // iPhone only lets a page play sound it has "unlocked" with a tap: play a silent clip on the first touch.
+    const unlock = () => {
+      try {
+        if (!clipRef.current) clipRef.current = new window.Audio();
+        clipRef.current.src = SILENT_MP3;
+        const p = clipRef.current.play();
+        if (p && p.catch) p.catch(() => {});
+      } catch { /* ignore */ }
+      document.removeEventListener("pointerdown", unlock);
+    };
+    document.addEventListener("pointerdown", unlock);
     // Ask the browser to keep this app's data rather than clearing it when space is low.
     if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
     if ("speechSynthesis" in window) {
@@ -2531,8 +2593,48 @@ function BaliBahasaApp() {
     try { if (!user.muted && navigator.vibrate) navigator.vibrate(pattern); } catch { /* ignore */ }
   };
   // lang: "id" (default) or "en" — English is read with an English voice and accent.
+  const stopClips = () => {
+    const el = clipRef.current;
+    if (el) { el.onended = null; el.onerror = null; try { el.pause(); } catch { /* ignore */ } }
+    clearTimeout(clipTimerRef.current);
+  };
+  // Play recorded clips in order; if the phone refuses (or a file is missing), read it with the phone's voice instead.
+  const playClips = (urls, speed, fallback) => {
+    stopClips();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (!clipRef.current) clipRef.current = new window.Audio();
+    const el = clipRef.current;
+    let i = 0;
+    let failed = false;
+    const fail = () => { if (failed) return; failed = true; stopClips(); fallback(); };
+    const next = () => {
+      if (i >= urls.length) return;
+      el.src = urls[i++];
+      el.defaultPlaybackRate = speed;
+      el.playbackRate = speed;
+      try { el.preservesPitch = true; el.webkitPreservesPitch = true; } catch { /* ignore */ }
+      el.onended = () => { clipTimerRef.current = setTimeout(next, urls.length > 1 ? 350 : 0); };
+      el.onerror = fail;
+      const p = el.play();
+      if (p && p.catch) p.catch((e) => { if (e?.name !== "AbortError") fail(); });
+    };
+    next();
+  };
   const speak = (text, rate = NORMAL_RATE, lang = "id") => {
+    if (!text) return;
+    if (lang === "id" && !user.phoneVoice) {
+      const urls = audioClips(text, user.voiceGender);
+      if (urls) {
+        setAudioPlayed(true);
+        playClips(urls, rate <= SLOW_RATE ? 0.7 : 1, () => speakWithPhone(text, rate, lang));
+        return;
+      }
+    }
+    speakWithPhone(text, rate, lang);
+  };
+  const speakWithPhone = (text, rate = NORMAL_RATE, lang = "id") => {
     if (!("speechSynthesis" in window) || !text) return;
+    stopClips();
     if (lang === "id") setAudioPlayed(true);
     const synth = window.speechSynthesis;
     const voice = lang === "en" ? enVoiceRef.current : voiceRef.current;
@@ -3697,6 +3799,7 @@ function BaliBahasaApp() {
     try {
       // iPhone: speech playing at the same time can stop the mic from starting.
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      stopClips();
       const rec = new SR();
       rec.lang = "id-ID";
       rec.interimResults = false;
@@ -5314,6 +5417,19 @@ function BaliBahasaApp() {
           <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>{(ANSWER_STYLES.find((o) => o.id === (user.answerStyle || "auto")) || ANSWER_STYLES[0]).about}</p>
           <h4 style={{ margin: "14px 0 8px" }}>Style of Indonesian</h4>
           {renderSpeakingStyle()}
+          <h4 style={{ margin: "14px 0 8px" }}>Voice</h4>
+          <div data-voice-gender role="group" aria-label="Voice" style={{ display: "grid", gridTemplateColumns: "repeat(2,1fr)", gap: 6 }}>
+            {VOICE_GENDERS.map((o) => (
+              <button key={o.id} aria-pressed={(user.voiceGender || "female") === o.id && !user.phoneVoice} style={{ ...styles.button, minHeight: 40, fontSize: 13, ...((user.voiceGender || "female") === o.id && !user.phoneVoice ? styles.active : {}) }}
+                onClick={() => { updateUser({ voiceGender: o.id, phoneVoice: false }); const urls = audioClips(VOICE_PREVIEW, o.id); if (urls) playClips(urls, 1, () => {}); }}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, marginTop: 8 }}>
+            <input type="checkbox" checked={Boolean(user.phoneVoice)} onChange={(e) => updateUser({ phoneVoice: e.target.checked })} /> Use my phone's own voice instead
+          </label>
+          <p style={{ ...styles.muted, fontSize: 12, margin: "4px 0 0" }}>Natural Indonesian voices. In conversations the other speaker uses the other voice.</p>
           <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => startAssessment(Math.min(levelRoadmap.length, Math.max(2, user.currentLevel || 1)), true)}>🧭 Retake the level check (3 min)</button>
           <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
           {renderPriorityChips()}
