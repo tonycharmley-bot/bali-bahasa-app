@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.9.0";
-const APP_VERSION_LABEL = "Kawani 4.9";
+const APP_VERSION = "4.9.1";
+const APP_VERSION_LABEL = "Kawani 4.9.1";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -843,7 +843,11 @@ function idNumber(n) {
   if (n < 1000000) return `${n < 2000 ? "seribu" : `${idNumber(Math.floor(n / 1000))} ribu`}${n % 1000 ? ` ${idNumber(n % 1000)}` : ""}`;
   return String(n);
 }
-const speechTokens = (text) => normalize(String(text).replace(/\d+(?:[.,]\d{3})*/g, (m) => ` ${idNumber(Number(m.replace(/[.,]/g, "")))} `)).split(" ").filter(Boolean);
+// Speech recognisers often write the standard form of what you said (sudah for udah, tidak for nggak)
+// or a different spelling (enggak, gak). These count as the same word when scoring speech.
+const SPOKEN_SAME = [["sudah", "udah", "dah"], ["saja", "aja"], ["tidak", "nggak", "enggak", "gak", "ga", "ngga", "nggak"], ["begitu", "gitu"], ["begini", "gini"], ["bagaimana", "gimana"], ["mengerti", "ngerti"], ["pakai", "pake"], ["sedikit", "dikit"], ["habis", "abis"], ["tahu", "tau"], ["benar", "bener"], ["ya", "iya"], ["oke", "ok", "okay"], ["lho", "loh"], ["dong", "donk"], ["mi", "mie"]];
+const SPOKEN_CANON = new Map(SPOKEN_SAME.flatMap((group) => group.map((w) => [w, group[0]])));
+const speechTokens = (text) => normalize(String(text).replace(/\d+(?:[.,]\d{3})*/g, (m) => ` ${idNumber(Number(m.replace(/[.,]/g, "")))} `)).split(" ").filter(Boolean).map((w) => SPOKEN_CANON.get(w) || w);
 
 export const SPEECH_SCORE_LABELS = { 1: "Try again", 2: "Getting there", 3: "Almost", 4: "Good", 5: "Perfect" };
 export const SPEECH_SCORE_COLORS = { 1: "#ef4444", 2: "#f97316", 3: "#eab308", 4: "#84cc16", 5: "#22c55e" };
@@ -871,10 +875,30 @@ export function speechScore(heard, target) {
     }
   });
   const extras = h.filter((x) => !FUNCTION_WORDS.has(x) && !t.some((w) => w === x || close(x, w))).length;
-  const ratio = Math.max(0, Math.min(1, (got - extras * 0.5) / total));
+  let ratio = Math.max(0, Math.min(1, (got - extras * 0.5) / total));
+  // Words run together or split differently (dimana / di mana, terimakasih): compare without spaces.
+  const hj = h.join("");
+  const tj = t.join("");
+  if (tj.length >= 4) {
+    const d = levenshtein(hj, tj);
+    if (d === 0) { ratio = 1; words.forEach((w) => { w.hit = "exact"; }); }
+    else if (d <= Math.max(1, Math.floor(tj.length * 0.12))) ratio = Math.max(ratio, 0.85);
+  }
   const exact = checkAnswer(heard, [target]);
   const score = exact.ok && !exact.typo ? 5 : ratio >= 0.95 ? 5 : ratio >= 0.8 ? 4 : ratio >= 0.6 ? 3 : ratio >= 0.35 ? 2 : 1;
   return { score, words, ratio };
+}
+
+// The recogniser's guesses (up to 5) against every accepted answer: the best pairing wins.
+export function bestSpeech(heardList, targets) {
+  const hs = (heardList || []).filter((x) => normalize(x));
+  const ts = (targets || []).filter(Boolean);
+  let best = { heard: hs[0] || "", target: ts[0] || "", score: speechScore(hs[0] || "", ts[0] || "") };
+  hs.forEach((h) => ts.forEach((t) => {
+    const sc = speechScore(h, t);
+    if (sc.score > best.score.score || (sc.score === best.score.score && (sc.ratio || 0) > (best.score.ratio || 0))) best = { heard: h, target: t, score: sc };
+  }));
+  return best;
 }
 
 export function speechMatches(heard, target) {
@@ -3916,7 +3940,7 @@ function BaliBahasaApp() {
     lockRef.current = true;
     const isSpeak = current.type === "speak";
     const isFlash = current.type === "flashcard";
-    const speech = isSpeak && !opts.selfReport && !showOnly ? speechScore(answer, current.answers[0]) : null;
+    const speech = isSpeak && !opts.selfReport && !showOnly ? bestSpeech([answer, ...(opts.alts || [])], current.answers).score : null;
     const result = showOnly ? { ok: false } : opts.selfReport || isFlash ? { ok: true } : speech ? { ok: speech.score >= SPEECH_PASS_SCORE } : checkAnswer(answer, current.answers);
     const speakAttempts = user.speakTry?.id === current.id ? user.speakTry.attempts : 0;
     // Speaking scored 3/5 or less: show the score and let them try again (nothing recorded yet).
@@ -4095,18 +4119,31 @@ function BaliBahasaApp() {
   const micLive = (user.micVisual || "on") !== "off" && !micPulseOnly && !(voiceEnvRef.current || {}).ios && Boolean(typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia);
   const micShown = (user.micVisual || "on") !== "off";
 
-  const startVoice = (onText) => {
+  // Speech in, text out. Built to survive what phones actually do:
+  // - takes up to 5 guesses (onText gets the top one plus all of them) so callers can pick the best match;
+  // - uses partial results, and stops by itself after a short silence or 10 s, because some phones never
+  //   send a final result unless told to stop;
+  // - a mic that doesn't start (or a network blip) gets one quiet retry before showing help.
+  const startVoice = (onText, attempt = 0) => {
     const env = voiceEnvRef.current || voiceEnvironment();
-    // Tap again while listening = stop.
+    // Tap again while listening = stop (whatever was heard so far still counts).
     if (recording && recognitionRef.current) {
       try { recognitionRef.current.stop(); } catch { /* already stopped */ }
       return;
     }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR || !env.supported) return setVoiceMessage(VOICE_HELP[env.reason] || "Voice input isn't available here — type your answer instead.");
+    const timers = [];
+    const clearTimers = () => { timers.splice(0).forEach((t) => clearTimeout(t)); clearTimeout(voiceWatchdogRef.current); };
     const fail = (reason) => {
-      clearTimeout(voiceWatchdogRef.current);
+      clearTimers();
       setRecording(false);
+      // One quiet retry when the mic simply didn't start or the connection blipped.
+      if (attempt === 0 && (reason === "no-start" || reason === "network")) {
+        setVoiceMessage("Starting the mic again…");
+        setTimeout(() => startVoice(onText, 1), 350);
+        return;
+      }
       setVoiceMessage(VOICE_HELP[reason] || "Couldn't use the mic. Try again, or tap \"I said it out loud\".");
     };
     try {
@@ -4115,34 +4152,59 @@ function BaliBahasaApp() {
       stopClips();
       const rec = new SR();
       rec.lang = "id-ID";
-      rec.interimResults = false;
+      rec.interimResults = true;
       rec.continuous = false;
-      rec.maxAlternatives = 1;
+      rec.maxAlternatives = 5;
       let started = false;
       let gotResult = false;
+      let delivered = false;
+      let latest = [];
       const markStarted = () => {
         started = true;
         clearTimeout(voiceWatchdogRef.current);
       };
-      rec.onstart = markStarted;
+      const deliver = (alts) => {
+        if (delivered) return;
+        const list = alts.map((x) => String(x || "").trim()).filter(Boolean);
+        if (!list.length) return;
+        delivered = true;
+        gotResult = true;
+        clearTimers();
+        if (typeof onText === "function") onText(list[0], list);
+        else setDraftInput(list[0]);
+      };
+      const stopSoon = (ms) => {
+        timers.push(setTimeout(() => { try { rec.stop(); } catch { /* ended */ } }, ms));
+      };
+      rec.onstart = () => { markStarted(); stopSoon(10000); };
       rec.onaudiostart = markStarted;
       rec.onresult = (event) => {
         markStarted();
-        gotResult = true;
-        const heard = event.results?.[0]?.[0]?.transcript || "";
-        if (typeof onText === "function") onText(heard);
-        else setDraftInput(heard);
+        const res = event.results?.[event.results.length - 1];
+        if (!res) return;
+        latest = Array.from({ length: res.length }, (_, i) => res[i]?.transcript || "");
+        if (res.isFinal) deliver(latest);
+        else {
+          // Partial result: if nothing new arrives for a moment, the speaker has finished.
+          timers.forEach((t) => clearTimeout(t));
+          timers.length = 0;
+          stopSoon(1300);
+          stopSoon(10000);
+        }
       };
       rec.onerror = (event) => {
         const code = event?.error || "";
         if (code === "aborted") return;
+        if (latest.length && code === "no-speech") return; // heard something after all: onend delivers it
         if (code === "service-not-allowed" && env.ios) return fail(env.standalone ? "ios-standalone" : "service-not-allowed-ios");
         if (code === "not-allowed" && env.ios && env.standalone) return fail("ios-standalone");
         fail(code || "no-start");
       };
       rec.onend = () => {
-        clearTimeout(voiceWatchdogRef.current);
+        clearTimers();
         setRecording(false);
+        // Some phones end with only a partial result: use it.
+        if (!delivered && latest.length) deliver(latest);
         // The waveform heard you but recognition got nothing, twice in a row: on this phone the two
         // clash over the mic, so switch to the simple animation for good.
         if (micLive && !gotResult && (micPeakRef.current || 0) > MIC_QUIET_LEVEL * 2) {
@@ -4164,7 +4226,7 @@ function BaliBahasaApp() {
       setVoiceMessage("");
       setRecording(true);
       rec.start();
-      // Some iPhones never fire any event when the mic can't start — don't leave the button stuck.
+      // Some phones never fire any event when the mic can't start — don't leave the button stuck.
       clearTimeout(voiceWatchdogRef.current);
       voiceWatchdogRef.current = setTimeout(() => {
         if (started) return;
@@ -4583,7 +4645,7 @@ function BaliBahasaApp() {
             {!answered ? (
               <>
                 {voiceSupported ? (
-                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? submitAnswer(heard) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening… tap to stop" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
+                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard, alts = [heard]) => (normalize(heard) ? submitAnswer(bestSpeech(alts, current.answers).heard || heard, false, { alts }) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening… tap to stop" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
                 ) : null}
                 {voiceSupported && micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
                 <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
@@ -5396,7 +5458,12 @@ function BaliBahasaApp() {
                     <button style={styles.primary} disabled={!scene.typed.trim()} onClick={() => answerScene(scene.typed)}>Reply</button>
                   </div>
                   {voiceSupported ? (
-                    <button style={{ ...styles.button, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerScene(heard) : setScene((s) => (s ? { ...s, heard: "Didn't catch that — try again." } : s))))}>
+                    <button style={{ ...styles.button, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard, alts = [heard]) => {
+                      if (!normalize(heard)) return setScene((s) => (s ? { ...s, heard: "Didn't catch that — try again." } : s));
+                      // Use the first guess that makes sense here; otherwise the top guess.
+                      const node = SCENES.find((x) => x.id === scene?.id)?.nodes?.[scene?.nodeId];
+                      answerScene(alts.find((a) => matchSceneReply(node, a, activeProfile)?.reply) || heard);
+                    })}>
                       {recording ? "🎙️ Listening… tap to stop" : "🎤 Say your reply"}
                     </button>
                   ) : null}
@@ -5458,7 +5525,7 @@ function BaliBahasaApp() {
             </div>
             {voiceSupported ? (
               <>
-                <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerRoleplay(heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
+                <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard, alts = [heard]) => (normalize(heard) ? answerRoleplay(bestSpeech(alts, [rp.chain.turns[rp.awaiting]?.idn]).heard || heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
                   {recording ? "🎙️ Listening… tap to stop" : "🎤 Or say your reply"}
                 </button>
                 {micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
