@@ -18,7 +18,7 @@
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path),
 //   levelPath (v4.0 topics: the level that teaches them, 7–10).
 
-export const DATASET_VERSION = "4.1.0";
+export const DATASET_VERSION = "4.2.0";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -3187,6 +3187,235 @@ topics.forEach((t) => t.phrases.forEach((p) => {
   if (s && s[0] === "") p.noPolite = true;
 }));
 
+// Conversation scenes (v4.6): talk with a local. Each node is something the local says (one of
+// several versions, chosen at random), the replies that work (each leads on), and plausible wrong
+// replies with the local's natural reaction. {name} = the learner's profile name.
+// Reply fields: t (as written), casual / polite (other styles), e (English), next, alt (other accepted
+// wordings), match (pattern for free answers like a name or a place).
+export const scenes = [
+  {
+    id: "sc-neighbour", title: "Meeting your neighbour", level: 1, topicId: "social_smalltalk",
+    who: { id: "ani", name: "Bu Ani", role: "your new neighbour", voice: "female" },
+    setting: "Your new neighbour says hello outside your gate.",
+    start: "n1",
+    nodes: {
+      n1: {
+        say: [["Selamat pagi!", "Good morning!"], ["Pagi!", "Morning!"]],
+        replies: [{ t: "Selamat pagi, Bu!", casual: "Pagi, Bu!", e: "Good morning!", next: "n2" }],
+        wrong: [
+          { t: "Selamat malam, Bu!", react: ["Malam? Ini masih pagi!", "Night? It's still morning!"] },
+          { t: "Terima kasih, Bu.", react: ["Hehe, sama-sama. Selamat pagi!", "Hehe, you're welcome. Good morning!"] }
+        ]
+      },
+      n2: {
+        say: [["Apa kabar?", "How are you?"], ["Gimana kabarnya?", "How are things?"]],
+        replies: [
+          { t: "Baik, terima kasih. Ibu apa kabar?", casual: "Baik, makasih. Ibu gimana?", e: "Good, thanks. How are you?", next: "n3", alt: ["Baik, terima kasih.", "Baik, makasih.", "Baik."] }
+        ],
+        wrong: [
+          { t: "Saya dari Australia.", react: ["Oh, dari Australia! Tapi apa kabar?", "Oh, from Australia! But how are you?"] },
+          { t: "Selamat tinggal.", react: ["Lho, sudah mau pergi? Apa kabar dulu?", "Huh, leaving already? How are you, first?"] }
+        ]
+      },
+      n3: {
+        say: [["Baik juga. Nama saya Ani. Namanya siapa?", "I'm good too. My name's Ani. What's your name?"]],
+        replies: [{ t: "Nama saya {name}.", casual: "Namaku {name}.", e: "My name is {name}.", next: "n4", match: "^(nama saya|namaku|nama aku)\\s+\\S+|^(saya|aku)\\s+\\S+$" }],
+        wrong: [
+          { t: "Saya tinggal di sini.", react: ["Oh iya, tetangga baru! Tapi namanya siapa?", "Oh right, the new neighbour! But what's your name?"] },
+          { t: "Baik, terima kasih.", react: ["Hehe. Maksud saya, namanya siapa?", "Hehe. I mean, what's your name?"] }
+        ]
+      },
+      n4: {
+        say: [["Senang kenalan! Asalnya dari mana?", "Nice to meet you! Where are you from?"]],
+        replies: [{ t: "Saya dari Australia.", casual: "Aku dari Australia.", e: "I'm from Australia.", next: "n5", match: "^((saya|aku)\\s+)?(dari|orang)\\s+\\S+" }],
+        wrong: [
+          { t: "Saya mau ke pantai.", react: ["Oh, ke pantai? Tapi asalnya dari mana?", "Oh, to the beach? But where are you from?"] },
+          { t: "Nama saya {name}.", react: ["Iya, {name}. Tapi asalnya dari mana?", "Yes, {name}. But where are you from?"] }
+        ]
+      },
+      n5: {
+        say: [["Oh, jauh, ya! Sudah lama di Bali?", "Oh, that's far! Have you been in Bali long?"]],
+        replies: [
+          { t: "Belum, baru satu minggu.", e: "No, only one week.", next: "n6", match: "^(belum|baru)" },
+          { t: "Sudah, dua tahun.", casual: "Udah, dua tahun.", e: "Yes, two years.", next: "n6", match: "^(sudah|udah)" }
+        ],
+        wrong: [
+          { t: "Ya, terima kasih.", react: ["Hehe. Maksud saya, sudah berapa lama di sini?", "Hehe. I mean, how long have you been here?"] },
+          { t: "Saya dari Australia.", react: ["Iya, saya tahu. Sudah lama di sini?", "Yes, I know. Have you been here long?"] }
+        ]
+      },
+      n6: {
+        say: [["Oh, begitu. Kalau perlu apa-apa, bilang saja, ya!", "I see. If you need anything, just tell me, okay!"]],
+        replies: [{ t: "Terima kasih banyak, Bu!", casual: "Makasih banyak, Bu!", e: "Thank you very much!", next: "end", alt: ["Terima kasih, Bu.", "Makasih, Bu."] }],
+        wrong: [{ t: "Selamat pagi!", react: ["Hehe, pagi juga! Kalau perlu apa-apa, bilang saja.", "Hehe, morning to you too! If you need anything, just say."] }]
+      },
+      end: { say: [["Sama-sama! Sampai nanti, ya!", "You're welcome! See you later!"]], end: true }
+    }
+  },
+  {
+    id: "sc-shop", title: "Buying water at the shop", level: 1, topicId: "shopping_bargaining",
+    who: { id: "budi", name: "Mas Budi", role: "the shopkeeper", voice: "male" },
+    setting: "You walk into a small shop on a hot day.",
+    start: "n1",
+    nodes: {
+      n1: {
+        say: [["Cari apa?", "What are you looking for?"], ["Mari, cari apa?", "Hi, what are you looking for?"]],
+        replies: [
+          { t: "Ada air mineral?", e: "Do you have bottled water?", next: "n2", alt: ["Ada air?"] },
+          { t: "Saya cari air mineral.", casual: "Aku cari air mineral.", e: "I'm looking for bottled water.", next: "n2" }
+        ],
+        wrong: [
+          { t: "Saya mau makan.", react: ["Oh, di sini cuma toko. Cari apa?", "Oh, this is just a shop. What are you after?"] },
+          { t: "Berapa?", react: ["Berapa apa? Cari apa dulu?", "How much for what? What are you after first?"] }
+        ]
+      },
+      n2: {
+        say: [["Ada. Yang besar atau yang kecil?", "Yes. A big one or a small one?"]],
+        replies: [
+          { t: "Yang besar, satu.", e: "One big one.", next: "n3", match: "(yang\\s+)?besar" },
+          { t: "Yang kecil, dua.", e: "Two small ones.", next: "n3", match: "(yang\\s+)?kecil" }
+        ],
+        wrong: [
+          { t: "Ya, terima kasih.", react: ["Hehe, besar atau kecil?", "Hehe, big or small?"] },
+          { t: "Air mineral.", react: ["Iya, air mineral. Yang besar atau kecil?", "Yes, bottled water. Big or small?"] }
+        ]
+      },
+      n3: {
+        say: [["Ini. Ada lagi?", "Here you go. Anything else?"], ["Ini, ya. Ada lagi?", "Here you are. Anything else?"]],
+        replies: [
+          { t: "Sudah, itu saja.", casual: "Udah, itu aja.", e: "No, that's all.", next: "n4", alt: ["Itu saja.", "Itu aja.", "Sudah.", "Udah."] },
+          { t: "Berapa semuanya?", e: "How much altogether?", next: "n4" }
+        ],
+        wrong: [{ t: "Ada.", react: ["Ada apa? Mau tambah apa?", "There's what? What do you want to add?"] }, { t: "Yang besar.", react: ["Iya, sudah. Ada lagi?", "Yes, got it. Anything else?"] }]
+      },
+      n4: {
+        say: [["Semuanya sepuluh ribu.", "That's ten thousand altogether."]],
+        replies: [
+          { t: "Ini uangnya.", e: "Here's the money.", next: "n5" },
+          { t: "Bisa pakai QRIS?", casual: "Bisa QRIS?", e: "Can I pay with QRIS?", next: "n5q" }
+        ],
+        wrong: [{ t: "Mahal sekali!", casual: "Mahal banget!", react: ["Hehe, itu harga biasa.", "Hehe, that's the normal price."] }, { t: "Sepuluh, ya.", react: ["Iya, sepuluh ribu. Mau bayar pakai apa?", "Yes, ten thousand. How do you want to pay?"] }]
+      },
+      n5q: {
+        say: [["Bisa. Scan di sini, ya.", "Sure. Scan here."]],
+        replies: [{ t: "Sudah, ya.", casual: "Udah, ya.", e: "Done.", next: "end", alt: ["Sudah.", "Udah."] }],
+        wrong: [{ t: "Berapa?", react: ["Sepuluh ribu. Scan di sini.", "Ten thousand. Scan here."] }]
+      },
+      n5: {
+        say: [["Lima puluh ribu, ya? Ini kembaliannya.", "Fifty thousand? Here's your change."]],
+        replies: [{ t: "Terima kasih, Mas.", casual: "Makasih, Mas.", e: "Thank you.", next: "end", alt: ["Terima kasih.", "Makasih."] }],
+        wrong: [{ t: "Selamat pagi.", react: ["Hehe, pagi! Ini kembaliannya.", "Hehe, morning! Here's your change."] }]
+      },
+      end: { say: [["Sama-sama. Hati-hati, ya!", "You're welcome. Take care!"]], end: true }
+    }
+  },
+  {
+    id: "sc-warung", title: "Lunch at the warung", level: 2, topicId: "warung_food",
+    who: { id: "sari", name: "Bu Sari", role: "the warung owner", voice: "female" },
+    setting: "You've sat down for lunch. Order something.",
+    start: "n1",
+    nodes: {
+      n1: {
+        say: [["Siang! Mau makan apa?", "Afternoon! What would you like to eat?"], ["Mau pesan apa?", "What would you like to order?"]],
+        replies: [
+          { t: "Nasi goreng satu, ya.", e: "One fried rice, please.", next: "n2", match: "(nasi|mi|mie)\\s+goreng" },
+          { t: "Saya mau mi goreng.", casual: "Aku mau mi goreng.", e: "I'd like fried noodles.", next: "n2" }
+        ],
+        wrong: [
+          { t: "Terima kasih, Bu.", react: ["Lho, belum makan! Mau makan apa?", "Hey, you haven't eaten yet! What would you like?"] },
+          { t: "Di mana toilet?", react: ["Di belakang. Terus, mau makan apa?", "Out the back. So, what would you like to eat?"] }
+        ]
+      },
+      n2: {
+        say: [["Pedas atau tidak?", "Spicy or not?"], ["Pakai cabai?", "With chilli?"]],
+        replies: [
+          { t: "Tidak pedas, ya.", casual: "Nggak pedas, ya.", e: "Not spicy, please.", next: "n3", alt: ["Tidak pedas.", "Nggak pedas.", "Tidak.", "Nggak."] },
+          { t: "Sedikit pedas saja.", casual: "Sedikit pedas aja.", e: "Just a little spicy.", next: "n3", alt: ["Sedikit pedas.", "Pedas sedikit."] }
+        ],
+        wrong: [
+          { t: "Nasi goreng dua.", react: ["Dua? Oke. Tapi pedas atau tidak?", "Two? Okay. But spicy or not?"] },
+          { t: "Terima kasih, Bu.", casual: "Makasih, Bu.", react: ["Sama-sama. Jadi, pedas atau tidak?", "You're welcome. So, spicy or not?"] }
+        ]
+      },
+      n3: {
+        say: [["Oke. Minumnya apa?", "Okay. And to drink?"]],
+        replies: [
+          { t: "Es teh manis, satu.", e: "One sweet iced tea.", next: "n5", match: "(es\\s+)?teh" },
+          { t: "Air putih saja.", casual: "Air putih aja.", e: "Just plain water.", next: "n5", match: "air\\s+putih" },
+          { t: "Saya mau air.", casual: "Aku mau air.", e: "I'd like water.", next: "n4", match: "^((saya|aku)\\s+mau\\s+)?air\\.?$" }
+        ],
+        wrong: [
+          { t: "Nasi goreng, ya.", react: ["Nasi gorengnya sudah. Minumnya apa?", "The fried rice is ordered. What to drink?"] },
+          { t: "Tidak pedas.", casual: "Nggak pedas.", react: ["Iya, tidak pedas. Terus minumnya apa?", "Yes, not spicy. And to drink?"] }
+        ]
+      },
+      n4: {
+        say: [["Air putih biasa atau air botol?", "Ordinary water or bottled?"]],
+        tip: "She didn't expect that! She's asking: ordinary water (plain, often free) or bottled?",
+        replies: [
+          { t: "Air putih biasa saja.", casual: "Air putih biasa aja.", e: "Just ordinary water.", next: "n5", match: "biasa" },
+          { t: "Air botol, ya.", e: "Bottled, please.", next: "n5", match: "botol" }
+        ],
+        wrong: [{ t: "Ya.", react: ["Ya yang mana? Biasa atau botol?", "Yes to which one? Ordinary or bottled?"] }, { t: "Es teh.", react: ["Oh, mau es teh? Atau air? Biasa atau botol?", "Oh, iced tea? Or water? Ordinary or bottled?"] }]
+      },
+      n5: {
+        say: [["Tunggu sebentar, ya.", "Just a moment."]],
+        replies: [{ t: "Oke, terima kasih.", casual: "Oke, makasih.", e: "Okay, thanks.", next: "n6", alt: ["Oke.", "Terima kasih.", "Makasih.", "Baik."] }],
+        wrong: [{ t: "Berapa?", react: ["Nanti saja bayarnya, ya.", "Pay afterwards, okay."] }]
+      },
+      n6: {
+        say: [["Ini, silakan. Selamat makan!", "Here you go. Enjoy your meal!"]],
+        replies: [{ t: "Terima kasih, Bu!", casual: "Makasih, Bu!", e: "Thank you!", next: "end", alt: ["Terima kasih.", "Makasih."] }],
+        wrong: [{ t: "Selamat tinggal.", react: ["Lho, makan dulu! Selamat makan, ya.", "Hey, eat first! Enjoy your meal."] }]
+      },
+      end: { say: [["Sama-sama!", "You're welcome!"]], end: true }
+    }
+  },
+  {
+    id: "sc-driver", title: "Your driver calls", level: 2, topicId: "ride_apps",
+    who: { id: "andi", name: "Mas Andi", role: "your Gojek driver", voice: "male" },
+    setting: "You booked a motorbike ride to the beach. The driver is calling.",
+    start: "n1",
+    nodes: {
+      n1: {
+        say: [["Halo, saya driver-nya. Posisi di mana?", "Hi, I'm your driver. Where are you?"], ["Halo, posisinya di mana, ya?", "Hello, where are you exactly?"]],
+        replies: [
+          { t: "Saya di depan Indomaret.", casual: "Aku di depan Indomaret.", e: "I'm in front of Indomaret.", next: "n2", match: "^((saya|aku)\\s+)?(di|dekat)\\s+\\S+" },
+          { t: "Saya di depan hotel.", casual: "Aku di depan hotel.", e: "I'm in front of the hotel.", next: "n2" }
+        ],
+        wrong: [
+          { t: "Saya mau ke pantai.", react: ["Iya, tujuannya pantai. Tapi sekarang posisinya di mana?", "Yes, you're going to the beach. But where are you now?"] },
+          { t: "Baik, terima kasih.", react: ["Hehe. Maksud saya, sekarang di mana?", "Hehe. I mean, where are you right now?"] }
+        ]
+      },
+      n2: {
+        say: [["Oke. Saya sampai lima menit lagi.", "Okay. I'll be there in five minutes."]],
+        replies: [{ t: "Oke, saya tunggu.", casual: "Oke, aku tunggu.", e: "Okay, I'll wait.", next: "n3", alt: ["Oke.", "Baik.", "Saya tunggu.", "Aku tunggu."] }],
+        wrong: [{ t: "Lima ribu?", react: ["Bukan, lima menit. Tunggu, ya.", "No, five minutes. Wait, okay."] }, { t: "Di mana?", react: ["Saya masih di jalan. Lima menit lagi, ya.", "I'm still on the road. Five more minutes."] }]
+      },
+      n3: {
+        say: [["Saya sudah di depan. Bajunya warna apa?", "I'm out the front now. What colour are you wearing?"]],
+        replies: [
+          { t: "Baju saya warna biru.", casual: "Bajuku warna biru.", e: "My shirt is blue.", next: "n4", match: "(baju|pakai|warna)\\s*\\S*" },
+          { t: "Saya pakai baju putih.", casual: "Aku pakai baju putih.", e: "I'm wearing a white shirt.", next: "n4" }
+        ],
+        wrong: [{ t: "Saya di Indomaret.", react: ["Iya, saya juga di sini. Bajunya warna apa?", "Yes, I'm here too. What colour is your shirt?"] }, { t: "Lima menit.", react: ["Saya sudah sampai! Bajunya warna apa?", "I'm already here! What colour are you wearing?"] }]
+      },
+      n4: {
+        say: [["Oh, kelihatan! Ini helmnya. Ke pantai, ya?", "Oh, I can see you! Here's your helmet. To the beach, right?"]],
+        replies: [{ t: "Ya, betul.", casual: "Iya, bener.", e: "Yes, that's right.", next: "n5", alt: ["Ya.", "Iya.", "Betul."] }],
+        wrong: [{ t: "Tidak, terima kasih.", casual: "Nggak, makasih.", react: ["Lho? Tidak jadi?", "Huh? Not going after all?"] }, { t: "Warna biru.", react: ["Iya, sudah kelihatan. Ke pantai, kan?", "Yes, I can see you. To the beach, right?"] }]
+      },
+      n5: {
+        say: [["Siap. Pegangan, ya!", "Ready. Hold on!"]],
+        replies: [{ t: "Oke. Pelan-pelan, ya.", e: "Okay. Slowly, please.", next: "end", alt: ["Oke.", "Pelan-pelan, ya.", "Pelan-pelan."] }],
+        wrong: [{ t: "Berapa?", react: ["Sudah bayar di aplikasi. Ayo, pegangan!", "You've paid in the app. Come on, hold on!"] }]
+      },
+      end: { say: [["Siap!", "You got it!"]], end: true }
+    }
+  }
+];
+
 export const baliBahasaDataset = {
   meta: {
     name: "Bali Bahasa Conversation Dataset",
@@ -3199,6 +3428,7 @@ export const baliBahasaDataset = {
   },
   topics,
   missions,
+  scenes,
   wordBuilding,
   commonWordOrder,
   dialogues,
