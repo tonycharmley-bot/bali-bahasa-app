@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.6.0";
-const APP_VERSION_LABEL = "Kawani 4.6";
+const APP_VERSION = "4.6.1";
+const APP_VERSION_LABEL = "Kawani 4.6.1";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -2671,7 +2671,7 @@ function BaliBahasaApp() {
   // lang: "id" (default) or "en" — English is read with an English voice and accent.
   const stopClips = () => {
     const el = clipRef.current;
-    if (el) { el.onended = null; el.onerror = null; try { el.pause(); } catch { /* ignore */ } }
+    if (el) { el.onended = null; el.onerror = null; el.onloadedmetadata = null; try { el.pause(); } catch { /* ignore */ } }
     clearTimeout(clipTimerRef.current);
   };
   // Play recorded clips in order; if the phone refuses (or a file is missing), read it with the phone's voice instead.
@@ -2691,6 +2691,8 @@ function BaliBahasaApp() {
       try { el.preservesPitch = true; el.webkitPreservesPitch = true; } catch { /* ignore */ }
       el.onended = () => { clipTimerRef.current = setTimeout(next, urls.length > 1 ? 350 : 0); };
       el.onerror = fail;
+      // A clip this short has no speech in it (the voice service sometimes returns silence for one tiny word).
+      el.onloadedmetadata = () => { if (Number.isFinite(el.duration) && el.duration > 0 && el.duration < 0.4) fail(); };
       const p = el.play();
       if (p && p.catch) p.catch((e) => { if (e?.name !== "AbortError") fail(); });
     };
