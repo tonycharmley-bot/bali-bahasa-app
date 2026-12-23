@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.6.1";
-const APP_VERSION_LABEL = "Kawani 4.6.1";
+const APP_VERSION = "4.7.0";
+const APP_VERSION_LABEL = "Kawani 4.7";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -678,7 +678,8 @@ function makeAffixDrills(patterns) {
         explanation: `${root} (${rootEng}) + ${p.affix} = ${word} — ${eng}\n${p.tip}`
       };
       return [
-        { ...common, id: `affix-mean-${p.id}-${root}`, type: "choice", instruction: `What does it mean? (${root} = ${rootEng})`, prompt: word, answers: [eng], optionSource: "affix-eng" },
+        // The root and its meaning are the hint, not part of the question.
+        { ...common, id: `affix-mean-${p.id}-${root}`, type: "choice", instruction: "What does it mean?", prompt: word, answers: [eng], optionSource: "affix-eng", rootHint: `It's built from “${root}” (${rootEng}).` },
         { ...common, id: `affix-build-${p.id}-${root}`, type: "typing", instruction: "Build the word", prompt: `${root} + ${p.affix} → "${eng}"`, answers: [word] }
       ];
     })
@@ -2406,7 +2407,18 @@ function BaliBahasaApp() {
     // Re-pick only when the day, profile, level or skip list changes — not after every answer.
   }, [today, activeProfile, user.currentLevel, user.wotdSkip, user.priorities]);
 
-  const mission = MISSIONS.length ? MISSIONS[hashString(`${today}|mission|${activeProfile}`) % MISSIONS.length] : null;
+  // Today's mission (or yesterday's again, if you didn't get the chance), and yesterday's for Toki's follow-up.
+  const missionOn = (day) => {
+    if (!MISSIONS.length) return null;
+    const retry = user.missionRetry?.date === day ? MISSIONS.find((m) => m.id === user.missionRetry.id) : null;
+    return retry || MISSIONS[hashString(`${day}|mission|${activeProfile}`) % MISSIONS.length];
+  };
+  const mission = missionOn(today);
+  const yesterdayKey = addDays(-1, today);
+  const missionYesterday = missionOn(yesterdayKey);
+  const [missionFollow, setMissionFollow] = useState(null); // { step: "word", how } while answering Toki
+  const [heardDraft, setHeardDraft] = useState({ idn: "", eng: "" });
+  const [heardNote, setHeardNote] = useState("");
   const doubleXpActive = (user.doubleXpUntil || 0) > nowMs;
   // Support mode: free hints while recent accuracy is low.
   const recent = (user.recentResults || []).slice(-SUPPORT_WINDOW);
@@ -3330,6 +3342,7 @@ function BaliBahasaApp() {
       speak(plan.audio || answer, SLOW_RATE);
       note = "Psst… listen to it slowly, then copy the rhythm, one word at a time.";
     }
+    if (current.rootHint) note = `Psst… ${current.rootHint}${note.replace(/^Psst…/, "")}`;
     setHintNote(note);
     updateUser(patch);
     setHintShown(true);
@@ -4075,6 +4088,61 @@ function BaliBahasaApp() {
     updateUser({ ...daily.patch, missionDoneDate: today, score: user.score + MISSION_XP, coins: user.coins + MISSION_COINS + daily.bonusCoins, celebrations, celebrateReturn: "learn", activeTab: "celebrate" });
     playSound("level-up");
     buzz([40, 30, 40, 30, 80]);
+  };
+
+  // Toki asks how yesterday's mission went (only if you used the app yesterday).
+  const missionAsk = Boolean(missionYesterday && user.missionFollowDate !== yesterdayKey && (user.missionDoneDate === yesterdayKey || (user.history?.[yesterdayKey] || 0) > 0));
+  const answerMissionFollow = (how) => {
+    if (how === "skipped") {
+      // Not done yet: it comes back as today's mission.
+      updateUser({ missionFollowDate: yesterdayKey, missionRetry: { id: missionYesterday.id, date: today } });
+      setMissionFollow(null);
+      setHeardNote(`No problem — “${missionYesterday.title}” is today's mission instead.`);
+      return;
+    }
+    const patch = { missionFeedback: [...(user.missionFeedback || []), { id: missionYesterday.id, date: yesterdayKey, how }].slice(-30) };
+    // Done but not ticked off yesterday: count it now.
+    if (user.missionDoneDate !== yesterdayKey) {
+      const daily = dailyPatch(user, today, { xp: MISSION_XP });
+      Object.assign(patch, daily.patch, { score: user.score + MISSION_XP, coins: user.coins + MISSION_COINS + daily.bonusCoins });
+    }
+    // "Sort of": the mission phrase goes into tomorrow's reviews.
+    if (how === "sortof") {
+      const p = allPhrases.find((x) => [x.idn, x.casual, x.polite].some((f) => f && normalize(f) === normalize(missionYesterday.idn)));
+      const id = p ? `phrase-${p.id}` : null;
+      if (id && drillById.has(id)) patch.reviewSchedule = { ...(user.reviewSchedule || {}), [id]: { interval: 1, nextReview: addDays(1), lastResult: "mission" } };
+      // Not a course phrase: keep it in My Words so it still comes up in reviews.
+      else if (!user.phrasebook.some((x) => normalize(x.idn) === normalize(missionYesterday.idn))) patch.phrasebook = [{ id: Date.now(), idn: missionYesterday.idn, eng: missionYesterday.eng, note: `Mission: ${missionYesterday.title}` }, ...user.phrasebook];
+    }
+    updateUser(patch);
+    setMissionFollow({ step: "word", how });
+    setHeardNote("");
+  };
+  // Save a word you heard: a course word goes into reviews; anything else goes into My Words.
+  const saveHeardWord = () => {
+    const idn = heardDraft.idn.trim();
+    const eng = heardDraft.eng.trim();
+    if (!idn) return;
+    const w = allWords.find((x) => normalize(x.idn) === normalize(idn));
+    if (w) {
+      const key = itemKey(w);
+      const ids = [`word-id-en-${key}`, `word-choice-${key}`].filter((id) => drillById.has(id));
+      const schedule = { ...(user.reviewSchedule || {}) };
+      ids.forEach((id) => { schedule[id] = { interval: 1, nextReview: addDays(1), lastResult: "heard" }; });
+      updateUser({ reviewSchedule: schedule });
+      setHeardNote(`“${w.idn}” means ${w.eng}. It's in tomorrow's reviews.`);
+    } else if (user.phrasebook.some((x) => normalize(x.idn) === normalize(idn))) {
+      setHeardNote(`“${idn}” is already in My Words.`);
+    } else {
+      updateUser({ phrasebook: [{ id: Date.now(), idn, eng, note: `Heard on a mission (${missionYesterday?.title || "real life"})` }, ...user.phrasebook] });
+      setHeardNote(eng ? `Saved “${idn}” (${eng}) to My Words — it'll come up in your reviews.` : `Saved “${idn}” to My Words. Add what it means in the Words tab to start practising it.`);
+    }
+    setHeardDraft({ idn: "", eng: "" });
+  };
+  const finishMissionFollow = () => {
+    updateUser({ missionFollowDate: yesterdayKey });
+    setMissionFollow(null);
+    setHeardNote("");
   };
 
   const skipWotd = () => {
@@ -4839,6 +4907,41 @@ function BaliBahasaApp() {
 
         {renderFeedback()}
 
+        {missionAsk || missionFollow || heardNote ? (
+          <div data-mission-follow style={{ ...styles.card, display: "flex", gap: 10, alignItems: "flex-start" }}>
+            <Toki mood={missionFollow?.how === "great" ? "celebrate" : "wave"} size={56} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              {!missionFollow && missionAsk ? (
+                <>
+                  <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800, letterSpacing: ".04em" }}>YESTERDAY'S MISSION</div>
+                  <h3 style={{ margin: "2px 0 4px" }}>{missionYesterday.title}</h3>
+                  <p style={{ ...styles.muted, fontSize: 14, margin: "0 0 10px" }}>How did it go?</p>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <button style={styles.button} onClick={() => answerMissionFollow("great")}>It went well</button>
+                    <button style={styles.button} onClick={() => answerMissionFollow("sortof")}>Sort of</button>
+                    <button style={styles.button} onClick={() => answerMissionFollow("skipped")}>I didn't get the chance</button>
+                  </div>
+                </>
+              ) : null}
+              {missionFollow?.step === "word" ? (
+                <>
+                  <h3 style={{ margin: "0 0 4px" }}>{missionFollow.how === "great" ? "Mantap! Well done." : "That's how you learn — it counts!"}</h3>
+                  {missionFollow.how === "sortof" ? <p style={{ ...styles.muted, fontSize: 13, margin: "0 0 6px" }}>I've put “{missionYesterday.idn}” in tomorrow's reviews. {missionYesterday.tip || ""}</p> : null}
+                  <p style={{ ...styles.muted, fontSize: 14, margin: "0 0 8px" }}>Did you hear a word you didn't know? Save it and I'll help you learn it.</p>
+                  <input aria-label="Word you heard" style={styles.input} value={heardDraft.idn} placeholder="The word you heard" autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setHeardDraft({ ...heardDraft, idn: e.target.value })} />
+                  <input aria-label="What it means (if you know)" style={{ ...styles.input, marginTop: 6 }} value={heardDraft.eng} placeholder="What it means (if you know)" onChange={(e) => setHeardDraft({ ...heardDraft, eng: e.target.value })} />
+                  <div style={{ ...styles.grid2, marginTop: 8 }}>
+                    <button style={styles.primary} disabled={!heardDraft.idn.trim()} onClick={saveHeardWord}>Save word</button>
+                    <button style={styles.button} onClick={finishMissionFollow}>{heardNote ? "Done" : "No new words"}</button>
+                  </div>
+                </>
+              ) : null}
+              {heardNote ? <p data-heard-note style={{ fontSize: 14, margin: "8px 0 0" }}>{heardNote}</p> : null}
+              {!missionFollow && !missionAsk && heardNote ? <button style={{ ...styles.button, marginTop: 8 }} onClick={() => setHeardNote("")}>OK</button> : null}
+            </div>
+          </div>
+        ) : null}
+
         {(() => {
           // Talk with a local: the next conversation for this level that hasn't been done yet.
           const lvl = user.currentLevel || 1;
@@ -5431,6 +5534,20 @@ function BaliBahasaApp() {
           </div>
           <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>Flashcards use the words in your current filter, unknown words first.</div>
         </div>
+
+        {(user.phrasebook || []).some((x) => !x.eng) ? (
+          <div data-heard-words style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>Words you heard</h3>
+            <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>Add what each one means and it joins your reviews. Not sure? Ask a local: “Artinya apa?”</p>
+            {(user.phrasebook || []).filter((x) => !x.eng).map((x) => (
+              <div key={x.id} style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+                <strong style={{ minWidth: 80 }}>{x.idn}</strong>
+                <input aria-label={`What ${x.idn} means`} placeholder="Meaning" style={{ ...styles.input, flex: 1, minHeight: 44 }} onKeyDown={(e) => { const v = e.currentTarget.value.trim(); if (e.key === "Enter" && v) updateUser({ phrasebook: user.phrasebook.map((p) => (p.id === x.id ? { ...p, eng: v } : p)) }); }} onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v) updateUser({ phrasebook: user.phrasebook.map((p) => (p.id === x.id ? { ...p, eng: v } : p)) }); }} />
+                <button aria-label={`Remove ${x.idn}`} style={{ ...styles.button, minHeight: 44, minWidth: 44, padding: 0 }} onClick={() => deleteCustom(x.id)}>✕</button>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         <div style={styles.grid2}>
           <button style={{ ...styles.choice, opacity: dueItems.length ? 1 : 0.55 }} onClick={() => startFlow("review")}>
