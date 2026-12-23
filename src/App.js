@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.5.0";
-const APP_VERSION_LABEL = "Kawani 4.5";
+const APP_VERSION = "4.6.0";
+const APP_VERSION_LABEL = "Kawani 4.6";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -1235,7 +1235,7 @@ function blankUser() {
   };
 }
 
-const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary", "celebrate", "roleplay", "placement-result"]);
+const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary", "celebrate", "roleplay", "scene", "placement-result"]);
 
 const LEGACY_GOALS = { 30: 100, 50: 100, 100: 200, 150: 300 };
 
@@ -1785,6 +1785,81 @@ function KawaniLogo({ size = 30 }) {
 }
 
 // Toki, the tokek gecko. mood: happy, wave, thinking, celebrate, oops, sleepy.
+/* ------------------------------------------------------------------ */
+/* Conversation scenes — talk with a local (data in dataset.js)        */
+/* ------------------------------------------------------------------ */
+export const SCENES = baliBahasaDataset?.scenes || [];
+const SCENE_XP_PER_REPLY = 8;
+const SCENE_FINISH_XP = 10;
+const SCENE_GENERIC_REACTS = [["Maaf, apa?", "Sorry, what?"], ["Hah? Gimana?", "Huh? What do you mean?"], ["Maaf, kurang jelas.", "Sorry, I didn't quite get that."]];
+const fillName = (text, name) => String(text || "").replace(/\{name\}/g, name || "Sam");
+// The version of a reply that fits the learner's style (formal / informal / both).
+export function sceneBest(r, style = "mix", name) {
+  const t = style === "casual" ? r.casual || r.t : style === "polite" ? r.polite || r.t : r.t;
+  return fillName(t, name);
+}
+const sceneForms = (r, name) => [r.t, r.casual, r.polite, ...(r.alt || [])].filter(Boolean).map((f) => fillName(f, name));
+// What did the learner's reply mean here? { reply } moves the scene on, { wrong } gets a reaction, null = not understood.
+export function matchSceneReply(node, input, name) {
+  const a = normalize(input);
+  if (!a || !node) return null;
+  for (const r of node.replies || []) if (checkAnswer(input, sceneForms(r, name)).ok) return { reply: r };
+  for (const w of node.wrong || []) if (checkAnswer(input, [fillName(w.t, name), fillName(w.casual, name)].filter(Boolean)).ok) return { wrong: w };
+  for (const r of node.replies || []) {
+    if (!r.match) continue;
+    try { if (new RegExp(r.match, "i").test(a)) return { reply: r }; } catch { /* bad pattern */ }
+  }
+  return null;
+}
+const seeded = (seed, n) => (n ? Math.abs(Math.floor(Math.sin(seed * 9301 + 49297) * 233280)) % n : 0);
+// Choices for the tap mode: one reply that works plus up to two plausible wrong ones.
+export function sceneOptions(node, style, name, seed = 1) {
+  const replies = node?.replies || [];
+  if (!replies.length) return [];
+  const right = replies[seeded(seed, replies.length)];
+  const wrong = (node.wrong || []).slice(0, 2).map((w) => ({ text: sceneBest(w, style, name), wrong: w }));
+  const list = [{ text: sceneBest(right, style, name), reply: right }, ...wrong];
+  const start = seeded(seed + 7, list.length);
+  return [...list.slice(start), ...list.slice(0, start)];
+}
+export function sceneStarsFor(misses, hints) {
+  const n = misses + hints;
+  return n === 0 ? 3 : n <= 2 ? 2 : 1;
+}
+export function sceneSay(node, seed = 1) {
+  const list = node?.say || [];
+  return list[seeded(seed, list.length)] || ["", ""];
+}
+
+// Each local is drawn in the same simple style as Toki.
+const SCENE_LOOKS = {
+  ani: { bg: "#D7E8F2", shirt: "#3E7CB1", skin: "#C99368", hair: "long", glasses: true },
+  sari: { bg: "#F6DFA4", shirt: "#C8553D", skin: "#C99368", hair: "bun" },
+  budi: { bg: "#E3E0D5", shirt: "#5B6B61", skin: "#B9825A", hair: "short-m" },
+  andi: { bg: "#DDEFD9", shirt: "#2F6E4E", skin: "#B47A52", hair: "helmet" }
+};
+function SceneAvatar({ who, size = 40 }) {
+  const k = SCENE_LOOKS[who?.id] || SCENE_LOOKS.sari;
+  const dark = "#2B211C";
+  return (
+    <svg width={size} height={size} viewBox="0 0 80 80" role="img" aria-label={`${who?.name || "Local"}, ${who?.role || ""}`} style={{ flexShrink: 0 }}>
+      <circle cx="40" cy="40" r="40" fill={k.bg} />
+      {k.hair === "long" ? <path d="M21 40 Q18 13 40 13 Q62 13 59 40 L61 60 Q51 64 40 61 Q29 64 19 60Z" fill={dark} /> : null}
+      <path d="M14 80 Q16 58 40 56 Q64 58 66 80Z" fill={k.shirt} />
+      <rect x="34" y="46" width="12" height="12" rx="5" fill={k.skin} />
+      <ellipse cx="40" cy="36" rx="15" ry="17" fill={k.skin} />
+      {k.hair === "bun" ? <><path d="M24 34 Q24 16 40 16 Q56 16 56 34 Q52 24 40 24 Q28 24 24 34Z" fill={dark} /><circle cx="40" cy="14" r="7" fill={dark} /></> : null}
+      {k.hair === "long" ? <path d="M25 32 Q27 18 40 18 Q53 18 55 32 Q50 23 40 24 Q30 23 25 32Z" fill={dark} /> : null}
+      {k.hair === "short-m" ? <path d="M25 30 Q26 17 40 17 Q54 17 55 30 Q50 24 40 24 Q30 24 25 30Z" fill={dark} /> : null}
+      {k.hair === "helmet" ? <><path d="M21 34 Q21 12 40 12 Q59 12 59 34 L59 30 Q40 22 21 30Z" fill="#1F6B47" /><rect x="21" y="29" width="38" height="6" rx="3" fill="#16231C" opacity="0.85" /></> : null}
+      {k.glasses ? <><circle cx="34" cy="36" r="5" fill="none" stroke={dark} strokeWidth="1.6" /><circle cx="46" cy="36" r="5" fill="none" stroke={dark} strokeWidth="1.6" /><path d="M39 36 L41 36" stroke={dark} strokeWidth="1.6" /></> : null}
+      <circle cx="34" cy="36" r="2" fill={dark} />
+      <circle cx="46" cy="36" r="2" fill={dark} />
+      <path d="M34 44 Q40 49 46 44" fill="none" stroke={dark} strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function Toki({ mood = "happy", size = 96, label }) {
   const T = BRAND.toki;
   const D = BRAND.ink;
@@ -2081,6 +2156,7 @@ function BaliBahasaApp() {
   const [hintHidden, setHintHidden] = useState([]); // wrong options a hint took away
   const [hintNote, setHintNote] = useState(""); // what Toki says with the hint
   const [rp, setRp] = useState(null); // role-play session (local, not saved)
+  const [scene, setScene] = useState(null); // conversation scene in progress (local, not saved)
   const [backupMessage, setBackupMessage] = useState("");
   const [welcomeName, setWelcomeName] = useState("");
   const [practiceOpen, setPracticeOpen] = useState(false);
@@ -2620,19 +2696,20 @@ function BaliBahasaApp() {
     };
     next();
   };
-  const speak = (text, rate = NORMAL_RATE, lang = "id") => {
+  // gender: a scene character's own voice; otherwise the learner's chosen voice.
+  const speak = (text, rate = NORMAL_RATE, lang = "id", gender) => {
     if (!text) return;
     if (lang === "id" && !user.phoneVoice) {
-      const urls = audioClips(text, user.voiceGender);
+      const urls = audioClips(text, gender || user.voiceGender);
       if (urls) {
         setAudioPlayed(true);
-        playClips(urls, rate <= SLOW_RATE ? 0.7 : 1, () => speakWithPhone(text, rate, lang));
+        playClips(urls, rate <= SLOW_RATE ? 0.7 : 1, () => speakWithPhone(text, rate, lang, gender));
         return;
       }
     }
-    speakWithPhone(text, rate, lang);
+    speakWithPhone(text, rate, lang, gender);
   };
-  const speakWithPhone = (text, rate = NORMAL_RATE, lang = "id") => {
+  const speakWithPhone = (text, rate = NORMAL_RATE, lang = "id", gender) => {
     if (!("speechSynthesis" in window) || !text) return;
     stopClips();
     if (lang === "id") setAudioPlayed(true);
@@ -2647,6 +2724,7 @@ function BaliBahasaApp() {
         /* fall back to the lang setting */
       }
       u.rate = r;
+      if (gender) u.pitch = gender === "male" ? 0.8 : 1.15;
       return u;
     };
     // Slow mode: many phones barely change speed (some voices ignore it), so read phrases
@@ -3428,6 +3506,104 @@ function BaliBahasaApp() {
     }
     setRp(next);
   };
+  /* ---------- conversation scenes ---------- */
+  const sceneMode = () => {
+    const lvl = user.currentLevel || 1;
+    return lvl <= 3 ? "choose" : lvl <= 6 ? "tiles" : "type";
+  };
+  const sceneTiles = (node, seed) => {
+    const best = node?.replies?.[0] ? sceneBest(node.replies[0], speakingStyle, activeProfile) : "";
+    const spare = (node?.wrong || []).flatMap((w) => sceneBest(w, speakingStyle, activeProfile).split(/\s+/)).slice(0, 2);
+    const words = [...best.split(/\s+/), ...spare].filter(Boolean);
+    return words.map((w, i) => ({ w, k: i })).sort((a, b) => seeded(seed + a.k, 97) - seeded(seed + b.k, 97));
+  };
+  const sceneLine = (sc, nodeId, seed) => {
+    const node = sc.nodes[nodeId];
+    const [idn, eng] = sceneSay(node, seed);
+    return { who: "them", idn: fillName(idn, activeProfile), eng: fillName(eng, activeProfile), end: Boolean(node.end) };
+  };
+  const startScene = (sc) => {
+    clearTimer();
+    const seed = Date.now() % 100000;
+    const first = sceneLine(sc, sc.start, seed);
+    setScene({ id: sc.id, nodeId: sc.start, seed, log: [first], misses: 0, hints: 0, nodeMisses: 0, mode: sceneMode(), built: [], typed: "", shown: (user.currentLevel || 1) <= 1, english: false, done: false });
+    updateUser({ activeTab: "scene", feedback: null });
+    speak(first.idn, NORMAL_RATE, "id", sc.who.voice);
+  };
+  const finishScene = (sc, st) => {
+    const good = st.log.filter((m) => m.who === "me" && m.ok);
+    const stars = sceneStarsFor(st.misses, st.hints);
+    const xp = (good.length * SCENE_XP_PER_REPLY + SCENE_FINISH_XP) * (doubleXpActive ? 2 : 1);
+    const daily = dailyPatch(user, today, { xp, answered: good.length + st.misses, correct: good.length });
+    const celebrations = daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : [];
+    // Replies that are also course phrases go into spaced review.
+    const byText = new Map();
+    allPhrases.forEach((p) => [p.idn, p.casual, p.polite].filter(Boolean).forEach((f) => byText.set(normalize(f), p)));
+    const schedule = { ...(user.reviewSchedule || {}) };
+    const review = [];
+    good.forEach((m) => {
+      const p = byText.get(normalize(m.idn));
+      review.push({ idn: m.idn, eng: m.eng });
+      const id = p ? `phrase-${p.id}` : null;
+      if (id && drillById.has(id) && !schedule[id]) schedule[id] = { interval: 1, nextReview: addDays(1), lastResult: "scene" };
+    });
+    updateUser({
+      ...daily.patch,
+      score: user.score + xp,
+      coins: user.coins + stars + daily.bonusCoins,
+      reviewSchedule: schedule,
+      sceneStars: { ...(user.sceneStars || {}), [sc.id]: Math.max(stars, user.sceneStars?.[sc.id] || 0) },
+      scenesPlayed: (user.scenesPlayed || 0) + 1,
+      celebrations: [...(user.celebrations || []), ...celebrations],
+      celebrateReturn: "learn"
+    });
+    playSound("level-up");
+    return { ...st, done: true, stars, xp, review: review.slice(-4) };
+  };
+  const answerScene = (text) => {
+    const sc = SCENES.find((x) => x.id === scene?.id);
+    if (!sc || scene.done) return;
+    const node = sc.nodes[scene.nodeId];
+    const m = matchSceneReply(node, text, activeProfile);
+    const reveal = (log) => log.map((l) => ({ ...l, open: true }));
+    if (m?.reply) {
+      buzz(25);
+      const mine = { who: "me", idn: normalize(text) === normalize(sceneBest(m.reply, speakingStyle, activeProfile)) ? sceneBest(m.reply, speakingStyle, activeProfile) : String(text).trim(), eng: fillName(m.reply.e, activeProfile), ok: true };
+      mine.idn = mine.idn.charAt(0).toUpperCase() + mine.idn.slice(1);
+      const nextId = m.reply.next;
+      const line = sceneLine(sc, nextId, scene.seed + scene.log.length);
+      const tipNote = sc.nodes[nextId]?.tip ? [{ who: "toki", text: sc.nodes[nextId].tip }] : [];
+      const next = { ...scene, nodeId: nextId, log: [...reveal(scene.log), mine, line, ...tipNote], nodeMisses: 0, mode: sceneMode(), built: [], typed: "", shown: (user.currentLevel || 1) <= 1, english: false, heard: "" };
+      speak(line.idn, NORMAL_RATE, "id", sc.who.voice);
+      setScene(line.end ? finishScene(sc, next) : next);
+      return;
+    }
+    buzz([30, 40, 30]);
+    const react = m?.wrong?.react || SCENE_GENERIC_REACTS[seeded(scene.seed + scene.misses, SCENE_GENERIC_REACTS.length)];
+    const said = { who: "me", idn: String(text).trim(), eng: "", ok: false };
+    const them = { who: "them", idn: fillName(react[0], activeProfile), eng: fillName(react[1], activeProfile), open: true };
+    const asked = [...scene.log].reverse().find((l) => l.who === "them" && !l.react);
+    const tip = { who: "toki", text: node.tip || `Not quite what ${sc.who.name} meant. ${asked ? `She asked: “${asked.eng}”` : ""}`.replace("She asked", sc.who.voice === "male" ? "He asked" : "She asked") };
+    const nodeMisses = scene.nodeMisses + 1;
+    speak(them.idn, NORMAL_RATE, "id", sc.who.voice);
+    setScene({ ...scene, log: [...reveal(scene.log), said, { ...them, react: true }, tip], misses: scene.misses + 1, nodeMisses, mode: nodeMisses >= 2 ? "choose" : scene.mode, built: [], typed: "", heard: "" });
+  };
+  const sceneHint = () => {
+    const sc = SCENES.find((x) => x.id === scene?.id);
+    if (!sc) return;
+    const node = sc.nodes[scene.nodeId];
+    const best = node.replies?.[0] ? sceneBest(node.replies[0], speakingStyle, activeProfile) : "";
+    const start = best.split(/\s+/).slice(0, 2).join(" ");
+    const asked = [...scene.log].reverse().find((l) => l.who === "them");
+    setScene({ ...scene, hints: scene.hints + 1, shown: true, english: true, log: [...scene.log, { who: "toki", text: `${asked ? `“${asked.eng}” — ` : ""}try starting with “${start}…”` }] });
+  };
+  const exitScene = () => {
+    const pending = (user.celebrations || []).length;
+    stopClips();
+    setScene(null);
+    updateUser(pending ? { activeTab: "celebrate", celebrateReturn: "learn" } : { activeTab: "learn" });
+  };
+
   const exitRoleplay = () => {
     const pending = (user.celebrations || []).length;
     setRp(null);
@@ -4661,6 +4837,24 @@ function BaliBahasaApp() {
 
         {renderFeedback()}
 
+        {(() => {
+          // Talk with a local: the next conversation for this level that hasn't been done yet.
+          const lvl = user.currentLevel || 1;
+          const next = SCENES.find((x) => x.level <= lvl && !user.sceneStars?.[x.id]);
+          if (!next) return null;
+          return (
+            <div data-scene-card style={{ ...styles.card, display: "flex", gap: 12, alignItems: "center" }}>
+              <SceneAvatar who={next.who} size={56} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800, letterSpacing: ".04em" }}>TALK WITH A LOCAL</div>
+                <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 19, lineHeight: 1.15 }}>{next.title}</div>
+                <div style={{ ...styles.muted, fontSize: 13 }}>{next.who.name}, {next.who.role} · about 2 min</div>
+              </div>
+              <button style={{ ...styles.primary, minHeight: 44, padding: "0 16px" }} onClick={() => startScene(next)}>Start</button>
+            </div>
+          );
+        })()}
+
         {wotd || mission ? (
           <div style={styles.card}>
             <div style={{ ...styles.muted, fontSize: 13, fontWeight: 800, marginBottom: 8 }}>TODAY'S BONUSES</div>
@@ -4842,6 +5036,144 @@ function BaliBahasaApp() {
     );
   };
 
+  const renderScene = () => {
+    const sc = SCENES.find((x) => x.id === scene?.id);
+    if (!sc) return renderLearn();
+    const node = sc.nodes[scene.nodeId];
+    const voice = sc.who.voice;
+    const exchanges = Object.values(sc.nodes).filter((n) => !n.end).length;
+    const doneCount = scene.log.filter((m) => m.who === "me" && m.ok).length;
+    const chip = { ...styles.button, minHeight: 40, minWidth: 40, padding: "0 12px", fontSize: 13, borderRadius: 20 };
+    const latest = scene.log.map((m) => m.who).lastIndexOf("them");
+    const bubble = (m, i) => {
+      if (m.who === "toki") {
+        return (
+          <div key={i} data-scene-toki style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
+            <Toki mood="thinking" size={48} />
+            <div style={{ flex: 1, background: "#EEF6E8", border: `1px solid ${BRAND.belly}`, borderRadius: "18px 18px 18px 6px", padding: "10px 12px", fontSize: 14, lineHeight: 1.4 }}>{m.text}</div>
+          </div>
+        );
+      }
+      if (m.who === "me") {
+        return (
+          <div key={i} style={{ alignSelf: "flex-end", maxWidth: "80%", background: m.ok ? BRAND.green : "#FFFFFF", color: m.ok ? "#FFFFFF" : BRAND.ink, border: m.ok ? 0 : "2px dashed #E9A23B", borderRadius: "20px 20px 6px 20px", padding: "10px 14px" }}>
+            <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.3 }}>{m.idn}</div>
+            {m.eng ? <div style={{ fontSize: 13, opacity: 0.85, marginTop: 2 }}>{m.eng}</div> : null}
+          </div>
+        );
+      }
+      const isNew = i === latest && !scene.done;
+      const hidden = isNew && !m.open && !scene.shown;
+      const english = !isNew || m.open || scene.english || scene.done;
+      return (
+        <div key={i} style={{ display: "flex", gap: 8, alignItems: "flex-end", maxWidth: "88%" }}>
+          <SceneAvatar who={sc.who} size={30} />
+          <div style={{ background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: "20px 20px 20px 6px", padding: "10px 14px", boxShadow: isNew ? `0 0 0 3px ${BRAND.sun}55` : "none" }}>
+            {hidden ? (
+              <>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <button aria-label="Play again" style={{ width: 40, height: 40, borderRadius: 20, border: 0, background: BRAND.green, color: "#FFFFFF", fontSize: 16 }} onClick={() => speak(m.idn, NORMAL_RATE, "id", voice)}>▶</button>
+                  <div aria-hidden="true" style={{ display: "flex", alignItems: "center", gap: 3 }}>{[10, 18, 26, 14, 22, 30, 16, 24, 12, 20, 28, 14].map((h, k) => <span key={k} style={{ width: 4, height: h, borderRadius: 2, background: BRAND.green }} />)}</div>
+                </div>
+                <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>Listen first · <button data-scene-show style={{ background: "none", border: 0, padding: 0, color: BRAND.green, fontWeight: 600, textDecoration: "underline", fontSize: 12, cursor: "pointer" }} onClick={() => setScene({ ...scene, shown: true })}>show text</button></div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.3 }}>{m.idn}</div>
+                {english ? <div style={{ ...styles.muted, fontSize: 13, marginTop: 2 }}>{m.eng}</div> : null}
+                {isNew ? <button aria-label="Play again" style={{ ...chip, minHeight: 32, marginTop: 6, fontSize: 12 }} onClick={() => speak(m.idn, NORMAL_RATE, "id", voice)}>🔊 Again</button> : null}
+              </>
+            )}
+          </div>
+        </div>
+      );
+    };
+    const lastThem = [...scene.log].reverse().find((l) => l.who === "them");
+    const options = scene.mode === "choose" && !scene.done ? sceneOptions(node, speakingStyle, activeProfile, scene.seed + scene.log.length) : [];
+    const tiles = scene.mode === "tiles" && !scene.done ? sceneTiles(node, scene.seed + scene.log.length) : [];
+    const used = new Set(scene.built.map((b) => b.k));
+    return (
+      <div data-scene={sc.id} style={{ ...styles.card, padding: 0, overflow: "hidden", display: "flex", flexDirection: "column", minHeight: "86vh" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 12px 10px", borderBottom: `1px solid ${BRAND.line}` }}>
+          <button aria-label="Leave the conversation" style={{ ...styles.button, minHeight: 40, minWidth: 40, padding: 0 }} onClick={exitScene}>✕</button>
+          <SceneAvatar who={sc.who} size={40} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 18, lineHeight: 1.1 }}>{sc.title}</div>
+            <div style={{ ...styles.muted, fontSize: 12 }}>{sc.who.name} · {sc.who.role}</div>
+          </div>
+          <div aria-label={`Reply ${Math.min(doneCount + 1, exchanges)} of about ${exchanges}`} style={{ display: "flex", gap: 4 }}>{Array.from({ length: exchanges }, (_, k) => <span key={k} style={{ width: 7, height: 7, borderRadius: 4, background: k < doneCount ? BRAND.green : BRAND.line }} />)}</div>
+        </div>
+        {scene.done ? (
+          <div data-scene-done style={{ padding: "24px 18px", display: "flex", flexDirection: "column", gap: 14, textAlign: "center" }}>
+            <div style={{ display: "flex", justifyContent: "center", alignItems: "flex-end", gap: 6 }}><Toki mood="celebrate" size={104} /><SceneAvatar who={sc.who} size={68} /></div>
+            <div aria-label={`${scene.stars} of 3 stars`} style={{ fontSize: 34, letterSpacing: 4 }}>{[1, 2, 3].map((k) => <span key={k} style={{ color: k <= scene.stars ? BRAND.sun : BRAND.line }}>★</span>)}</div>
+            <h2 style={{ margin: 0, fontSize: 28 }}>{sc.who.name} understood you!</h2>
+            <div style={styles.muted}>{doneCount} replies · {scene.misses} {scene.misses === 1 ? "slip" : "slips"} · {scene.hints} {scene.hints === 1 ? "hint" : "hints"} · +{scene.xp} XP</div>
+            <div style={{ ...styles.item, textAlign: "left" }}>
+              <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800, letterSpacing: ".04em", marginBottom: 4 }}>WHAT YOU SAID</div>
+              {(scene.review || []).map((r, k) => (
+                <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderTop: k ? `1px solid ${BRAND.line}` : 0 }}>
+                  <div style={{ flex: 1 }}><strong>{r.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{r.eng}</div></div>
+                  <button aria-label={`Hear ${r.idn}`} style={{ ...chip, minHeight: 36, minWidth: 36, padding: 0 }} onClick={() => speak(r.idn)}>🔊</button>
+                </div>
+              ))}
+            </div>
+            <button style={styles.primary} onClick={exitScene}>Continue</button>
+            <button style={styles.button} onClick={() => startScene(sc)}>Play again — {sc.who.name} will say it differently</button>
+          </div>
+        ) : (
+          <>
+            <div style={{ flex: 1, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ alignSelf: "center", ...styles.muted, fontSize: 12, background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 12, padding: "6px 12px", textAlign: "center" }}>{sc.setting}</div>
+              {scene.log.map(bubble)}
+            </div>
+            <div style={{ borderTop: `1px solid ${BRAND.line}`, borderRadius: "24px 24px 0 0", padding: "14px 14px 18px", display: "flex", flexDirection: "column", gap: 10, background: "#FFFFFF" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, flexWrap: "wrap" }}>
+                <strong style={{ ...styles.muted, fontSize: 14 }}>{scene.mode === "type" ? "Say or type your reply" : scene.mode === "tiles" ? "Build your reply" : "Your reply"}</strong>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button aria-label="Play slowly" style={chip} onClick={() => lastThem && speak(lastThem.idn, SLOW_RATE, "id", voice)}>0.7×</button>
+                  <button data-scene-translate aria-label="What did they say?" style={chip} onClick={() => setScene({ ...scene, shown: true, english: true })}>EN</button>
+                  <button data-scene-hint aria-label="Ask Toki for a hint" style={chip} onClick={sceneHint}>💡 Hint</button>
+                </div>
+              </div>
+              {scene.mode === "choose" ? options.map((o, k) => (
+                <button key={k} data-scene-option={o.reply ? "right" : "wrong"} style={{ ...styles.choice, fontSize: 17, fontWeight: 600 }} onClick={() => answerScene(o.text)}>{o.text}</button>
+              )) : null}
+              {scene.mode === "tiles" ? (
+                <>
+                  <div style={{ minHeight: 48, border: `1.5px dashed ${BRAND.line}`, borderRadius: 14, padding: 6, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {scene.built.map((b) => <button key={b.k} style={{ ...styles.button, minHeight: 38 }} onClick={() => setScene({ ...scene, built: scene.built.filter((x) => x.k !== b.k) })}>{b.w}</button>)}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {tiles.map((t) => <button key={t.k} disabled={used.has(t.k)} style={{ ...styles.button, minHeight: 38, opacity: used.has(t.k) ? 0.3 : 1 }} onClick={() => setScene({ ...scene, built: [...scene.built, t] })}>{t.w}</button>)}
+                  </div>
+                  <button style={styles.primary} disabled={!scene.built.length} onClick={() => answerScene(scene.built.map((b) => b.w).join(" "))}>Reply</button>
+                </>
+              ) : null}
+              {scene.mode === "type" ? (
+                <>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input aria-label="Your reply" value={scene.typed} onChange={(e) => setScene({ ...scene, typed: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && scene.typed.trim()) answerScene(scene.typed); }} placeholder="Type in Indonesian" style={{ ...styles.input, flex: 1 }} />
+                    <button style={styles.primary} disabled={!scene.typed.trim()} onClick={() => answerScene(scene.typed)}>Reply</button>
+                  </div>
+                  {voiceSupported ? (
+                    <button style={{ ...styles.button, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard) => (normalize(heard) ? answerScene(heard) : setScene((s) => (s ? { ...s, heard: "Didn't catch that — try again." } : s))))}>
+                      {recording ? "🎙️ Listening… tap to stop" : "🎤 Say your reply"}
+                    </button>
+                  ) : null}
+                  {micShown && voiceSupported ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
+                  {scene.heard ? <div style={styles.muted}>{scene.heard}</div> : null}
+                  {voiceMessage ? <div style={styles.muted}>{voiceMessage}</div> : null}
+                </>
+              ) : null}
+              {scene.mode !== "choose" ? <button style={{ background: "none", border: 0, color: BRAND.green, textDecoration: "underline", fontSize: 13, cursor: "pointer" }} onClick={() => setScene({ ...scene, mode: "choose" })}>Show me some options</button> : null}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   const renderRoleplay = () => {
     if (!rp) return renderTopics();
     const turns = rp.chain.turns || [];
@@ -4921,6 +5253,25 @@ function BaliBahasaApp() {
 
   const renderTopics = () => (
     <>
+      <div data-scene-list style={styles.card}>
+        <h2 style={{ marginTop: 0 }}>Conversations</h2>
+        <p style={{ ...styles.muted, marginTop: 0 }}>Talk with a local. They speak first — listen, then reply. Their lines change every time you play.</p>
+        <div style={{ display: "grid", gap: 8 }}>
+          {SCENES.map((x) => {
+            const stars = user.sceneStars?.[x.id] || 0;
+            return (
+              <button key={x.id} style={{ ...styles.choice, display: "flex", alignItems: "center", gap: 10 }} onClick={() => startScene(x)}>
+                <SceneAvatar who={x.who} size={44} />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <strong>{x.title}</strong>
+                  <span style={{ ...styles.muted, display: "block", fontSize: 13 }}>{x.who.name} · Level {x.level}</span>
+                </span>
+                <span aria-label={`${stars} of 3 stars`} style={{ fontSize: 15, letterSpacing: 1 }}>{[1, 2, 3].map((k) => <span key={k} style={{ color: k <= stars ? BRAND.sun : BRAND.line }}>★</span>)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <div style={styles.card}>
         <h2 style={{ marginTop: 0 }}>Practice Topic</h2>
         <p style={styles.text}>Optional practice when you need a specific situation.</p>
@@ -5650,10 +6001,11 @@ function BaliBahasaApp() {
             : tab === "words" || tab === "phrasebook" ? renderWords()
             : tab === "celebrate" ? renderCelebrate()
             : tab === "roleplay" ? renderRoleplay()
+            : tab === "scene" ? renderScene()
             : tab === "placement-result" ? renderPlacementResult()
               : tab === "profile" ? renderProfile()
                 : renderLearn();
-  const focus = ["train", "level-complete", "session-summary", "celebrate", "roleplay", "placement-result"].includes(tab);
+  const focus = ["train", "level-complete", "session-summary", "celebrate", "roleplay", "scene", "placement-result"].includes(tab);
 
   const welcomeMoment = splash ? (() => {
     const g = tokiGreeting(activeProfile, { practisedToday: dailyXp > 0, goalMet: goalMetToday, streak: user.dayStreak || 0 });
