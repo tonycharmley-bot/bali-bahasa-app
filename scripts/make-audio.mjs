@@ -19,6 +19,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(here, "..", "public", "audio");
 const TEXTS = path.join(here, "audio-texts.json");
 const SPEAKING_RATE = 0.9; // a touch slower than natural, like the app's normal speed
+// Google's HD voices sometimes return silence for a very short word (about a quarter of a second of nothing).
+// Real speech is never this small, so a clip under this size is treated as silent and made again.
+const SILENT_BYTES = 1600;
 const CONCURRENCY = 4;
 
 const args = process.argv.slice(2);
@@ -80,6 +83,23 @@ async function synth(text, voice) {
   }
 }
 
+// Make a clip that actually has speech in it: try as is, then with a full stop, then with the WaveNet voice.
+let fixedShort = 0;
+async function synthSafe(text, gender, voices) {
+  let audio = await synth(text, chosen[gender]);
+  if (audio.length >= SILENT_BYTES) return audio;
+  if (!/[.!?]$/.test(text)) {
+    audio = await synth(`${text}.`, chosen[gender]);
+    if (audio.length >= SILENT_BYTES) { fixedShort++; return audio; }
+  }
+  const backup = pickVoice(voices, gender === "female" ? "FEMALE" : "MALE", false);
+  if (backup && backup !== chosen[gender]) {
+    audio = await synth(text, backup);
+    if (audio.length >= SILENT_BYTES) { fixedShort++; return audio; }
+  }
+  throw new Error("Google returned silence for this one");
+}
+
 function writeManifest(voices) {
   const list = (g) => (fs.existsSync(path.join(OUT, g)) ? fs.readdirSync(path.join(OUT, g)).filter((f) => f.endsWith(".mp3")).map((f) => f.slice(0, -4)).sort() : []);
   const manifest = { made: new Date().toISOString(), voices, female: list("female"), male: list("male") };
@@ -115,24 +135,30 @@ if (flag("sample")) {
 
 const texts = JSON.parse(fs.readFileSync(TEXTS, "utf8"));
 const jobs = [];
+let silentRedo = 0;
 for (const g of ["female", "male"]) {
   fs.mkdirSync(path.join(OUT, g), { recursive: true });
   for (const { t } of texts) {
     const file = path.join(OUT, g, `${audioKey(t)}.mp3`);
+    // A clip that's too small to hold speech (made by an earlier run) is made again.
+    if (fs.existsSync(file) && fs.statSync(file).size < SILENT_BYTES) { fs.unlinkSync(file); silentRedo++; }
     if (!fs.existsSync(file)) jobs.push({ g, t, file });
   }
 }
+if (silentRedo) console.log(`${silentRedo} silent clips from an earlier run will be made again.`);
 console.log(`${texts.length} texts × 2 voices — ${jobs.length} clips to make (${texts.length * 2 - jobs.length} already done).`);
 let done = 0;
 let failed = 0;
+const retry = [];
 const started = Date.now();
 async function worker() {
   while (jobs.length) {
     const job = jobs.shift();
     try {
-      fs.writeFileSync(job.file, await synth(job.t, chosen[job.g]));
+      fs.writeFileSync(job.file, await synthSafe(job.t, job.g, voices));
     } catch (e) {
       failed++;
+      retry.push(job);
       console.error(`\n  ✗ ${job.g}: "${job.t}" — ${e.message}`);
       if (/40[13]/.test(e.message)) { console.error("\nYour key was refused — check it, and that the Text-to-Speech API is enabled.\n"); process.exit(1); }
     }
@@ -141,6 +167,15 @@ async function worker() {
   }
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+// Anything that failed gets one more go, one at a time and slowly.
+if (retry.length) {
+  console.log(`\n\nTrying the ${retry.length} that failed once more…`);
+  for (const job of retry.splice(0)) {
+    await new Promise((res) => setTimeout(res, 800));
+    try { fs.writeFileSync(job.file, await synthSafe(job.t, job.g, voices)); failed--; } catch (e) { console.error(`  ✗ still failing: ${job.g} "${job.t}" — ${e.message}`); }
+  }
+}
 const m = writeManifest(chosen);
 console.log(`\n\nDone. ${m.female.length} female and ${m.male.length} male clips in public/audio${failed ? ` — ${failed} failed; run again to retry them` : ""}.`);
+if (fixedShort) console.log(`${fixedShort} very short words came back silent and were remade (with a full stop or the WaveNet voice).`);
 console.log("Next: deploy as usual. The app plays these automatically.");
