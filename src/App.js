@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.9.1";
-const APP_VERSION_LABEL = "Kawani 4.9.1";
+const APP_VERSION = "4.10.0";
+const APP_VERSION_LABEL = "Kawani 4.10";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -1331,7 +1331,7 @@ function blankUser() {
   };
 }
 
-const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary", "celebrate", "roleplay", "scene", "placement-result"]);
+const TRANSIENT_TABS = new Set(["train", "level-complete", "session-summary", "celebrate", "roleplay", "scene", "shadow", "placement-result"]);
 
 const LEGACY_GOALS = { 30: 100, 50: 100, 100: 200, 150: 300 };
 
@@ -1886,6 +1886,8 @@ function KawaniLogo({ size = 30 }) {
 /* ------------------------------------------------------------------ */
 export const SCENES = baliBahasaDataset?.scenes || [];
 const SCENE_XP_PER_REPLY = 8;
+const SHADOW_LENGTH = 10; // phrases per shadowing run
+const SHADOW_XP_PER_PHRASE = 4;
 const SCENE_FINISH_XP = 10;
 const SCENE_GENERIC_REACTS = [["Maaf, apa?", "Sorry, what?"], ["Hah? Gimana?", "Huh? What do you mean?"], ["Maaf, kurang jelas.", "Sorry, I didn't quite get that."]];
 const fillName = (text, name) => String(text || "").replace(/\{name\}/g, name || "Sam");
@@ -2253,6 +2255,10 @@ function BaliBahasaApp() {
   const [hintNote, setHintNote] = useState(""); // what Toki says with the hint
   const [rp, setRp] = useState(null); // role-play session (local, not saved)
   const [scene, setScene] = useState(null); // conversation scene in progress (local, not saved)
+  const [shadow, setShadow] = useState(null); // shadowing run in progress (local, not saved)
+  const shadowTimerRef = useRef(null);
+  const shadowRef = useRef(null);
+  shadowRef.current = shadow;
   const [backupMessage, setBackupMessage] = useState("");
   const [welcomeName, setWelcomeName] = useState("");
   const [practiceOpen, setPracticeOpen] = useState(false);
@@ -3765,6 +3771,75 @@ function BaliBahasaApp() {
     updateUser(pending ? { activeTab: "celebrate", celebrateReturn: "learn" } : { activeTab: "learn" });
   };
 
+  /* ---------- shadowing: hear it, say it straight back ---------- */
+  // Mostly phrases you've already met (shadowing works best on familiar lines), plus a few new ones from your level.
+  const shadowPick = () => {
+    const stats = user.drillStats || {};
+    const lvl = user.currentLevel || 1;
+    const pool = (content.speak || []).filter((d) => d.id.startsWith("speak-") && (d.level || 1) <= lvl && !OPTIONAL_TOPIC_IDS.has(d.topicId) && !d.ageGate);
+    const seenKey = (d) => [d.id, `phrase-${d.sourceKey}`, `builder-${d.sourceKey}`].some((id) => stats[id]?.seen);
+    const seen = shuffle(pool.filter(seenKey));
+    const fresh = shuffle(pool.filter((d) => !seenKey(d) && (d.level || 1) === lvl));
+    const picked = [...seen.slice(0, 7), ...fresh].slice(0, SHADOW_LENGTH);
+    const fill = shuffle(pool.filter((d) => !picked.includes(d))).slice(0, SHADOW_LENGTH - picked.length);
+    return shuffle([...picked, ...fill]).map((d) => {
+      const st = styleDrill(d, speakingStyle, 1);
+      return { id: d.id, idn: st.prompt, eng: d.promptEng || answerPair(d).eng, answers: st.answers || [st.prompt] };
+    });
+  };
+  const playShadow = (item, slow = false) => { if (item) speak(item.idn, slow ? SLOW_RATE : NORMAL_RATE); };
+  const startShadow = () => {
+    clearTimer();
+    const items = shadowPick();
+    if (!items.length) return;
+    setShadow({ items, i: 0, results: [], last: null, tries: 0, done: false });
+    updateUser({ activeTab: "shadow", feedback: null });
+    playShadow(items[0]);
+  };
+  const shadowNext = (st, result) => {
+    clearTimeout(shadowTimerRef.current);
+    const results = [...st.results, result];
+    const i = st.i + 1;
+    if (i >= st.items.length) {
+      const scored = results.filter((r) => r.score);
+      const good = results.filter((r) => r.score >= SPEECH_PASS_SCORE || r.self).length;
+      const xp = (results.length * SHADOW_XP_PER_PHRASE + (good >= 8 ? 10 : 0)) * (doubleXpActive ? 2 : 1);
+      const daily = dailyPatch(user, today, { xp, answered: results.length, correct: good });
+      const celebrations = daily.goalHit ? [{ type: "goal", streak: daily.patch.dayStreak, coins: daily.bonusCoins }] : [];
+      updateUser({ ...daily.patch, score: user.score + xp, coins: user.coins + Math.floor(good / 3) + daily.bonusCoins, shadowRuns: (user.shadowRuns || 0) + 1, celebrations: [...(user.celebrations || []), ...celebrations], celebrateReturn: "learn" });
+      playSound("level-up");
+      setShadow({ ...st, results, done: true, xp, good, avg: scored.length ? scored.reduce((a, r) => a + r.score, 0) / scored.length : 0 });
+      return;
+    }
+    setShadow({ ...st, results, i, last: null, tries: 0 });
+    playShadow(st.items[i]);
+  };
+  const shadowHeard = (heard, alts = [heard]) => {
+    const st = shadowRef.current;
+    if (!st || st.done) return;
+    const item = st.items[st.i];
+    if (!normalize(heard)) return setShadow({ ...st, last: { msg: "Didn't catch that — tap and say it again." } });
+    const best = bestSpeech(alts, item.answers);
+    const sc = best.score;
+    // Counts towards that phrase's speaking progress.
+    if (drillById.has(item.id)) updateUser(updateStats(item.id, sc.score >= SPEECH_PASS_SCORE ? "correct" : "wrong", sc.score >= 5 ? 4 : sc.score >= SPEECH_PASS_SCORE ? 3 : 1));
+    const next = { ...st, last: { score: sc.score, words: sc.words, heard: best.heard }, tries: st.tries + 1 };
+    setShadow(next);
+    if (sc.score >= SPEECH_PASS_SCORE) {
+      buzz(25);
+      // Good enough: straight on to the next phrase, keeping the rhythm going.
+      clearTimeout(shadowTimerRef.current);
+      shadowTimerRef.current = setTimeout(() => latest.current.shadowNext?.(next, { score: sc.score, idn: item.idn }), 1400);
+    } else buzz([30, 40, 30]);
+  };
+  const exitShadow = () => {
+    clearTimeout(shadowTimerRef.current);
+    stopClips();
+    const pending = (user.celebrations || []).length;
+    setShadow(null);
+    updateUser(pending ? { activeTab: "celebrate", celebrateReturn: "learn" } : { activeTab: "learn" });
+  };
+
   const exitRoleplay = () => {
     const pending = (user.celebrations || []).length;
     setRp(null);
@@ -3907,7 +3982,7 @@ function BaliBahasaApp() {
     setTimeout(() => latest.current.advance(), 0);
   };
 
-  latest.current = { advance, nextDrill };
+  latest.current = { advance, nextDrill, shadowNext };
 
   // grade: 1–4 from gradeAnswer(); the memory model decides when it comes back.
   const updateStats = (id, result, grade = result === "correct" ? 3 : result === "retry" ? 2 : 1) => {
@@ -5156,6 +5231,18 @@ function BaliBahasaApp() {
           );
         })()}
 
+        {Object.keys(user.drillStats || {}).length >= 15 ? (
+          <div data-shadow-card style={{ ...styles.card, display: "flex", gap: 12, alignItems: "center" }}>
+            <Toki mood="wave" size={56} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800, letterSpacing: ".04em" }}>SPEAKING WARM-UP</div>
+              <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 19, lineHeight: 1.15 }}>Shadowing</div>
+              <div style={{ ...styles.muted, fontSize: 13 }}>Hear 10 phrases, say each straight back · 3 min</div>
+            </div>
+            <button style={{ ...styles.primary, minHeight: 44, padding: "0 16px" }} onClick={startShadow}>Start</button>
+          </div>
+        ) : null}
+
         {wotd || mission ? (
           <div style={styles.card}>
             <div style={{ ...styles.muted, fontSize: 13, fontWeight: 800, marginBottom: 8 }}>TODAY'S BONUSES</div>
@@ -5333,6 +5420,72 @@ function BaliBahasaApp() {
         </div>
         <p style={{ ...styles.muted, fontSize: 13, marginTop: 12 }}>{passed ? "Skipped levels stay open for practice in Topics and reviews." : "No problem — Level 1 moves quickly if you already know some words."}</p>
         <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => updateUser({ activeTab: "learn" })}>Let's go</button>
+      </div>
+    );
+  };
+
+  const renderShadow = () => {
+    if (!shadow) return renderLearn();
+    const item = shadow.items[shadow.i];
+    const last = shadow.last;
+    if (shadow.done) {
+      return (
+        <div data-shadow-done style={{ ...styles.card, textAlign: "center", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", justifyContent: "center" }}><Toki mood={shadow.good >= 8 ? "celebrate" : "happy"} size={104} /></div>
+          <h2 style={{ margin: 0 }}>{shadow.good >= 8 ? "Smooth! Kamu lancar." : "Nice shadowing!"}</h2>
+          <div style={styles.muted}>{shadow.good}/{shadow.items.length} said well{shadow.avg ? ` · average ${shadow.avg.toFixed(1)}/5` : ""} · +{shadow.xp} XP</div>
+          <div style={{ ...styles.item, textAlign: "left" }}>
+            {shadow.results.map((r, k) => (
+              <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: k ? `1px solid ${BRAND.line}` : 0 }}>
+                <div style={{ flex: 1 }}><strong>{shadow.items[k].idn}</strong><div style={{ ...styles.muted, fontSize: 12 }}>{shadow.items[k].eng}</div></div>
+                <span style={{ fontWeight: 800, color: r.score ? SPEECH_SCORE_COLORS[r.score] : BRAND.muted }}>{r.score ? `${r.score}/5` : r.self ? "said" : "skipped"}</span>
+                <button aria-label={`Hear ${shadow.items[k].idn}`} style={{ ...styles.button, minHeight: 36, minWidth: 36, padding: 0 }} onClick={() => playShadow(shadow.items[k])}>🔊</button>
+              </div>
+            ))}
+          </div>
+          <button style={styles.primary} onClick={exitShadow}>Done</button>
+          <button style={styles.button} onClick={startShadow}>Another 10</button>
+        </div>
+      );
+    }
+    return (
+      <div data-shadow style={{ ...styles.card, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={styles.row}>
+          <button style={styles.button} onClick={exitShadow}>← Exit</button>
+          <span style={styles.badge}>Shadowing · {shadow.i + 1}/{shadow.items.length}</span>
+        </div>
+        <div style={styles.progress}><div style={progressFill((shadow.i / shadow.items.length) * 100)} /></div>
+        <div style={{ ...styles.muted, fontSize: 14 }}>Listen, then say it straight back — same speed, same tune.</div>
+        <div style={{ textAlign: "center", padding: "6px 0" }}>
+          <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 30, lineHeight: 1.15 }}>{item.idn}</div>
+          <div style={{ ...styles.muted, marginTop: 4 }}>{item.eng}</div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={{ ...styles.button, flex: 1 }} onClick={() => playShadow(item)}>🔊 Hear it</button>
+          <button style={{ ...styles.button, minWidth: 64 }} aria-label="Hear it slowly" onClick={() => playShadow(item, true)}>🐢</button>
+        </div>
+        {voiceSupported ? (
+          <>
+            <button data-shadow-mic style={{ ...styles.primary, minHeight: 64, fontSize: 18, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice(shadowHeard)}>
+              {recording ? "🎙️ Listening… tap to stop" : last?.score ? "🎤 Say it again" : "🎤 Tap and say it"}
+            </button>
+            {micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
+          </>
+        ) : (
+          <button style={{ ...styles.primary, minHeight: 64, fontSize: 18 }} onClick={() => shadowNext(shadow, { self: true, idn: item.idn })}>I said it out loud ✓</button>
+        )}
+        {voiceMessage ? <div style={styles.muted}>{voiceMessage}</div> : null}
+        {last?.msg ? <div style={styles.muted}>{last.msg}</div> : null}
+        {last?.score ? (
+          <div data-shadow-result style={last.score >= SPEECH_PASS_SCORE ? styles.good : styles.bad}>
+            {renderSpeechScore(last.score, last.words)}
+            <div style={{ fontSize: 13, marginTop: 6, color: "#3D4A42" }}>We heard: “{last.heard}”{last.score >= SPEECH_PASS_SCORE ? " — next one coming…" : ""}</div>
+          </div>
+        ) : null}
+        <div style={{ display: "flex", gap: 8 }}>
+          {last?.score && last.score < SPEECH_PASS_SCORE ? <button style={{ ...styles.button, flex: 1 }} onClick={() => shadowNext(shadow, { score: last.score, idn: item.idn })}>Move on</button> : null}
+          {!last?.score ? <button style={{ ...styles.button, flex: 1 }} onClick={() => shadowNext(shadow, { skipped: true, idn: item.idn })}>Skip</button> : null}
+        </div>
       </div>
     );
   };
@@ -5559,6 +5712,13 @@ function BaliBahasaApp() {
 
   const renderTopics = () => (
     <>
+      <div style={{ ...styles.card, display: "flex", gap: 12, alignItems: "center" }}>
+        <div style={{ flex: 1 }}>
+          <h2 style={{ margin: 0 }}>Shadowing</h2>
+          <p style={{ ...styles.muted, margin: "4px 0 0", fontSize: 14 }}>Hear a phrase, say it straight back. 10 phrases, about 3 minutes — the fastest way to build speaking speed.</p>
+        </div>
+        <button style={styles.primary} onClick={startShadow}>Start</button>
+      </div>
       <div data-scene-list style={styles.card}>
         <h2 style={{ marginTop: 0 }}>Conversations</h2>
         <p style={{ ...styles.muted, marginTop: 0 }}>Talk with a local. They speak first — listen, then reply. Their lines change every time you play.</p>
@@ -6322,10 +6482,11 @@ function BaliBahasaApp() {
             : tab === "celebrate" ? renderCelebrate()
             : tab === "roleplay" ? renderRoleplay()
             : tab === "scene" ? renderScene()
+            : tab === "shadow" ? renderShadow()
             : tab === "placement-result" ? renderPlacementResult()
               : tab === "profile" ? renderProfile()
                 : renderLearn();
-  const focus = ["train", "level-complete", "session-summary", "celebrate", "roleplay", "scene", "placement-result"].includes(tab);
+  const focus = ["train", "level-complete", "session-summary", "celebrate", "roleplay", "scene", "shadow", "placement-result"].includes(tab);
 
   const welcomeMoment = splash ? (() => {
     const g = tokiGreeting(activeProfile, { practisedToday: dailyXp > 0, goalMet: goalMetToday, streak: user.dayStreak || 0 });
