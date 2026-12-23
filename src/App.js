@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.10.0";
-const APP_VERSION_LABEL = "Kawani 4.10";
+const APP_VERSION = "5.0.0";
+const APP_VERSION_LABEL = "Kawani 5.0";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -89,7 +89,7 @@ const DIALOGUE_RATE = 1; // dialogues play at natural speed
 // Share of a lesson given to revision when reviews are due.
 const REVIEW_SHARE = { stretch: 0.25, steady: 0.35, support: 0.5 };
 const STYLE_NAMES = { "word-choice": "multiple choice", choice: "multiple choice", listening: "listening", speak: "speaking", builder: "build the sentence", "word-id-en": "type the meaning", "word-en-id": "type it in Bahasa", typing: "type it in Bahasa", conversation: "conversation" };
-const STYLE_ICONS = { "word-choice": "👆", choice: "👆", listening: "🎧", speak: "🗣️", builder: "🧩", "word-id-en": "✍️", "word-en-id": "✍️", typing: "✍️", conversation: "💬" };
+const STYLE_ICONS = { "word-choice": "target", choice: "target", listening: "headphones", speak: "mic", builder: "puzzle", "word-id-en": "pencil", "word-en-id": "pencil", typing: "pencil", conversation: "chat" };
 const TEST_LENGTH = 12;
 const TEST_PASS_RATE = 0.75;
 const TEST_MIN_PASS = 8; // each failed attempt lowers the bar by one question, never below 8/12
@@ -113,8 +113,8 @@ const REVIEW_EVERY = 4; // a due review every 4th answer
 const WORD_MILESTONES = [25, 50, 100, 150, 250, 400, 500, 750, 1000];
 // The big goals shown on Home: survival in Bali, then basic conversation with locals.
 const GOALS = [
-  { words: 500, icon: "🌱", label: "Survival", about: "Enough to handle everyday Bali — food, transport, shopping, the villa, health and small talk." },
-  { words: 1000, icon: "💬", label: "Basic conversation", about: "Enough for simple chats with locals about family, work, plans and how you feel." }
+  { words: 500, icon: "", label: "Survival", about: "Enough to handle everyday Bali — food, transport, shopping, the villa, health and small talk." },
+  { words: 1000, icon: "", label: "Basic conversation", about: "Enough for simple chats with locals about family, work, plans and how you feel." }
 ];
 const FLASHCARD_XP = 5;
 const SPEAK_XP = 12;
@@ -148,19 +148,19 @@ const SPOT_CHECK_EVERY = 10; // a "still know it?" check every 10th answer in le
 const SPOT_CHECK_DAYS = 7; // …on a word marked "I know it" that hasn't been checked for a week
 // "What do you need Indonesian for?" — these topics come up more often.
 const PRIORITY_OPTIONS = [
-  { id: "food", label: "🍜 Food & warungs", topics: ["warung_food", "money_payments"] },
-  { id: "transport", label: "🛵 Driving & getting around", topics: ["transport_driver", "ride_apps", "road_signs", "directions_locations"] },
-  { id: "villa", label: "🏡 Villa & staff", topics: ["villa_staff", "problems_help", "whatsapp_messages"] },
-  { id: "shopping", label: "🛍️ Shopping & bargaining", topics: ["shopping_bargaining", "money_payments"] },
-  { id: "social", label: "👋 Friends & small talk", topics: ["social_smalltalk", "slang_texting", "address_politeness"] },
-  { id: "health", label: "🩺 Health & emergencies", topics: ["emergency_health", "problems_help"] },
-  { id: "services", label: "📅 Bookings & services", topics: ["appointments_services", "time_numbers"] }
+  { id: "food", label: "Food & warungs", topics: ["warung_food", "money_payments"] },
+  { id: "transport", label: "Driving & getting around", topics: ["transport_driver", "ride_apps", "road_signs", "directions_locations"] },
+  { id: "villa", label: "Villa & staff", topics: ["villa_staff", "problems_help", "whatsapp_messages"] },
+  { id: "shopping", label: "Shopping & bargaining", topics: ["shopping_bargaining", "money_payments"] },
+  { id: "social", label: "Friends & small talk", topics: ["social_smalltalk", "slang_texting", "address_politeness"] },
+  { id: "health", label: "Health & emergencies", topics: ["emergency_health", "problems_help"] },
+  { id: "services", label: "Bookings & services", topics: ["appointments_services", "time_numbers"] }
 ];
 // Adaptive difficulty: aim for ~80–85% correct.
 const ADAPTIVE = {
-  stretch: { label: "Stretch", icon: "🚀", passScale: 0.7, reviewEvery: 6, weakEvery: 9, about: "You're getting nearly everything right, so lessons skip easy steps and ask you to recall more." },
-  steady: { label: "Steady", icon: "🎯", passScale: 1, reviewEvery: REVIEW_EVERY, weakEvery: 7, about: "Lessons are pitched about right for you." },
-  support: { label: "Support", icon: "🤝", passScale: 1.15, reviewEvery: 3, weakEvery: 5, about: "More practice with words you've seen, free hints, and smaller steps until it clicks." }
+  stretch: { label: "Stretch", icon: "", passScale: 0.7, reviewEvery: 6, weakEvery: 9, about: "You're getting nearly everything right, so lessons skip easy steps and ask you to recall more." },
+  steady: { label: "Steady", icon: "", passScale: 1, reviewEvery: REVIEW_EVERY, weakEvery: 7, about: "Lessons are pitched about right for you." },
+  support: { label: "Support", icon: "", passScale: 1.15, reviewEvery: 3, weakEvery: 5, about: "More practice with words you've seen, free hints, and smaller steps until it clicks." }
 };
 
 // Background themes, bought with coins.
@@ -628,8 +628,8 @@ export function styleNote(d, answer, style = "mix") {
   if (d.styleOthers.some((f) => normalize(f) === a) && normalize(d.styleMain) !== a) {
     const s = d.styles;
     const kind = s.casual && normalize(s.casual) === a ? "informal" : "formal";
-    if (style === "mix") return kind === "informal" ? "👍 That's the informal way — good with friends." : "👍 That's the formal way — good with anyone.";
-    return `👍 That's the ${kind} way — it counts. You're practising ${style === "polite" ? "formal" : "informal"}.`;
+    if (style === "mix") return kind === "informal" ? "That's the informal way — good with friends." : "That's the formal way — good with anyone.";
+    return `That's the ${kind} way — it counts. You're practising ${style === "polite" ? "formal" : "informal"}.`;
   }
   return "";
 }
@@ -744,7 +744,7 @@ function makeAffixDrills(patterns) {
         scenario: `Word building · ${p.affix}`,
         level: p.level,
         breakdown: [[root, rootEng], [p.affix, p.meaning], [word, eng]],
-        explanation: `${root} (${rootEng}) + ${p.affix} = ${word} — ${eng}\n${p.tip}`
+        explanation: `${word} = ${eng}\nBuilt from ${root} (${rootEng}) + ${p.affix}. ${p.tip}`
       };
       return [
         // The root and its meaning are the hint, not part of the question.
@@ -1406,7 +1406,7 @@ export function rolloverPatch(u, today) {
       if (streakFreezes >= missed) {
         streakFreezes -= missed;
         lastGoalDate = addDays(-1, today);
-        streakNotice = { ok: true, text: `🧊 Streak freeze used`, explanation: `You missed ${missed === 1 ? "a day" : `${missed} days`}, but your ${dayStreak}-day streak is safe.` };
+        streakNotice = { ok: true, text: `Streak freeze used`, explanation: `You missed ${missed === 1 ? "a day" : `${missed} days`}, but your ${dayStreak}-day streak is safe.` };
       } else {
         streakNotice = { ok: false, text: `Your ${dayStreak}-day streak ended`, explanation: "Start a new one today — hit your daily goal to get it going." };
         dayStreak = 0;
@@ -1602,7 +1602,7 @@ export function reminderIcs(time, startKey) {
     `DTSTART:${startKey.replace(/-/g, "")}T${hh}${mm}00`,
     "DURATION:PT10M",
     "RRULE:FREQ=DAILY",
-    "SUMMARY:🔥 Bahasa practice — keep your streak",
+    "SUMMARY:Bahasa practice — keep your streak",
     "DESCRIPTION:10 minutes of Kawani. Hit your daily goal to keep your streak alive.",
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
@@ -1642,7 +1642,7 @@ export function voiceEnvironment() {
 }
 
 const VOICE_HELP = {
-  "ios-other-browser": "On iPhone the mic only works in Safari. Open the app's link in Safari to use 🎤 — or tap \"I said it out loud\".",
+  "ios-other-browser": "On iPhone the mic only works in Safari. Open the app's link in Safari to use — or tap \"I said it out loud\".",
   "ios-no-api": "This iPhone's Safari can't do speech recognition (it needs iOS 14.5 or later). Tap \"I said it out loud\" instead.",
   "ios-standalone": "The mic didn't start. On iPhone, speech recognition often doesn't work in the Home Screen app — open the app's link in Safari instead (bring your progress across with Profile › Backup & restore).",
   "not-allowed": "Microphone access is blocked. iPhone: Settings › Safari › Microphone › Allow. Android: tap the lock icon by the address › Permissions › Microphone.",
@@ -1929,6 +1929,120 @@ export function sceneSay(node, seed = 1) {
   return list[seeded(seed, list.length)] || ["", ""];
 }
 
+/* ------------------------------------------------------------------ */
+/* Kawani icons: one stroke style everywhere (replaces emoji in the UI) */
+/* ------------------------------------------------------------------ */
+const ICON_PATHS = {
+  flame: "M12 3c2 4 6 5 6 10a6 6 0 0 1-12 0c0-3 2-4 2-7 2 1 3 2 4 4 0-3 0-5 0-7z",
+  target: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10M12 11.2a.8.8 0 1 0 0 1.6a.8.8 0 1 0 0-1.6",
+  speaker: "M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 0 1 0 6",
+  bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z",
+  eye: "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6",
+  check: "M5 12l5 5L20 7",
+  skip: "M5 5l7 7-7 7M13 5l7 7-7 7",
+  cards: "M6 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM8 3h10a2 2 0 0 1 2 2v11",
+  mic: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  repeat: "M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5",
+  blocks: "M3 13h8v8H3zM13 13h8v8h-8zM8 3h8v8H8z",
+  chat: "M4 5h16v11H9l-5 4z",
+  shuffle: "M3 7h4l10 10h4M17 7h4M3 17h4l3-3M14 10l3-3M19 5l2 2-2 2M19 15l2 2-2 2",
+  puzzle: "M4 4h6v3a2 2 0 1 0 4 0V4h6v6h-3a2 2 0 1 0 0 4h3v6H4z",
+  headphones: "M4 15v-3a8 8 0 0 1 16 0v3M4 15h3v5H4zM17 15h3v5h-3z",
+  pencil: "M4 20l4-1 11-11-3-3L5 16zM14 6l3 3",
+  search: "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4",
+  note: "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 8h6M9 12h6M9 16h4",
+  star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z",
+  coin: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v8M9.5 10h4a1.5 1.5 0 0 1 0 3h-3a1.5 1.5 0 0 0 0 3h4",
+  trophy: "M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8",
+  sparkle: "M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2z",
+  flag: "M5 21V4M5 4h11l-2 4 2 4H5",
+  bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+  arrow: "M5 12h14M13 6l6 6-6 6",
+  x: "M6 6l12 12M18 6L6 18",
+  phone: "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 18h2",
+  people: "M9 11a3 3 0 1 0 0-6a3 3 0 1 0 0 6M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 6",
+  waves: "M3 12h2l2-5 3 10 3-12 3 14 2-7h3"
+};
+export function Icon({ name, size = 20, color = "currentColor", label, style }) {
+  const d = ICON_PATHS[name];
+  if (!d) return null;
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : "true"} style={{ flexShrink: 0, display: "inline-block", verticalAlign: "middle", ...style }}>
+      <path d={d} />
+    </svg>
+  );
+}
+// Emoji out of UI text, so every screen uses the one icon style.
+export const stripEmoji = (text) => String(text || "").replace(/\s*[\p{Extended_Pictographic}\uFE0F\u200D\u20E3]+\s*/gu, " ").replace(/\s{2,}/g, " ").replace(/\s+([,.!?])/g, "$1").trim();
+
+/* ------------------------------------------------------------------ */
+/* Pictures for concrete words — simple flat drawings in Kawani's colours */
+/* Shown where they help memory without giving the answer away.        */
+/* ------------------------------------------------------------------ */
+const WORD_PICTURES = {
+  "kopi": "<ellipse cx=\"30\" cy=\"50\" rx=\"20\" ry=\"4\" fill=\"#DCD8CC\"/><path d=\"M14 24h32l-3 22a4 4 0 0 1-4 3H21a4 4 0 0 1-4-3z\" fill=\"#FFFFFF\"/><ellipse cx=\"30\" cy=\"24\" rx=\"16\" ry=\"4\" fill=\"#8B5A3C\"/><path d=\"M46 29a6 6 0 0 1 0 11\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M24 9c-2 3 2 5 0 9M32 8c-2 3 2 5 0 9\" fill=\"none\" stroke=\"#9AA59D\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "teh": "<ellipse cx=\"30\" cy=\"52\" rx=\"20\" ry=\"4\" fill=\"#DCD8CC\"/><path d=\"M14 26h32l-3 21a4 4 0 0 1-4 3H21a4 4 0 0 1-4-3z\" fill=\"#FFFFFF\"/><ellipse cx=\"30\" cy=\"26\" rx=\"16\" ry=\"4\" fill=\"#E8873A\"/><path d=\"M46 31a6 6 0 0 1 0 11\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M36 22l6-14\" fill=\"none\" stroke=\"#DCD8CC\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"39\" y=\"6\" width=\"8\" height=\"7\" rx=\"1\" fill=\"#F2B33D\"/>",
+  "air": "<path d=\"M24 8h16v6l4 6v34a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4V20l4-6z\" fill=\"#9CC9E8\"/><rect x=\"24\" y=\"4\" width=\"16\" height=\"6\" rx=\"2\" fill=\"#3E7CB1\"/><rect x=\"20\" y=\"30\" width=\"24\" height=\"12\" rx=\"0\" fill=\"#FFFFFF\"/><path d=\"M26 36h12\" fill=\"none\" stroke=\"#3E7CB1\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M32 46c-3 4-3 7 0 7s3-3 0-7z\" fill=\"#3E7CB1\"/>",
+  "nasi goreng": "<ellipse cx=\"32\" cy=\"44\" rx=\"26\" ry=\"9\" fill=\"#FFFFFF\"/><ellipse cx=\"32\" cy=\"41\" rx=\"22\" ry=\"6\" fill=\"#DCD8CC\"/><path d=\"M12 40c2-10 12-16 20-16s18 6 20 16z\" fill=\"#E8873A\"/><circle cx=\"22\" cy=\"32\" r=\"2\" fill=\"#C8553D\"/><circle cx=\"36\" cy=\"30\" r=\"2\" fill=\"#1F6B47\"/><circle cx=\"42\" cy=\"36\" r=\"2\" fill=\"#C8553D\"/><circle cx=\"28\" cy=\"36\" r=\"2\" fill=\"#1F6B47\"/><ellipse cx=\"38\" cy=\"24\" rx=\"7\" ry=\"5\" fill=\"#FFFFFF\"/><circle cx=\"38\" cy=\"24\" r=\"3\" fill=\"#F2B33D\"/><path d=\"M10 40l-3-6 3-1 3 6z\" fill=\"#BFDCA8\"/>",
+  "ayam": "<ellipse cx=\"34\" cy=\"40\" rx=\"18\" ry=\"14\" fill=\"#FFFFFF\"/><circle cx=\"20\" cy=\"24\" r=\"9\" fill=\"#FFFFFF\"/><path d=\"M16 14c1-4 5-5 6-2 1-3 5-2 4 2z\" fill=\"#C8553D\"/><path d=\"M11 25l-6 2 6 2z\" fill=\"#F2B33D\"/><circle cx=\"19\" cy=\"22\" r=\"1.6\" fill=\"#16231C\"/><path d=\"M17 30c-2 2-1 5 1 5 2 0 2-3 0-5z\" fill=\"#C8553D\"/><path d=\"M44 30c8-6 12 2 8 8z\" fill=\"#FFFFFF\"/><path d=\"M30 53v6M38 53v6\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "ikan": "<path d=\"M10 32c8-12 26-14 36-2-10 12-28 10-36 2z\" fill=\"#3E7CB1\"/><path d=\"M44 30l12-10v24z\" fill=\"#3E7CB1\"/><circle cx=\"20\" cy=\"29\" r=\"2.5\" fill=\"#FFFFFF\"/><circle cx=\"20\" cy=\"29\" r=\"1.2\" fill=\"#16231C\"/><path d=\"M28 24c2 4 2 12 0 16\" fill=\"none\" stroke=\"#9CC9E8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "es": "<path d=\"M14 22l10-6 14 4v18l-10 6-14-4z\" fill=\"#9CC9E8\"/><path d=\"M14 22l10-6 14 4-10 6z\" fill=\"#FFFFFF\"/><path d=\"M28 26v18l10-6V20z\" fill=\"#7DB3DA\"/><path d=\"M32 34l8-5 12 3v14l-8 5-12-3z\" fill=\"#9CC9E8\"/><path d=\"M32 34l8-5 12 3-8 5z\" fill=\"#FFFFFF\"/>",
+  "gula": "<path d=\"M18 20h28l-3 34H21z\" fill=\"#FFFFFF\"/><rect x=\"16\" y=\"14\" width=\"32\" height=\"8\" rx=\"3\" fill=\"#9CC9E8\"/><rect x=\"22\" y=\"30\" width=\"20\" height=\"12\" rx=\"2\" fill=\"#3E7CB1\"/><path d=\"M26 36h12\" fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"26\" cy=\"58\" r=\"1.5\" fill=\"#9AA59D\"/><circle cx=\"32\" cy=\"59\" r=\"1.5\" fill=\"#9AA59D\"/>",
+  "pantai": "<rect x=\"0\" y=\"0\" width=\"64\" height=\"40\" rx=\"0\" fill=\"#9CC9E8\"/><circle cx=\"48\" cy=\"14\" r=\"7\" fill=\"#F2B33D\"/><rect x=\"0\" y=\"30\" width=\"64\" height=\"10\" rx=\"0\" fill=\"#3E7CB1\"/><path d=\"M0 38c10-3 20 3 32 0s22-3 32 0v26H0z\" fill=\"#F6DFA4\"/><path d=\"M16 52c0-10 2-18 6-24\" fill=\"none\" stroke=\"#8B5A3C\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M22 28c-8-4-14 0-16 4 6-3 10-3 16-4z\" fill=\"#1F6B47\"/><path d=\"M22 28c4-8 12-8 16-4-6-1-11 1-16 4z\" fill=\"#4E9A6E\"/>",
+  "rumah": "<path d=\"M10 30L32 12l22 18z\" fill=\"#C8553D\"/><rect x=\"14\" y=\"28\" width=\"36\" height=\"26\" rx=\"0\" fill=\"#F6DFA4\"/><rect x=\"28\" y=\"38\" width=\"9\" height=\"16\" rx=\"1\" fill=\"#8B5A3C\"/><rect x=\"18\" y=\"34\" width=\"7\" height=\"7\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"40\" y=\"34\" width=\"7\" height=\"7\" rx=\"1\" fill=\"#9CC9E8\"/>",
+  "toko": "<rect x=\"10\" y=\"26\" width=\"44\" height=\"28\" rx=\"0\" fill=\"#FFFFFF\"/><path d=\"M8 16h48l-2 12H10z\" fill=\"#C8553D\"/><path d=\"M14 16h6l-1 12h-6zM26 16h6v12h-6zM38 16h6l1 12h-6z\" fill=\"#FFFFFF\"/><rect x=\"16\" y=\"34\" width=\"14\" height=\"12\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"36\" y=\"34\" width=\"12\" height=\"20\" rx=\"1\" fill=\"#8B5A3C\"/>",
+  "pasar": "<path d=\"M6 20h52l-6 10H12z\" fill=\"#1F6B47\"/><path d=\"M14 20h8l-2 10h-8zM30 20h6v10h-6zM44 20h8l2 10h-8z\" fill=\"#BFDCA8\"/><rect x=\"10\" y=\"32\" width=\"44\" height=\"6\" rx=\"0\" fill=\"#8B5A3C\"/><circle cx=\"18\" cy=\"32\" r=\"4\" fill=\"#C8553D\"/><circle cx=\"26\" cy=\"31\" r=\"4\" fill=\"#E8873A\"/><circle cx=\"34\" cy=\"32\" r=\"4\" fill=\"#F2B33D\"/><circle cx=\"42\" cy=\"31\" r=\"4\" fill=\"#4E9A6E\"/><rect x=\"12\" y=\"38\" width=\"4\" height=\"18\" rx=\"0\" fill=\"#8B5A3C\"/><rect x=\"48\" y=\"38\" width=\"4\" height=\"18\" rx=\"0\" fill=\"#8B5A3C\"/>",
+  "warung": "<path d=\"M8 22h48l-4-8H12z\" fill=\"#8B5A3C\"/><rect x=\"12\" y=\"22\" width=\"40\" height=\"4\" rx=\"0\" fill=\"#C49A6C\"/><rect x=\"12\" y=\"26\" width=\"4\" height=\"26\" rx=\"0\" fill=\"#C49A6C\"/><rect x=\"48\" y=\"26\" width=\"4\" height=\"26\" rx=\"0\" fill=\"#C49A6C\"/><rect x=\"10\" y=\"38\" width=\"44\" height=\"8\" rx=\"2\" fill=\"#F6DFA4\"/><ellipse cx=\"24\" cy=\"36\" rx=\"6\" ry=\"3\" fill=\"#FFFFFF\"/><ellipse cx=\"40\" cy=\"36\" rx=\"6\" ry=\"3\" fill=\"#FFFFFF\"/><circle cx=\"24\" cy=\"34\" r=\"2\" fill=\"#E8873A\"/><circle cx=\"40\" cy=\"34\" r=\"2\" fill=\"#C8553D\"/>",
+  "hotel": "<rect x=\"16\" y=\"10\" width=\"32\" height=\"46\" rx=\"2\" fill=\"#3E7CB1\"/><rect x=\"20\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"20\" y=\"25\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"20\" y=\"34\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"29\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"29\" y=\"25\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"29\" y=\"34\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"38\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"38\" y=\"25\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"38\" y=\"34\" width=\"6\" height=\"6\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"27\" y=\"44\" width=\"10\" height=\"12\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"10\" y=\"56\" width=\"44\" height=\"3\" rx=\"0\" fill=\"#9AA59D\"/>",
+  "apotek": "<rect x=\"14\" y=\"18\" width=\"36\" height=\"38\" rx=\"3\" fill=\"#FFFFFF\"/><rect x=\"14\" y=\"14\" width=\"36\" height=\"8\" rx=\"3\" fill=\"#1F6B47\"/><rect x=\"28\" y=\"28\" width=\"8\" height=\"20\" rx=\"0\" fill=\"#1F6B47\"/><rect x=\"22\" y=\"34\" width=\"20\" height=\"8\" rx=\"0\" fill=\"#1F6B47\"/>",
+  "rumah sakit": "<rect x=\"10\" y=\"20\" width=\"44\" height=\"36\" rx=\"2\" fill=\"#FFFFFF\"/><rect x=\"10\" y=\"16\" width=\"44\" height=\"6\" rx=\"2\" fill=\"#DCD8CC\"/><rect x=\"26\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\" fill=\"#C8553D\"/><rect x=\"30\" y=\"10\" width=\"4\" height=\"8\" rx=\"0\" fill=\"#FFFFFF\"/><rect x=\"28\" y=\"12\" width=\"8\" height=\"4\" rx=\"0\" fill=\"#FFFFFF\"/><rect x=\"16\" y=\"28\" width=\"8\" height=\"8\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"40\" y=\"28\" width=\"8\" height=\"8\" rx=\"1\" fill=\"#9CC9E8\"/><rect x=\"27\" y=\"40\" width=\"10\" height=\"16\" rx=\"1\" fill=\"#3E7CB1\"/>",
+  "bandara": "<path d=\"M6 34l20-4 10-20h6l-4 20 18-2 4-6h4l-2 10 2 10h-4l-4-6-18-2 4 20h-6L26 34 6 30z\" fill=\"#3E7CB1\"/><circle cx=\"38\" cy=\"24\" r=\"1.5\" fill=\"#FFFFFF\"/><circle cx=\"42\" cy=\"24\" r=\"1.5\" fill=\"#FFFFFF\"/>",
+  "pura": "<path d=\"M32 6l6 8H26z\" fill=\"#C8553D\"/><rect x=\"24\" y=\"14\" width=\"16\" height=\"4\" rx=\"0\" fill=\"#2B211C\"/><path d=\"M22 18h20l-2 6H24z\" fill=\"#C8553D\"/><rect x=\"22\" y=\"24\" width=\"20\" height=\"4\" rx=\"0\" fill=\"#2B211C\"/><path d=\"M18 28h28l-3 6H21z\" fill=\"#C8553D\"/><rect x=\"20\" y=\"34\" width=\"24\" height=\"22\" rx=\"0\" fill=\"#9AA59D\"/><rect x=\"28\" y=\"42\" width=\"8\" height=\"14\" rx=\"4\" fill=\"#2B211C\"/><rect x=\"14\" y=\"56\" width=\"36\" height=\"4\" rx=\"0\" fill=\"#9AA59D\"/>",
+  "toilet": "<rect x=\"16\" y=\"10\" width=\"22\" height=\"16\" rx=\"3\" fill=\"#FFFFFF\"/><rect x=\"18\" y=\"26\" width=\"30\" height=\"6\" rx=\"3\" fill=\"#FFFFFF\"/><path d=\"M20 32h26c0 8-6 12-12 12h-4c-6 0-10-4-10-12z\" fill=\"#FFFFFF\"/><rect x=\"26\" y=\"44\" width=\"12\" height=\"10\" rx=\"0\" fill=\"#FFFFFF\"/><ellipse cx=\"33\" cy=\"29\" rx=\"12\" ry=\"2\" fill=\"#DCD8CC\"/><rect x=\"30\" y=\"14\" width=\"6\" height=\"2\" rx=\"1\" fill=\"#DCD8CC\"/>",
+  "ATM": "<rect x=\"14\" y=\"8\" width=\"36\" height=\"48\" rx=\"4\" fill=\"#9AA59D\"/><rect x=\"19\" y=\"13\" width=\"26\" height=\"16\" rx=\"2\" fill=\"#9CC9E8\"/><rect x=\"20\" y=\"34\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"29\" y=\"34\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"38\" y=\"34\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"20\" y=\"40\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"29\" y=\"40\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"38\" y=\"40\" width=\"6\" height=\"4\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"22\" y=\"48\" width=\"20\" height=\"3\" rx=\"1\" fill=\"#2B211C\"/><rect x=\"26\" y=\"50\" width=\"12\" height=\"8\" rx=\"1\" fill=\"#1F6B47\"/>",
+  "motor": "<circle cx=\"14\" cy=\"46\" r=\"8\" fill=\"#2B211C\"/><circle cx=\"14\" cy=\"46\" r=\"3.5\" fill=\"#9AA59D\"/><circle cx=\"50\" cy=\"46\" r=\"8\" fill=\"#2B211C\"/><circle cx=\"50\" cy=\"46\" r=\"3.5\" fill=\"#9AA59D\"/><path d=\"M8 44c0-7 5-11 12-11h10l6-10h5l-6 12c8 0 14 4 15 9z\" fill=\"#C8553D\"/><rect x=\"16\" y=\"27\" width=\"16\" height=\"5\" rx=\"2\" fill=\"#2B211C\"/><path d=\"M41 23l3-10\" fill=\"none\" stroke=\"#9AA59D\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M40 13h8\" fill=\"none\" stroke=\"#2B211C\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"24\" y=\"40\" width=\"12\" height=\"4\" rx=\"1\" fill=\"#2B211C\"/>",
+  "mobil": "<path d=\"M8 40v-6l6-12h30l10 12h4v6z\" fill=\"#3E7CB1\"/><path d=\"M18 24h10v10H14zM32 24h10l8 10H32z\" fill=\"#9CC9E8\"/><circle cx=\"18\" cy=\"42\" r=\"7\" fill=\"#2B211C\"/><circle cx=\"18\" cy=\"42\" r=\"3\" fill=\"#9AA59D\"/><circle cx=\"46\" cy=\"42\" r=\"7\" fill=\"#2B211C\"/><circle cx=\"46\" cy=\"42\" r=\"3\" fill=\"#9AA59D\"/>",
+  "helm": "<path d=\"M10 40a22 22 0 0 1 44 0z\" fill=\"#1F6B47\"/><rect x=\"8\" y=\"38\" width=\"48\" height=\"6\" rx=\"3\" fill=\"#2B211C\"/><path d=\"M22 26h24v10H22z\" fill=\"#9CC9E8\"/><path d=\"M14 30c4-10 14-14 22-14\" fill=\"none\" stroke=\"#4E9A6E\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "kunci": "<circle cx=\"22\" cy=\"32\" r=\"12\" fill=\"#F2B33D\"/><circle cx=\"22\" cy=\"32\" r=\"5\" fill=\"#FFFFFF\"/><rect x=\"32\" y=\"29\" width=\"24\" height=\"6\" rx=\"2\" fill=\"#F2B33D\"/><rect x=\"46\" y=\"35\" width=\"4\" height=\"7\" rx=\"1\" fill=\"#F2B33D\"/><rect x=\"52\" y=\"35\" width=\"4\" height=\"5\" rx=\"1\" fill=\"#F2B33D\"/>",
+  "uang": "<rect x=\"8\" y=\"18\" width=\"48\" height=\"28\" rx=\"3\" fill=\"#4E9A6E\"/><rect x=\"12\" y=\"22\" width=\"40\" height=\"20\" rx=\"2\" fill=\"#BFDCA8\"/><circle cx=\"32\" cy=\"32\" r=\"7\" fill=\"#4E9A6E\"/><rect x=\"14\" y=\"26\" width=\"6\" height=\"3\" rx=\"1\" fill=\"#4E9A6E\"/><rect x=\"44\" y=\"36\" width=\"6\" height=\"3\" rx=\"1\" fill=\"#4E9A6E\"/><rect x=\"4\" y=\"24\" width=\"48\" height=\"28\" rx=\"3\" fill=\"#1F6B47\"/><rect x=\"8\" y=\"28\" width=\"40\" height=\"20\" rx=\"2\" fill=\"#BFDCA8\"/><circle cx=\"28\" cy=\"38\" r=\"7\" fill=\"#1F6B47\"/>",
+  "tas": "<path d=\"M22 22v-6a10 10 0 0 1 20 0v6\" fill=\"none\" stroke=\"#8B5A3C\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"12\" y=\"22\" width=\"40\" height=\"32\" rx=\"6\" fill=\"#C49A6C\"/><rect x=\"12\" y=\"30\" width=\"40\" height=\"6\" rx=\"0\" fill=\"#8B5A3C\"/><rect x=\"28\" y=\"32\" width=\"8\" height=\"8\" rx=\"2\" fill=\"#F2B33D\"/>",
+  "handuk": "<rect x=\"18\" y=\"8\" width=\"28\" height=\"48\" rx=\"4\" fill=\"#9CC9E8\"/><rect x=\"18\" y=\"42\" width=\"28\" height=\"4\" rx=\"0\" fill=\"#3E7CB1\"/><rect x=\"18\" y=\"48\" width=\"28\" height=\"3\" rx=\"0\" fill=\"#3E7CB1\"/><rect x=\"14\" y=\"8\" width=\"36\" height=\"6\" rx=\"3\" fill=\"#9AA59D\"/>",
+  "baju": "<path d=\"M22 10l-14 8 6 12 6-3v27h24V27l6 3 6-12-14-8c-2 5-6 7-10 7s-8-2-10-7z\" fill=\"#3E7CB1\"/><path d=\"M26 11c2 3 4 4 6 4s4-1 6-4\" fill=\"#9CC9E8\"/>",
+  "jam": "<circle cx=\"32\" cy=\"32\" r=\"24\" fill=\"#FFFFFF\"/><circle cx=\"32\" cy=\"32\" r=\"20\" fill=\"#F6DFA4\"/><path d=\"M32 32V18M32 32l9 6\" fill=\"none\" stroke=\"#16231C\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"32\" cy=\"32\" r=\"2.5\" fill=\"#C8553D\"/><circle cx=\"32\" cy=\"15\" r=\"1.8\" fill=\"#9AA59D\"/><circle cx=\"49\" cy=\"32\" r=\"1.8\" fill=\"#9AA59D\"/><circle cx=\"32\" cy=\"49\" r=\"1.8\" fill=\"#9AA59D\"/><circle cx=\"15\" cy=\"32\" r=\"1.8\" fill=\"#9AA59D\"/>",
+  "meja": "<rect x=\"6\" y=\"22\" width=\"52\" height=\"7\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"10\" y=\"29\" width=\"5\" height=\"26\" rx=\"0\" fill=\"#C49A6C\"/><rect x=\"49\" y=\"29\" width=\"5\" height=\"26\" rx=\"0\" fill=\"#C49A6C\"/><rect x=\"14\" y=\"29\" width=\"36\" height=\"4\" rx=\"0\" fill=\"#C49A6C\"/>",
+  "kursi": "<rect x=\"18\" y=\"8\" width=\"6\" height=\"48\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"18\" y=\"10\" width=\"26\" height=\"6\" rx=\"2\" fill=\"#C49A6C\"/><rect x=\"18\" y=\"20\" width=\"26\" height=\"5\" rx=\"2\" fill=\"#C49A6C\"/><rect x=\"18\" y=\"32\" width=\"30\" height=\"7\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"42\" y=\"39\" width=\"5\" height=\"17\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"18\" y=\"39\" width=\"5\" height=\"17\" rx=\"2\" fill=\"#8B5A3C\"/>",
+  "tempat tidur": "<rect x=\"6\" y=\"20\" width=\"8\" height=\"36\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"14\" y=\"34\" width=\"44\" height=\"12\" rx=\"3\" fill=\"#9CC9E8\"/><rect x=\"16\" y=\"28\" width=\"14\" height=\"8\" rx=\"3\" fill=\"#FFFFFF\"/><rect x=\"26\" y=\"30\" width=\"32\" height=\"8\" rx=\"3\" fill=\"#3E7CB1\"/><rect x=\"14\" y=\"46\" width=\"44\" height=\"4\" rx=\"0\" fill=\"#8B5A3C\"/><rect x=\"52\" y=\"46\" width=\"6\" height=\"10\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"14\" y=\"46\" width=\"5\" height=\"10\" rx=\"0\" fill=\"#8B5A3C\"/>",
+  "pintu": "<rect x=\"16\" y=\"6\" width=\"32\" height=\"52\" rx=\"2\" fill=\"#8B5A3C\"/><rect x=\"20\" y=\"10\" width=\"24\" height=\"20\" rx=\"2\" fill=\"#C49A6C\"/><rect x=\"20\" y=\"34\" width=\"24\" height=\"20\" rx=\"2\" fill=\"#C49A6C\"/><circle cx=\"42\" cy=\"32\" r=\"2.5\" fill=\"#F2B33D\"/><rect x=\"10\" y=\"58\" width=\"44\" height=\"3\" rx=\"0\" fill=\"#9AA59D\"/>",
+  "jendela": "<rect x=\"10\" y=\"10\" width=\"44\" height=\"44\" rx=\"3\" fill=\"#FFFFFF\"/><rect x=\"14\" y=\"14\" width=\"17\" height=\"17\" rx=\"0\" fill=\"#9CC9E8\"/><rect x=\"33\" y=\"14\" width=\"17\" height=\"17\" rx=\"0\" fill=\"#9CC9E8\"/><rect x=\"14\" y=\"33\" width=\"17\" height=\"17\" rx=\"0\" fill=\"#9CC9E8\"/><rect x=\"33\" y=\"33\" width=\"17\" height=\"17\" rx=\"0\" fill=\"#9CC9E8\"/><path d=\"M14 14l10 0-10 10z\" fill=\"#FFFFFF\"/>",
+  "lampu": "<path d=\"M20 10h24l8 22H12z\" fill=\"#F2B33D\"/><rect x=\"30\" y=\"32\" width=\"4\" height=\"20\" rx=\"0\" fill=\"#9AA59D\"/><ellipse cx=\"32\" cy=\"54\" rx=\"12\" ry=\"4\" fill=\"#9AA59D\"/><ellipse cx=\"32\" cy=\"32\" rx=\"20\" ry=\"2\" fill=\"#F6DFA4\"/>",
+  "buku": "<path d=\"M32 14c-6-4-16-4-24-2v40c8-2 18-2 24 2z\" fill=\"#FFFFFF\"/><path d=\"M32 14c6-4 16-4 24-2v40c-8-2-18-2-24 2z\" fill=\"#DCD8CC\"/><rect x=\"31\" y=\"14\" width=\"2\" height=\"42\" rx=\"0\" fill=\"#1F6B47\"/><path d=\"M13 22h12M13 28h12M13 34h10M39 22h12M39 28h12\" fill=\"none\" stroke=\"#9AA59D\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "matahari": "<circle cx=\"32\" cy=\"32\" r=\"12\" fill=\"#F2B33D\"/><path d=\"M48.0 32.0L56.0 32.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M16.0 32.0L8.0 32.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M32.0 48.0L32.0 56.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M32.0 16.0L32.0 8.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M43.4 43.4L49.0 49.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M20.6 43.4L15.0 49.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M43.4 20.6L49.0 15.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M20.6 20.6L15.0 15.0\" fill=\"none\" stroke=\"#F2B33D\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "hujan": "<path d=\"M16 34a10 10 0 0 1 2-20 14 14 0 0 1 26 2 9 9 0 0 1 4 18z\" fill=\"#9AA59D\"/><path d=\"M20 42l-3 8M30 42l-3 8M40 42l-3 8M25 52l-2 6M35 52l-2 6\" fill=\"none\" stroke=\"#3E7CB1\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "gunung": "<path d=\"M2 54L24 16l10 14 6-8 22 32z\" fill=\"#1F6B47\"/><path d=\"M24 16l6 10-4 2-4-3-4 4z\" fill=\"#FFFFFF\"/><path d=\"M40 22l4 6-3 1-3-2z\" fill=\"#BFDCA8\"/><circle cx=\"50\" cy=\"12\" r=\"5\" fill=\"#F2B33D\"/>",
+  "laut": "<rect x=\"0\" y=\"0\" width=\"64\" height=\"64\" rx=\"0\" fill=\"#9CC9E8\"/><path d=\"M0 30c8-4 16 4 24 0s16-4 24 0 12 4 16 2v32H0z\" fill=\"#3E7CB1\"/><path d=\"M0 42c8-4 16 4 24 0s16-4 24 0 12 4 16 2v20H0z\" fill=\"#2E6593\"/><ellipse cx=\"44\" cy=\"26\" rx=\"6\" ry=\"2\" fill=\"#FFFFFF\"/>",
+  "pohon": "<rect x=\"28\" y=\"34\" width=\"8\" height=\"22\" rx=\"2\" fill=\"#8B5A3C\"/><circle cx=\"32\" cy=\"22\" r=\"14\" fill=\"#1F6B47\"/><circle cx=\"20\" cy=\"30\" r=\"10\" fill=\"#4E9A6E\"/><circle cx=\"44\" cy=\"30\" r=\"10\" fill=\"#4E9A6E\"/><circle cx=\"32\" cy=\"32\" r=\"10\" fill=\"#1F6B47\"/>",
+  "kucing": "<ellipse cx=\"34\" cy=\"44\" rx=\"16\" ry=\"12\" fill=\"#E8873A\"/><circle cx=\"22\" cy=\"28\" r=\"11\" fill=\"#E8873A\"/><path d=\"M13 22l1-10 7 6zM31 22l-1-10-7 6z\" fill=\"#E8873A\"/><circle cx=\"18\" cy=\"27\" r=\"1.8\" fill=\"#16231C\"/><circle cx=\"26\" cy=\"27\" r=\"1.8\" fill=\"#16231C\"/><path d=\"M21 31l1 1 1-1z\" fill=\"#E9A3A0\"/><path d=\"M50 44c6-2 6-12 0-14\" fill=\"none\" stroke=\"#E8873A\" stroke-width=\"4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "monyet": "<circle cx=\"32\" cy=\"34\" r=\"16\" fill=\"#8B5A3C\"/><circle cx=\"16\" cy=\"30\" r=\"6\" fill=\"#8B5A3C\"/><circle cx=\"48\" cy=\"30\" r=\"6\" fill=\"#8B5A3C\"/><circle cx=\"16\" cy=\"30\" r=\"3\" fill=\"#C49A6C\"/><circle cx=\"48\" cy=\"30\" r=\"3\" fill=\"#C49A6C\"/><ellipse cx=\"32\" cy=\"38\" rx=\"11\" ry=\"10\" fill=\"#C49A6C\"/><circle cx=\"27\" cy=\"33\" r=\"2\" fill=\"#16231C\"/><circle cx=\"37\" cy=\"33\" r=\"2\" fill=\"#16231C\"/><path d=\"M28 42c2 2 6 2 8 0\" fill=\"none\" stroke=\"#16231C\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "bunga": "<path d=\"M32 36v22\" fill=\"none\" stroke=\"#1F6B47\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M32 50c-8-2-12-8-10-12 6 2 10 6 10 12z\" fill=\"#4E9A6E\"/><circle cx=\"41\" cy=\"26\" r=\"7\" fill=\"#E9A3A0\"/><circle cx=\"23\" cy=\"26\" r=\"7\" fill=\"#E9A3A0\"/><circle cx=\"32\" cy=\"35\" r=\"7\" fill=\"#E9A3A0\"/><circle cx=\"32\" cy=\"17\" r=\"7\" fill=\"#E9A3A0\"/><circle cx=\"32\" cy=\"26\" r=\"6\" fill=\"#F2B33D\"/>",
+  "bensin": "<rect x=\"14\" y=\"12\" width=\"26\" height=\"44\" rx=\"3\" fill=\"#C8553D\"/><rect x=\"18\" y=\"18\" width=\"18\" height=\"12\" rx=\"2\" fill=\"#FFFFFF\"/><path d=\"M22 24h10\" fill=\"#C8553D\"/><path d=\"M40 20h6v20a3 3 0 0 0 6 0V26l-4-6\" fill=\"none\" stroke=\"#2B211C\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><rect x=\"12\" y=\"54\" width=\"30\" height=\"4\" rx=\"1\" fill=\"#9AA59D\"/>",
+  "piring": "<ellipse cx=\"32\" cy=\"36\" rx=\"26\" ry=\"14\" fill=\"#FFFFFF\"/><ellipse cx=\"32\" cy=\"34\" rx=\"17\" ry=\"8\" fill=\"#DCD8CC\"/><ellipse cx=\"32\" cy=\"35\" rx=\"26\" ry=\"14\" fill=\"none\"/>",
+  "gelas": "<path d=\"M20 12h24l-3 42H23z\" fill=\"#9CC9E8\"/><path d=\"M22 26h20l-2 26H24z\" fill=\"#3E7CB1\"/><rect x=\"20\" y=\"10\" width=\"24\" height=\"3\" rx=\"1\" fill=\"#FFFFFF\"/>",
+  "sendok": "<ellipse cx=\"32\" cy=\"18\" rx=\"9\" ry=\"12\" fill=\"#9AA59D\"/><ellipse cx=\"32\" cy=\"17\" rx=\"6\" ry=\"9\" fill=\"#DCD8CC\"/><rect x=\"30\" y=\"28\" width=\"4\" height=\"28\" rx=\"2\" fill=\"#9AA59D\"/>",
+  "botol": "<rect x=\"27\" y=\"6\" width=\"10\" height=\"6\" rx=\"1\" fill=\"#1F6B47\"/><path d=\"M26 12h12v6l6 8v28a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4V26l6-8z\" fill=\"#4E9A6E\"/><rect x=\"20\" y=\"32\" width=\"24\" height=\"12\" rx=\"0\" fill=\"#FFFFFF\"/>",
+  "dokter": "<circle cx=\"32\" cy=\"20\" r=\"10\" fill=\"#C99368\"/><path d=\"M22 14a10 10 0 0 1 20 0c-4-3-16-3-20 0z\" fill=\"#2B211C\"/><path d=\"M12 60c0-14 8-22 20-22s20 8 20 22z\" fill=\"#FFFFFF\"/><path d=\"M28 38l4 8 4-8z\" fill=\"#9CC9E8\"/><path d=\"M24 42c-2 8 2 12 6 10\" fill=\"none\" stroke=\"#9AA59D\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"30\" cy=\"52\" r=\"2.5\" fill=\"#9AA59D\"/>",
+  "obat": "<rect x=\"10\" y=\"14\" width=\"22\" height=\"10\" rx=\"5\" fill=\"#C8553D\"/><rect x=\"21\" y=\"14\" width=\"11\" height=\"10\" rx=\"5\" fill=\"#FFFFFF\"/><rect x=\"21\" y=\"14\" width=\"5\" height=\"10\" rx=\"0\" fill=\"#FFFFFF\"/><rect x=\"20\" y=\"14\" width=\"2\" height=\"10\" rx=\"0\" fill=\"#C8553D\"/><rect x=\"30\" y=\"30\" width=\"26\" height=\"22\" rx=\"4\" fill=\"#9CC9E8\"/><circle cx=\"37\" cy=\"37\" r=\"2.5\" fill=\"#FFFFFF\"/><circle cx=\"37\" cy=\"45\" r=\"2.5\" fill=\"#FFFFFF\"/><circle cx=\"43\" cy=\"37\" r=\"2.5\" fill=\"#FFFFFF\"/><circle cx=\"43\" cy=\"45\" r=\"2.5\" fill=\"#FFFFFF\"/><circle cx=\"49\" cy=\"37\" r=\"2.5\" fill=\"#FFFFFF\"/><circle cx=\"49\" cy=\"45\" r=\"2.5\" fill=\"#FFFFFF\"/>",
+  "ombak": "<rect x=\"0\" y=\"0\" width=\"64\" height=\"64\" rx=\"0\" fill=\"#9CC9E8\"/><path d=\"M0 44c6-18 22-26 34-20 6 3 8 10 2 12-4 1-6-3-3-5-8-2-14 6-12 13H0z\" fill=\"#3E7CB1\"/><path d=\"M0 50c10-4 20 4 32 0s22-4 32 0v14H0z\" fill=\"#2E6593\"/><path d=\"M34 24c6 3 8 10 2 12\" fill=\"#FFFFFF\"/>",
+  "mandi": "<rect x=\"8\" y=\"30\" width=\"48\" height=\"18\" rx=\"8\" fill=\"#FFFFFF\"/><rect x=\"10\" y=\"32\" width=\"44\" height=\"8\" rx=\"4\" fill=\"#9CC9E8\"/><path d=\"M50 30V12a4 4 0 0 0-8 0\" fill=\"none\" stroke=\"#9AA59D\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M40 16l-4 4\" fill=\"none\" stroke=\"#9AA59D\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><circle cx=\"36\" cy=\"24\" r=\"1.5\" fill=\"#3E7CB1\"/><circle cx=\"33\" cy=\"27\" r=\"1.5\" fill=\"#3E7CB1\"/><rect x=\"14\" y=\"48\" width=\"4\" height=\"6\" rx=\"1\" fill=\"#9AA59D\"/><rect x=\"46\" y=\"48\" width=\"4\" height=\"6\" rx=\"1\" fill=\"#9AA59D\"/>",
+  "kamar": "<rect x=\"4\" y=\"8\" width=\"56\" height=\"48\" rx=\"3\" fill=\"#F6DFA4\"/><rect x=\"10\" y=\"32\" width=\"36\" height=\"10\" rx=\"3\" fill=\"#9CC9E8\"/><rect x=\"12\" y=\"28\" width=\"10\" height=\"6\" rx=\"2\" fill=\"#FFFFFF\"/><rect x=\"10\" y=\"42\" width=\"36\" height=\"3\" rx=\"0\" fill=\"#8B5A3C\"/><rect x=\"44\" y=\"14\" width=\"10\" height=\"12\" rx=\"1\" fill=\"#FFFFFF\"/><rect x=\"45\" y=\"15\" width=\"8\" height=\"10\" rx=\"1\" fill=\"#9CC9E8\"/>"
+};
+export const pictureFor = (idn) => WORD_PICTURES[String(idn || "").trim().toLowerCase()] || WORD_PICTURES[String(idn || "").trim()] || null;
+export function WordPicture({ word, size = 64 }) {
+  const svg = pictureFor(word);
+  if (!svg) return null;
+  const src = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${svg}</svg>`)}`;
+  return <img data-word-picture src={src} alt="" width={size} height={size} style={{ width: size, height: size, borderRadius: Math.round(size * 0.22), background: "#EEF4EF", flexShrink: 0, display: "block" }} />;
+}
+
 // Each local is drawn in the same simple style as Toki.
 const SCENE_LOOKS = {
   ani: { bg: "#D7E8F2", shirt: "#3E7CB1", skin: "#C99368", hair: "long", glasses: true },
@@ -2166,7 +2280,7 @@ function MicMeter({ active, live, peakRef }) {
   return (
     <div style={{ marginTop: 10 }}>
       <canvas ref={canvasRef} data-mic-meter="live" aria-label="Microphone level" style={{ width: "100%", height: 56, display: "block", borderRadius: 14, background: "#FFFFFF", border: "1px solid #E3E0D5" }} />
-      {quiet ? <div style={{ color: "#7A4F00", fontSize: 13, marginTop: 6, textAlign: "center" }}>🔇 Speak a bit louder — or move closer to the phone</div> : null}
+      {quiet ? <div style={{ color: "#7A4F00", fontSize: 13, marginTop: 6, textAlign: "center" }}><Icon name="speaker" size={18} style={{ marginRight: 6 }} />Speak a bit louder — or move closer to the phone</div> : null}
     </div>
   );
 }
@@ -2199,7 +2313,7 @@ class AppErrorBoundary extends React.Component {
     return (
       <div style={{ ...styles.page, padding: 20 }}>
         <div style={styles.card}>
-          <h2 style={{ marginTop: 0 }}>😕 Something went wrong</h2>
+          <h2 style={{ marginTop: 0 }}>Something went wrong</h2>
           <p style={styles.muted}>Your progress is safe. Tap below to go back to Home.</p>
           <button style={{ ...styles.primary, width: "100%" }} onClick={this.unstick}>Get me unstuck</button>
           <p style={{ ...styles.muted, fontSize: 12, marginTop: 14, wordBreak: "break-word" }}>Error (send this to the developer): {String(this.state.error?.message || this.state.error)} · v{APP_VERSION}</p>
@@ -2519,7 +2633,11 @@ function BaliBahasaApp() {
   const mission = missionOn(today);
   const yesterdayKey = addDays(-1, today);
   const missionYesterday = missionOn(yesterdayKey);
-  const [missionFollow, setMissionFollow] = useState(null); // { step: "word", how } while answering Toki
+  const [missionFollow, setMissionFollow] = useState(null);
+  const [homePanel, setHomePanel] = useState(null); // which Home tile is open
+  const [topicsView, setTopicsView] = useState("topics"); // Topics tab section
+  const [topicSheet, setTopicSheet] = useState(null); // topic whose practice options are open
+  const [meView, setMeView] = useState("progress"); // Me tab: progress | settings // { step: "word", how } while answering Toki
   const [heardDraft, setHeardDraft] = useState({ idn: "", eng: "" });
   const [heardNote, setHeardNote] = useState("");
   const doubleXpActive = (user.doubleXpUntil || 0) > nowMs;
@@ -2549,7 +2667,7 @@ function BaliBahasaApp() {
     const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     if (hhmm < (user.reminderTime || "19:00")) return;
     const left = Math.max(0, dailyGoal - dailyXp);
-    const body = user.dayStreak ? `${left} XP to keep your ${user.dayStreak}-day streak 🔥` : `${left} XP to hit today's goal`;
+    const body = user.dayStreak ? `${left} XP to keep your ${user.dayStreak}-day streak ` : `${left} XP to hit today's goal`;
     try {
       if ("Notification" in window && Notification.permission === "granted") {
         const show = () => new Notification("Kawani", { body, tag: "daily-reminder" });
@@ -2780,11 +2898,11 @@ function BaliBahasaApp() {
 
   /* ---------- audio ---------- */
 
-  const playSound = (type) => {
+  const playSound = (type, volume = 0.45) => {
     if (user.muted) return;
     try {
       const audio = new Audio(`/sounds/${type}.mp3`);
-      audio.volume = 0.45;
+      audio.volume = volume;
       audio.play().catch(() => {});
     } catch { /* ignore */ }
   };
@@ -2875,7 +2993,11 @@ function BaliBahasaApp() {
   };
 
   useEffect(() => {
-    if (user.activeTab === "train" && (current?.type === "listening" || current?.type === "speak")) speak(current.prompt, current.lines ? DIALOGUE_RATE : NORMAL_RATE);
+    if (user.activeTab !== "train" || !current || user.feedback) return;
+    if (current.type === "listening" || current.type === "speak") speak(current.prompt, current.lines ? DIALOGUE_RATE : NORMAL_RATE);
+    // Indonesian on screen is read out too, so you rarely need to tap play (turn off in Settings).
+    else if (user.autoPlayPrompt !== false && (current.type === "word-choice" || current.type === "word-id-en")) speak(current.prompt);
+    else if (user.autoPlayPrompt !== false && current.type === "conversation" && current.theySay) speak(current.theySay);
   }, [current?.id, drillNonce, user.activeTab]);
 
   /* ---------- flow control ---------- */
@@ -3240,7 +3362,7 @@ function BaliBahasaApp() {
     }
     const next = chooseNext(freshPool, user.drillStats, current?.id, user.reviewSchedule, user.currentFlow === "review", recentIds, pickOpts);
     if (!next) {
-      const done = user.currentFlow === "review" ? "Reviews done for today 🎉" : user.currentFlow === "weak" ? "No weak items left 💪" : "Nothing left here";
+      const done = user.currentFlow === "review" ? "Reviews done for today " : user.currentFlow === "weak" ? "No weak items left " : "Nothing left here";
       updateUser({ activeTab: "learn", feedback: { ok: true, text: done, explanation: "Continue your level path or pick a topic." } });
       return;
     }
@@ -4108,16 +4230,16 @@ function BaliBahasaApp() {
       }
 
       const notes = [
-        retrying ? "🔁 It'll come back tomorrow so it sticks." : "",
+        retrying ? "It'll come back tomorrow so it sticks." : "",
         result.typo ? `You wrote: ${answer}` : "",
         speech ? `We heard: "${answer}"${speakAttempts ? ` (attempt ${speakAttempts + 1})` : ""}` : "",
         current.explanation,
         styleNote(current, answer, speakingStyle),
-        wotdBonus ? `⭐ Word of the day bonus +${WOTD_XP} XP` : "",
-        isCheckpoint ? "📝 Checkpoint counted towards your level test" : "",
-        isSpot ? "🔍 Still know it — it stays out of your lessons." : "",
-        nextStage === "next-part" ? `✅ Part ${partNo} of ${partCount} complete — on to Part ${partNo + 1}: new words!` : nextStage ? `✅ Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
-        !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${opts.tap ? "" : finalGrade === 4 ? " — quick and sure 💨" : finalGrade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
+        wotdBonus ? `Word of the day bonus +${WOTD_XP} XP` : "",
+        isCheckpoint ? "Checkpoint counted towards your level test" : "",
+        isSpot ? "Still know it — it stays out of your lessons." : "",
+        nextStage === "next-part" ? `Part ${partNo} of ${partCount} complete — on to Part ${partNo + 1}: new words!` : nextStage ? `Stage complete — next up: ${STAGE_LABELS[nextStage]}` : "",
+        !isFlash && user.currentFlow !== "placement" ? `⏱ Next review in ${statsPatch.reviewSchedule[statsId].interval} day${statsPatch.reviewSchedule[statsId].interval === 1 ? "" : "s"}${opts.tap ? "" : finalGrade === 4 ? " — quick and sure " : finalGrade === 2 ? " — a bit shaky, so sooner" : ""}` : ""
       ].filter(Boolean);
 
       updateUser({
@@ -4138,11 +4260,11 @@ function BaliBahasaApp() {
         celebrations,
         milestonesShown: [...(user.milestonesShown || []), ...newMilestones],
         ...(wotdBonus ? { wotdDoneDate: today } : {}),
-        feedback: { ok: true, chosen, speech: speech ? { score: speech.score, words: speech.words } : null, text: `${retrying ? "Got it on the second try" : isFlash ? "Nice" : speech ? `${SPEECH_SCORE_LABELS[speech.score]} — ${speech.score}/5` : isSpeak ? "Said it — nice" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " ⚡" : ""}${combo >= 3 ? ` · 🔥 x${combo}` : ""}`, explanation: notes.join("\n") },
+        feedback: { ok: true, chosen, speech: speech ? { score: speech.score, words: speech.words } : null, text: `${retrying ? "Got it on the second try" : isFlash ? "Nice" : speech ? `${SPEECH_SCORE_LABELS[speech.score]} — ${speech.score}/5` : isSpeak ? "Said it — nice" : result.typo ? "Correct (small typo)" : "Correct"} · +${gained} XP${doubleXpActive ? " " : ""}${combo >= 3 ? ` · x${combo}` : ""}`, explanation: notes.join("\n") },
         lastCorrectAnswer: current.answers[0],
         learningStage: nextStage === "next-part" ? "word-choice" : nextStage || user.learningStage
       });
-      playSound(daily.goalHit ? "level-up" : "correct");
+      playSound(daily.goalHit ? "level-up" : "correct", daily.goalHit ? 0.45 : 0.28); // soft tick for each right answer
       buzz(daily.goalHit ? [40, 30, 40, 30, 80] : 25);
       if (user.autoPlayAnswer) speak(answerPair(current).idn);
       setDraftInput("");
@@ -4177,8 +4299,8 @@ function BaliBahasaApp() {
           chosen,
           text: isFlash ? "No worries — it'll come back soon" : isSpeak ? "Not quite — try once more" : showOnly ? "Answer shown" : "Not quite",
           explanation: [
-            isSpot ? "🔍 Moved back into your lessons so it sticks." : "",
-            shieldUsed ? `🛡️ Combo shield used — your x${user.combo} combo is safe` : "",
+            isSpot ? "Moved back into your lessons so it sticks." : "",
+            shieldUsed ? `Combo shield used — your x${user.combo} combo is safe` : "",
             isFlash ? "" : isSpeak ? (answer ? `We heard: "${answer}"` : "") : showOnly ? "" : `You ${current.optionSource ? "chose" : "wrote"}: ${answer || "—"}`,
             `Correct: ${current.answers[0]}`,
             isSpeak ? "Listen again, then say it slowly. Or tap Next to move on." : showOnly ? "Added to your weak items for extra practice." : current.optionSource || isFlash ? "" : diffHint(answer, current.answers[0]),
@@ -4453,7 +4575,7 @@ function BaliBahasaApp() {
       g.fillText("words of Bahasa Indonesia", 540, 680);
       g.fillStyle = "#F2B33D";
       g.font = "bold 56px Arial";
-      g.fillText(`🔥 ${user.dayStreak || 0}-day streak`, 540, 820);
+      g.fillText(`${user.dayStreak || 0}-day streak`, 540, 820);
       g.fillStyle = "#CFE3D6";
       g.font = "40px Arial";
       g.fillText(activeProfile, 540, 940);
@@ -4512,13 +4634,13 @@ function BaliBahasaApp() {
         <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800 }}>ANSWER</div>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
           <div style={{ flex: 1, fontSize: 24, fontWeight: 900, color: BRAND.green, lineHeight: 1.2 }}>{pair.idn}</div>
-          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn)} aria-label="Hear the Bahasa">🔊</button>
-          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn, SLOW_RATE)} aria-label="Hear the Bahasa slowly">🐢</button>
+          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn)} aria-label="Hear the Bahasa"><Icon name="speaker" /></button>
+          <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(pair.idn, SLOW_RATE)} aria-label="Hear the Bahasa slowly">0.7×</button>
         </div>
         {pair.eng ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
             <div style={{ flex: 1, fontSize: 16, color: "#3D4A42" }}>{pair.eng}</div>
-            <button style={{ ...styles.button, minWidth: 44, minHeight: 36, padding: 0, fontSize: 12 }} onClick={() => speak(pair.eng.replace(/\s*\([^)]*\)/g, ""), NORMAL_RATE, "en")} aria-label="Hear the English">🔊 EN</button>
+            <button style={{ ...styles.button, minWidth: 44, minHeight: 36, padding: 0, fontSize: 12 }} onClick={() => speak(pair.eng.replace(/\s*\([^)]*\)/g, ""), NORMAL_RATE, "en")} aria-label="Hear the English"><Icon name="speaker" size={18} style={{ marginRight: 6 }} />EN</button>
           </div>
         ) : null}
       </div>
@@ -4625,6 +4747,23 @@ function BaliBahasaApp() {
     };
 
     const missed = user.firstMiss?.id === current.id ? user.firstMiss.chosen : [];
+    // Hints: one per question, on every question type, but never in tests or placement.
+    const gradedNow = (inLevel && user.learningStage === "test") || ["checkpoint", "spotcheck"].includes(injectedKind) || user.currentFlow === "placement";
+    const gradedLike = (inLevel && user.learningStage === "test") || injectedKind === "checkpoint" || injectedKind === "spotcheck";
+    const hintPlan = isTyping && tapPres
+      ? (tapPres.kind === "pick-id" || tapPres.kind === "pick-en" ? { kind: "fifty", options: tapPres.options, missed }
+        : tapPres.kind === "spell" ? { kind: "first-letter", tiles: tapPres.tiles } : { kind: "first-tile", tiles: tapPres.tiles })
+      : isTyping ? { kind: "letters" }
+        : isBuilder ? { kind: "first-tile", tiles: currentTiles }
+          : isSpeak ? { kind: "slow", audio: current.prompt }
+            : currentOptions.length >= 3 ? { kind: "fifty", options: currentOptions, missed, slow: isListening, audio: current.prompt } : null;
+    const hintVisible = !answered && hintShown && user.hintUsedId === current.id;
+    const tool = (icon, caption, onClick, label, text, extra = {}) => (
+      <button key={label} {...extra} aria-label={label} onClick={onClick} style={{ ...styles.button, flex: "1 1 0", minWidth: 0, maxWidth: 84, minHeight: 56, padding: "6px 2px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2, fontSize: 11, fontWeight: 600, color: BRAND.muted, borderRadius: 16 }}>
+        {icon ? <Icon name={icon} size={20} color={BRAND.ink} /> : <span style={{ fontSize: 14, fontWeight: 800, color: BRAND.ink, lineHeight: "20px" }}>{text}</span>}
+        <span>{caption}</span>
+      </button>
+    );
     const optionStyle = (option) => {
       if (!answered) return missed.includes(option) ? { ...styles.choice, ...styles.choiceWrong, opacity: 0.5, textDecoration: "line-through" } : styles.choice;
       if (normalize(option) === normalize(current.answers[0])) return { ...styles.choice, ...styles.choiceRight };
@@ -4635,49 +4774,53 @@ function BaliBahasaApp() {
     return (
       <div style={styles.card}>
         <div style={styles.row}>
-          <button style={styles.button} onClick={exitTraining}>← Exit</button>
+          <button style={{ ...styles.button, whiteSpace: "nowrap" }} onClick={exitTraining}>← Exit</button>
+          <span data-lesson-toki aria-hidden="true" style={{ marginRight: "auto", marginLeft: 6 }}>
+            <Toki mood={answered ? (fb.ok ? (user.combo >= 5 ? "celebrate" : "happy") : "oops") : hintVisible ? "thinking" : user.combo >= 3 ? "happy" : (user.session?.answered || 0) === 0 ? "wave" : "thinking"} size={40} />
+          </span>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            {adaptiveMode !== "steady" ? <span style={{ ...styles.combo, background: adaptiveMode === "stretch" ? "rgba(16,185,129,.18)" : "rgba(250,204,21,.16)", color: adaptiveMode === "stretch" ? BRAND.green : "#7A4F00", borderColor: "transparent" }} title={adapt.about}>{adapt.icon} {adapt.label}</span> : null}
-            {doubleXpActive ? <span style={styles.combo}>⚡ 2x</span> : null}
-            {user.combo >= 3 ? <span style={styles.combo}>🔥 x{user.combo}{user.comboShields ? " 🛡️" : ""}</span> : null}
-            <span style={styles.badge}>{inLevel ? `Level ${user.currentLevel}` : current.category}</span>
+            {adaptiveMode !== "steady" ? <span style={{ ...styles.combo, background: adaptiveMode === "stretch" ? "rgba(16,185,129,.18)" : "rgba(250,204,21,.16)", color: adaptiveMode === "stretch" ? BRAND.green : "#7A4F00", borderColor: "transparent" }} title={adapt.about} aria-label={`${adapt.label} mode`}><Icon name={adaptiveMode === "stretch" ? "bolt" : "sparkle"} size={15} /></span> : null}
+            {doubleXpActive ? <span style={{ ...styles.combo, display: "inline-flex", alignItems: "center", gap: 4 }}><Icon name="bolt" size={15} />2x</span> : null}
+            {user.combo >= 3 ? <span style={{ ...styles.combo, display: "inline-flex", alignItems: "center", gap: 4 }} aria-label={`${user.combo} in a row`}><Icon name="flame" size={15} />{user.combo}</span> : null}
+            <span style={{ ...styles.badge, whiteSpace: "nowrap" }}>{inLevel ? `Level ${user.currentLevel}` : current.category}</span>
           </div>
         </div>
 
         <div style={{ ...styles.progress, marginTop: 14 }}><div style={progressFill(barValue)} /></div>
         <div style={{ ...styles.row, marginTop: 6 }}>
           <span style={{ ...styles.muted, fontSize: 12 }}>{barLabel}</span>
-          <span style={{ ...styles.muted, fontSize: 12 }}>🎯 {Math.min(dailyXp, dailyGoal)}/{dailyGoal} XP</span>
+          <span style={{ ...styles.muted, fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}><Icon name="target" size={14} />{Math.min(dailyXp, dailyGoal)}/{dailyGoal} XP</span>
         </div>
 
         {injectedKind ? (
-          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>
-            {injectedKind === "spotcheck" ? "🔍 Quick check — you said you know this one" : injectedKind === "checkpoint" ? `📝 Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "🗣️ Speaking break" : injectedKind === "style" ? `🔀 One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "sentence" ? (current.gap ? "📝 A word you know, in a sentence" : "📝 A word you know, in a sentence — listen") : injectedKind === "builder" ? "🧩 Word order — words you've just met" : injectedKind === "dialogue" ? `🎧 Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
+          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13, display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <Icon name={{ spotcheck: "search", checkpoint: "note", speak: "mic", style: "shuffle", sentence: "chat", builder: "puzzle", dialogue: "headphones", affix: "blocks", frame: "chat", particle: "people", weak: "target" }[injectedKind] || "repeat"} size={16} style={{ marginTop: 1 }} />
+            <span>{stripEmoji(injectedKind === "spotcheck" ? "Quick check — you said you know this one" : injectedKind === "checkpoint" ? `Checkpoint — counts towards your Level ${user.currentLevel} test` : injectedKind === "speak" ? "Speaking break" : injectedKind === "style" ? `One you know, a new way — ${STYLE_NAMES[current.type] || "practice"}` : injectedKind === "sentence" ? (current.gap ? "A word you know, in a sentence" : "A word you know, in a sentence — listen") : injectedKind === "builder" ? "Word order — words you've just met" : injectedKind === "dialogue" ? `Dialogue · ${(DIALOGUES.find((x) => x.id === current.dialogueId) || {}).title || "listen"}` : injectedKind === "affix" ? (() => {
               const p = AFFIX_BY_ID.get(current.affixId);
-              if (!p) return "🧱 Word building";
+              if (!p) return "Word building";
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`affix-mean-${p.id}-`) || id.startsWith(`affix-build-${p.id}-`));
-              return met ? `🧱 Word building · ${p.affix} = ${p.meaning}` : `🧱 New pattern · ${p.affix} = ${p.meaning}. ${p.tip}`;
+              return met ? `Word building · ${p.affix} = ${p.meaning}` : `New pattern · ${p.affix} = ${p.meaning}. ${p.tip}`;
             })() : injectedKind === "frame" ? (() => {
               const f = FRAMES_BY_ID.get(current.frameId);
-              if (!f) return "💬 Sentence pattern";
+              if (!f) return "Sentence pattern";
               const shown = speakingStyle === "casual" && f.casual ? f.casual : f.frame;
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`frame-say-${f.id}-`) || id.startsWith(`frame-hear-${f.id}-`));
-              return met ? `💬 Pattern · ${shown} = ${f.meaning}` : `💬 New pattern · ${shown} = ${f.meaning} ${f.tip}`;
+              return met ? `Pattern · ${shown} = ${f.meaning}` : `New pattern · ${shown} = ${f.meaning} ${f.tip}`;
             })() : injectedKind === "particle" ? (() => {
               const p = PARTICLES_BY_ID.get(current.particleId);
-              if (!p) return "🗣️ How locals talk";
+              if (!p) return "How locals talk";
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`particle-feel-${p.id}-`) || id.startsWith(`particle-fill-${p.id}-`));
               // No meaning up front: it's what the question asks. The feedback explains it.
-              return met ? `🗣️ How locals talk · ${p.word}` : `🗣️ New: how locals talk · “${p.word}” — listen for how it sounds`;
-            })() : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
+              return met ? `How locals talk · ${p.word}` : `New: how locals talk · “${p.word}” — listen for how it sounds`;
+            })() : injectedKind === "weak" ? "One you missed before — have another go" : "Quick review — this one was due today")}</span>
           </div>
         ) : null}
         {knownNote ? <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>{knownNote}</div> : null}
         {supportMode && !answered ? (
-          <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>🤝 Support mode — free hints on typed answers until your accuracy picks up. You've got this.</div>
+          <div style={{ ...styles.good, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>Support mode — free hints on typed answers until your accuracy picks up. You've got this.</div>
         ) : null}
         {current.id === `word-choice-${wotd?.key}` || current.id === `word-id-en-${wotd?.key}` || current.id === `word-en-id-${wotd?.key}` ? (
-          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}>⭐ Word of the day{user.wotdDoneDate === today ? " — bonus collected" : ` — +${WOTD_XP} XP bonus`}</div>
+          <div style={{ ...styles.banner, marginTop: 12, padding: "8px 12px", fontSize: 13 }}><Icon name="star" size={18} style={{ marginRight: 6 }} />Word of the day{user.wotdDoneDate === today ? " — bonus collected" : ` — +${WOTD_XP} XP bonus`}</div>
         ) : null}
 
         <div style={{ ...styles.muted, marginTop: 14 }}>
@@ -4704,8 +4847,8 @@ function BaliBahasaApp() {
             <h2 style={{ fontSize: 27, lineHeight: 1.15, margin: "6px 0 4px" }}>{current.prompt}</h2>
             <div style={styles.muted}>{current.promptEng}</div>
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(current.prompt)}>{audioPlayed ? "🔊 Listen again" : "🔊 Listen"}</button>
-              <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">🐢 Slow</button>
+              <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(current.prompt)}>{audioPlayed ? "Listen again" : "Listen"}</button>
+              <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">Slow</button>
             </div>
             {!answered && user.speakTry?.id === current.id ? (
               <div style={{ ...styles.bad, marginTop: 12, textAlign: "left" }}>
@@ -4713,18 +4856,18 @@ function BaliBahasaApp() {
                 {renderSpeechScore(user.speakTry.score, user.speakTry.words)}
                 <div style={{ color: "#3D4A42", marginTop: 8, fontSize: 14 }}>We heard: "{user.speakTry.heard}"</div>
                 <div style={{ color: "#3D4A42", marginTop: 4, fontSize: 13 }}>
-                  {user.speakTry.attempts >= 3 ? "Tip: tap 🐢 Slow and copy the rhythm word by word — or Skip and come back to it later." : "Red words weren't heard. Listen again and say them clearly."}
+                  {user.speakTry.attempts >= 3 ? "Tip: tap Slow and copy the rhythm word by word — or Skip and come back to it later." : "Red words weren't heard. Listen again and say them clearly."}
                 </div>
               </div>
             ) : null}
             {!answered ? (
               <>
                 {voiceSupported ? (
-                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard, alts = [heard]) => (normalize(heard) ? submitAnswer(bestSpeech(alts, current.answers).heard || heard, false, { alts }) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "🎙️ Listening… tap to stop" : user.speakTry?.id === current.id ? "🎤 Try again" : "🎤 Tap and say it"}</button>
+                  <button style={{ ...styles.primary, width: "100%", marginTop: 10, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice((heard, alts = [heard]) => (normalize(heard) ? submitAnswer(bestSpeech(alts, current.answers).heard || heard, false, { alts }) : setVoiceMessage("Didn't catch that — tap the mic and try again, a little slower.")))}>{recording ? "Listening… tap to stop" : user.speakTry?.id === current.id ? "Try again" : "Tap and say it"}</button>
                 ) : null}
                 {voiceSupported && micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
-                <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud ✅" : "I said it out loud ✅"}</button>
-                {!voiceSupported && voiceEnvRef.current.reason && VOICE_HELP[voiceEnvRef.current.reason] && !voiceMessage ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>🎤 {VOICE_HELP[voiceEnvRef.current.reason]}</div> : null}
+                <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => submitAnswer(current.answers[0], false, { selfReport: true })}>{voiceSupported ? "No mic? I said it out loud " : "I said it out loud "}</button>
+                {!voiceSupported && voiceEnvRef.current.reason && VOICE_HELP[voiceEnvRef.current.reason] && !voiceMessage ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}><Icon name="mic" size={18} style={{ marginRight: 6 }} />{VOICE_HELP[voiceEnvRef.current.reason]}</div> : null}
                 {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
               </>
             ) : null}
@@ -4732,15 +4875,15 @@ function BaliBahasaApp() {
         ) : isFlash ? (
           <div style={{ ...styles.item, marginTop: 12, textAlign: "center", minHeight: 170 }}>
             {isSign ? <div style={{ ...styles.sign, ...(SIGN_COLORS[current.signColor] || SIGN_COLORS.white) }}>{current.prompt}</div> : <h2 style={{ fontSize: 34, margin: "18px 0 6px" }}>{current.prompt}</h2>}
-            <button style={{ ...styles.button, marginTop: 4 }} onClick={() => speak(current.prompt)}>🔊</button>
+            <button style={{ ...styles.button, marginTop: 4 }} onClick={() => speak(current.prompt)}><Icon name="speaker" /></button>
             {textRevealed || answered ? (
               <>
                 <div style={{ fontSize: 22, fontWeight: 800, color: BRAND.green, marginTop: 12 }}>{current.answers[0]}</div>
                 {current.note ? <div style={{ ...styles.muted, marginTop: 6 }}>{current.note}</div> : null}
                 {!answered ? (
                   <div style={{ ...styles.grid2, marginTop: 14 }}>
-                    <button style={{ ...styles.button, ...styles.warn }} onClick={() => submitAnswer("", true)}>😅 Not yet</button>
-                    <button style={styles.primary} onClick={() => submitAnswer(current.answers[0])}>✅ Know it</button>
+                    <button style={{ ...styles.button, ...styles.warn }} onClick={() => submitAnswer("", true)}>Not yet</button>
+                    <button style={styles.primary} onClick={() => submitAnswer(current.answers[0])}><Icon name="check" size={18} style={{ marginRight: 6 }} />Know it</button>
                   </div>
                 ) : null}
               </>
@@ -4751,8 +4894,8 @@ function BaliBahasaApp() {
         ) : isListening ? (
           <div style={{ ...styles.item, marginTop: 12, textAlign: "center" }}>
             <div style={{ display: "flex", gap: 8 }}>
-              <button style={{ ...styles.primary, flex: 1 }} onClick={() => speak(current.prompt, current.lines ? DIALOGUE_RATE : NORMAL_RATE)}>{audioPlayed ? "🔊 Play again" : "🔊 Play"}</button>
-              <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">🐢 Slow</button>
+              <button style={{ ...styles.primary, flex: 1 }} onClick={() => speak(current.prompt, current.lines ? DIALOGUE_RATE : NORMAL_RATE)}>{audioPlayed ? "Play again" : "Play"}</button>
+              <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(current.prompt, SLOW_RATE)} aria-label="Play slowly">Slow</button>
             </div>
             {current.lines ? (
               showText ? (
@@ -4767,7 +4910,7 @@ function BaliBahasaApp() {
                 </div>
               ) : (
                 <>
-                  <div style={{ ...styles.muted, fontSize: 13, marginTop: 10 }}>🎧 {current.lines.length} lines at normal speed — listen first, read only if you're stuck.</div>
+                  <div style={{ ...styles.muted, fontSize: 13, marginTop: 10 }}><Icon name="headphones" size={18} style={{ marginRight: 6 }} />{current.lines.length} lines at normal speed — listen first, read only if you're stuck.</div>
                   <button style={{ ...styles.button, marginTop: 8 }} onClick={() => setTextRevealed(true)}>Show transcript</button>
                 </>
               )
@@ -4777,7 +4920,12 @@ function BaliBahasaApp() {
           <div style={{ ...styles.sign, ...(SIGN_COLORS[current.signColor] || SIGN_COLORS.white) }}>{current.prompt}</div>
         ) : (
           <>
-            <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>
+            {current.type === "word-en-id" && pictureFor(answerPair(current).idn) ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 14, margin: "8px 0" }}>
+                <WordPicture word={answerPair(current).idn} size={84} />
+                <h2 style={{ fontSize: 29, lineHeight: 1.12, margin: 0 }}>{current.prompt}</h2>
+              </div>
+            ) : <h2 style={{ fontSize: 29, lineHeight: 1.12 }}>{current.prompt}</h2>}
             {current.gapEng ? <div style={{ ...styles.muted, marginTop: -4 }}>“{current.gapEng}”</div> : null}
           </>
         )}
@@ -4787,7 +4935,7 @@ function BaliBahasaApp() {
           !fb.ok ? (
             practiceOpen ? (
               <div style={{ ...styles.item, marginTop: 4 }}>
-                <div style={{ ...styles.muted, fontSize: 13, marginBottom: 6 }}>✍️ Type it out once — it helps it stick (not scored)</div>
+                <div style={{ ...styles.muted, fontSize: 13, marginBottom: 6 }}><Icon name="pencil" size={18} style={{ marginRight: 6 }} />Type it out once — it helps it stick (not scored)</div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <input style={styles.input} value={practiceInput} autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Type the answer" aria-label="Practise typing the answer"
                     onChange={(e) => { setPracticeInput(e.target.value); setPracticeResult(null); }}
@@ -4798,7 +4946,7 @@ function BaliBahasaApp() {
                 {practiceResult === false ? <div style={{ color: "#B42318", marginTop: 8 }}>Not quite — {diffHint(practiceInput, current.answers[0])}</div> : null}
               </div>
             ) : (
-              <button style={{ ...styles.button, width: "100%", marginTop: 4 }} onClick={() => setPracticeOpen(true)}>✍️ Practise typing it</button>
+              <button style={{ ...styles.button, width: "100%", marginTop: 4 }} onClick={() => setPracticeOpen(true)}><Icon name="pencil" size={18} style={{ marginRight: 6 }} />Practise typing it</button>
             )
           ) : null
         ) : isTyping && tapPres ? (
@@ -4831,7 +4979,7 @@ function BaliBahasaApp() {
           <>
             <div style={{ display: "flex", gap: 8 }}>
               <input style={styles.input} value={draftInput} readOnly={answered} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftInput(e.target.value)} onKeyDown={onEnter} placeholder={inputPlaceholder} />
-              {voiceSupported && answerIsBahasa && !answered ? <button style={{ ...styles.button, minWidth: 52, ...(recording ? styles.active : {}) }} onClick={startVoice} aria-label="Answer by voice">🎤</button> : null}
+              {voiceSupported && answerIsBahasa && !answered ? <button style={{ ...styles.button, minWidth: 52, ...(recording ? styles.active : {}) }} onClick={startVoice} aria-label="Answer by voice"><Icon name="mic" /></button> : null}
             </div>
             {voiceMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{voiceMessage}</div> : null}
             {!answered ? (
@@ -4860,62 +5008,72 @@ function BaliBahasaApp() {
             {missed.length && !answered ? (
               <div style={{ ...styles.bad, padding: "10px 12px" }}>
                 <strong>Not quite — try once more.</strong>
-                <div style={{ color: "#3D4A42", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try 🐢 Slow) and pick another answer." : "Have another look and pick again."}</div>
+                <div style={{ color: "#3D4A42", marginTop: 2, fontSize: 14 }}>{isListening ? "Listen again (try Slow) and pick another answer." : "Have another look and pick again."}</div>
               </div>
             ) : null}
             {currentOptions.filter((o) => !hintHidden.includes(o)).map((option) => <button key={option} style={optionStyle(option)} disabled={answered || missed.includes(option)} onClick={() => submitAnswer(option)}>{option}</button>)}
-            {audioText && !isListening ? (
-              <div style={{ display: "flex", gap: 8 }}>
-                <button style={{ ...styles.button, flex: 1 }} onClick={() => speak(audioText)}>🔊 Play Audio</button>
-                <button style={{ ...styles.button, minWidth: 64 }} onClick={() => speak(audioText, SLOW_RATE)} aria-label="Play slowly">🐢</button>
-              </div>
-            ) : null}
           </div>
         )}
 
-        {(() => {
-          // Hints: one per question, on every question type, but never in tests or placement.
-          const gradedNow = (inLevel && user.learningStage === "test") || ["checkpoint", "spotcheck"].includes(injectedKind) || user.currentFlow === "placement";
-          if (answered || gradedNow || isFlash) return null;
-          const plan = isTyping && tapPres
-            ? (tapPres.kind === "pick-id" || tapPres.kind === "pick-en" ? { kind: "fifty", options: tapPres.options, missed }
-              : tapPres.kind === "spell" ? { kind: "first-letter", tiles: tapPres.tiles } : { kind: "first-tile", tiles: tapPres.tiles })
-            : isTyping ? { kind: "letters" }
-              : isBuilder ? { kind: "first-tile", tiles: currentTiles }
-                : isSpeak ? { kind: "slow", audio: current.prompt }
-                  : currentOptions.length >= 3 ? { kind: "fifty", options: currentOptions, missed, slow: isListening, audio: current.prompt } : null;
-          if (!plan) return null;
-          if (hintShown && user.hintUsedId === current.id) {
-            return (
-              <div data-toki-hint style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 18, padding: "8px 12px" }}>
-                <Toki mood="thinking" size={56} />
-                <div style={{ fontSize: 15, lineHeight: 1.4, ...(plan.kind === "letters" ? { fontFamily: "ui-monospace, monospace", letterSpacing: 1 } : {}) }}>{hintNote}</div>
-              </div>
-            );
-          }
-          if (!hintCostLabel) return null;
-          return <button data-hint-btn style={{ ...styles.button, width: "100%", marginTop: 12, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }} onClick={() => revealHint(plan)}>Ask Toki for a hint <span style={{ ...styles.muted, fontWeight: 500, fontSize: 13 }}>· {hintCostLabel}</span></button>;
-        })()}
-        <div style={{ ...(isSpeak || isFlash ? {} : styles.grid2), display: "grid", marginTop: 12, gap: 8 }}>
-          {isSpeak || isFlash ? null : <button style={{ ...styles.button, opacity: answered ? 0.4 : 1 }} disabled={answered} onClick={() => submitAnswer("", true)}>Show Answer</button>}
-          {(() => {
-            if (answered) return <button style={styles.primary} onClick={advance}>Next →</button>;
-            const graded = (inLevel && user.learningStage === "test") || injectedKind === "checkpoint" || injectedKind === "spotcheck" || user.currentFlow === "placement";
-            if (user.currentFlow === "placement") return <div />;
-            return graded
-              ? <button style={styles.button} onClick={nextDrill}>Skip</button>
-              : <button style={styles.button} onClick={markKnown} title="Never show this as a learning item again">I know it ✓</button>;
-          })()}
-        </div>
-        {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Tip: {safeHint(current)}</div> : null}
-        {answered && !isTyping ? renderAnswerCard(current) : null}
-        {renderFeedback(user.feedback, answered ? [answerPair(current).line] : [])}
-        {answered && current.breakdown?.length ? (
-          <details style={{ marginTop: 12 }}>
-            <summary style={{ color: BRAND.green, fontWeight: 800 }}>Breakdown</summary>
-            <div style={{ display: "grid", gap: 6, marginTop: 10 }}>{current.breakdown.map(([p, m]) => <div key={`${p}-${m}`}><strong style={{ color: BRAND.green }}>{p}</strong> = {m}</div>)}</div>
-          </details>
+        {hintVisible ? (
+          <div data-toki-hint style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 12, background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 18, padding: "8px 12px" }}>
+            <Toki mood="thinking" size={56} />
+            <div style={{ fontSize: 15, lineHeight: 1.4, ...(hintPlan?.kind === "letters" ? { fontFamily: "ui-monospace, monospace", letterSpacing: 1 } : {}) }}>{hintNote}</div>
+          </div>
         ) : null}
+        {!answered ? (
+          // One row of small tools under every question: hear it, slowly, a hint, the answer, I know it.
+          <div data-tool-row role="group" aria-label="Question tools" style={{ display: "flex", gap: 6, marginTop: 14, justifyContent: "center" }}>
+            {audioText && !isListening ? tool("speaker", "Hear", () => speak(audioText), "Play Audio") : null}
+            {audioText && !isListening ? tool(null, "Slowly", () => speak(audioText, SLOW_RATE), "Play slowly", "0.7×") : null}
+            {hintPlan && !hintVisible && !gradedNow && !isFlash && hintCostLabel ? tool("bulb", hintCostLabel.replace(/ left$/, ""), () => revealHint(hintPlan), "Ask Toki for a hint", null, { "data-hint-btn": true }) : null}
+            {isSpeak || isFlash ? null : tool("eye", "Answer", () => submitAnswer("", true), "Show Answer")}
+            {user.currentFlow === "placement" ? null : gradedLike ? tool("skip", "Skip", nextDrill, "Skip") : tool("check", "I know it", markKnown, "I know it ✓")}
+          </div>
+        ) : null}
+        {!answered && !isFlash ? <div style={{ ...styles.muted, marginTop: 12 }}>Tip: {safeHint(current)}</div> : null}
+        {answered ? <div aria-hidden="true" style={{ height: 320 }} /> : null}
+        {answered ? renderResultSheet(fb, current) : null}
+      </div>
+    );
+  };
+
+  // After an answer: a panel slides up from the bottom with the result, the answer and a big Next.
+  const renderResultSheet = (fb, drill) => {
+    const pair = answerPair(drill);
+    const hide = [pair.line];
+    const lines = String(fb.explanation || "").split("\n").map(stripEmoji).filter((l) => l && !hide.includes(l) && !l.startsWith("Correct: "));
+    const title = stripEmoji(String(fb.text || "").replace(/\s·\s*x(\d+)\s*$/, " · $1 in a row"));
+    const ok = fb.ok;
+    return (
+      <div data-result-sheet role="status" style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 40, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+        <style>{"@keyframes kwSheet{from{transform:translateY(100%)}to{transform:none}}@media (prefers-reduced-motion: reduce){[data-result-sheet]>div{animation:none!important}}"}</style>
+        <div style={{ pointerEvents: "auto", width: "100%", maxWidth: 560, maxHeight: "62vh", overflowY: "auto", boxSizing: "border-box", background: ok ? "#EEF6F0" : "#FDF0EE", borderTop: `3px solid ${ok ? BRAND.green : "#D9534F"}`, borderRadius: "24px 24px 0 0", padding: "14px 16px calc(16px + env(safe-area-inset-bottom))", boxShadow: "0 -8px 24px rgba(22,35,28,.12)", animation: "kwSheet .28s ease-out both" }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <Toki mood={ok ? (user.combo >= 5 ? "celebrate" : "happy") : "oops"} size={52} />
+            <strong style={{ flex: 1, fontFamily: HEADING_FONT, fontSize: 20, color: ok ? BRAND.green : "#B42318" }}>{title}</strong>
+          </div>
+          {fb.speech ? renderSpeechScore(fb.speech.score, fb.speech.words) : null}
+          {pair.idn ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10 }}>
+              <WordPicture word={pair.idn} size={56} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 24, fontWeight: 900, color: BRAND.ink, lineHeight: 1.2 }}>{pair.idn}</div>
+                {pair.eng ? <div style={{ fontSize: 15, color: "#3D4A42", marginTop: 2 }}>{pair.eng}</div> : null}
+              </div>
+              <button style={{ ...styles.button, minWidth: 44, minHeight: 44, padding: 0 }} onClick={() => speak(pair.idn)} aria-label="Hear the Bahasa"><Icon name="speaker" /></button>
+              <button style={{ ...styles.button, minWidth: 44, minHeight: 44, padding: 0, fontSize: 13, fontWeight: 800 }} onClick={() => speak(pair.idn, SLOW_RATE)} aria-label="Hear the Bahasa slowly">0.7×</button>
+            </div>
+          ) : null}
+          {lines.length ? <div style={{ marginTop: 8, color: "#3D4A42", fontSize: 14, lineHeight: 1.45 }}>{lines.map((l, i) => <div key={i}>{l}</div>)}</div> : null}
+          {drill.breakdown?.length > 1 ? (
+            <details style={{ marginTop: 8 }}>
+              <summary style={{ color: BRAND.green, fontWeight: 800, cursor: "pointer" }}>Breakdown</summary>
+              <div style={{ display: "grid", gap: 4, marginTop: 6 }}>{drill.breakdown.map(([p, m]) => <div key={`${p}-${m}`}><strong style={{ color: BRAND.green }}>{p}</strong> = {m}</div>)}</div>
+            </details>
+          ) : null}
+          <button autoFocus style={{ ...styles.primary, width: "100%", minHeight: 56, marginTop: 12, fontSize: 18 }} onClick={advance}>Next →</button>
+        </div>
       </div>
     );
   };
@@ -4949,7 +5107,7 @@ function BaliBahasaApp() {
     if (installEnv.inApp) {
       return (
         <div style={{ ...styles.card, border: "1px solid rgba(251,191,36,.5)", background: "rgba(120,53,15,.35)" }}>
-          <h3 style={{ marginTop: 0 }}>⚠️ Your progress may not be saved here</h3>
+          <h3 style={{ marginTop: 0 }}>Your progress may not be saved here</h3>
           <p style={{ ...styles.muted, marginTop: 0, fontSize: 14 }}>You've opened Kawani inside {installEnv.inApp}. Its built-in browser often forgets everything when you close it.</p>
           {installEnv.ios ? (
             <>
@@ -4963,7 +5121,7 @@ function BaliBahasaApp() {
               {step(2, <>Choose <strong>Open in Chrome</strong> (or your browser), then install it from there.</>)}
             </>
           )}
-          <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={copyAppLink}>📋 Copy the app link</button>
+          <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={copyAppLink}><Icon name="note" size={18} style={{ marginRight: 6 }} />Copy the app link</button>
           {moveMessage ? <div style={{ ...styles.muted, fontSize: 13, marginTop: 8 }}>{moveMessage}</div> : null}
         </div>
       );
@@ -4978,13 +5136,13 @@ function BaliBahasaApp() {
         {onHome && !canPromptInstall && !installStepsOpen ? (
           <button style={{ ...styles.primary, width: "100%", marginTop: 10, minHeight: 44 }} onClick={() => setInstallStepsOpen(true)}>Show me how (30 seconds)</button>
         ) : canPromptInstall ? (
-          <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={promptInstall}>📲 Install app</button>
+          <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={promptInstall}><Icon name="phone" size={18} style={{ marginRight: 6 }} />Install app</button>
         ) : installEnv.ios ? (
           <>
             {installEnv.iosOtherBrowser
               ? step(1, <>Tap the <strong>Share</strong> button <strong>⬆</strong> in the address bar (or open this page in Safari).</>)
               : step(1, <>Tap the <strong>Share</strong> button <strong>⬆</strong> at the bottom of Safari.</>)}
-            {step(2, <>Scroll down and tap <strong>Add to Home Screen</strong> ➕</>)}
+            {step(2, <>Scroll down and tap <strong>Add to Home Screen</strong> </>)}
             {step(3, <>Tap <strong>Add</strong>, then always open Kawani from the new icon.</>)}
             {step(4, <>Bring your progress: here, go to <strong>Profile › Move my progress</strong> and copy your code, then paste it into the new app.</>)}
             <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>On iPhone the microphone sometimes doesn't work in the home-screen version — you can still say answers out loud and tap “I said it”.</p>
@@ -5004,11 +5162,11 @@ function BaliBahasaApp() {
     <div>
       {!onWelcome ? (
         <div style={styles.grid2}>
-          <button style={styles.primary} onClick={createMoveCode}>📤 Copy my code</button>
-          <button style={styles.button} onClick={() => { setMoveOpen(true); pasteFromClipboard(); }}>📥 Paste a code</button>
+          <button style={styles.primary} onClick={createMoveCode}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Copy my code</button>
+          <button style={styles.button} onClick={() => { setMoveOpen(true); pasteFromClipboard(); }}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Paste a code</button>
         </div>
       ) : (
-        <button style={{ ...styles.primary, width: "100%" }} onClick={() => { setMoveOpen(true); pasteFromClipboard(); }}>📥 Paste my progress code</button>
+        <button style={{ ...styles.primary, width: "100%" }} onClick={() => { setMoveOpen(true); pasteFromClipboard(); }}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Paste my progress code</button>
       )}
       {moveCode && !onWelcome ? (
         <textarea readOnly value={moveCode} onFocus={(e) => e.target.select()} aria-label="Your progress code" style={{ ...styles.input, width: "100%", height: 70, marginTop: 10, fontSize: 11, fontFamily: "monospace", boxSizing: "border-box" }} />
@@ -5032,7 +5190,7 @@ function BaliBahasaApp() {
         ))}
       </div>
       <button style={{ ...styles.button, width: "100%", marginTop: 8, padding: "8px 10px", textAlign: "left", ...(dailyGoal === FAST_TRACK_GOAL ? styles.active : {}) }} onClick={() => updateUser({ dailyGoal: FAST_TRACK_GOAL })}>
-        <strong>🚀 Fast track · ~{goalMinutes(FAST_TRACK_GOAL)} min a day</strong>
+        <strong>Fast track · ~{goalMinutes(FAST_TRACK_GOAL)} min a day</strong>
         <div style={{ fontSize: 12, opacity: 0.8, fontWeight: 500 }}>The pace of people who learn fastest — two or three long lessons a day.</div>
       </button>
       <p style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>{GOAL_LABELS[dailyGoal] || "Custom"}: {dailyGoal} XP — about {Math.ceil(dailyGoal / AVG_XP_PER_ANSWER)} correct answers, roughly {goalMinutes(dailyGoal)} minutes a day. Hitting it keeps your streak alive.</p>
@@ -5049,7 +5207,7 @@ function BaliBahasaApp() {
     const fixFirst = stage === "test" && user.lastTestFailed && weakItems.length > 0;
     const testNeed = testNeeded(user.levelProgress?.[user.currentLevel]?.testFails || 0);
     const mainLabel = fixFirst
-      ? `🎯 Fix your mistakes first (${weakItems.length})`
+      ? `Fix your mistakes first (${weakItems.length})`
       : stage === "test" ? (user.lastTestFailed ? "Retake the Level Test" : "Take the Level Test")
         : stage === "mastered" ? "Start today's practice" : "Start today's lesson";
     const mainSub = fixFirst
@@ -5079,24 +5237,70 @@ function BaliBahasaApp() {
             </div>
           );
         })()}
-        {renderInstallCard("home")}
-        {(() => {
-          // One-time nudge: informal / both learners from Level 3 can opt into extra slang practice.
-          if (speakingStyle === "polite" || (user.currentLevel || 1) < 3 || user.slangNudgeDone) return null;
-          return (
-            <div data-slang-nudge style={{ ...styles.card, display: "flex", gap: 10, alignItems: "flex-start" }}>
-              <Toki mood="happy" size={56} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <h3 style={{ margin: "0 0 4px" }}>Want to learn some slang?</h3>
-                <p style={{ ...styles.muted, fontSize: 14, margin: "0 0 10px" }}>The words your friends might use when they talk and text — gpp, otw, mantap, wkwk. Optional — it’s in Topics any time.</p>
-                <div style={styles.grid2}>
-                  <button style={styles.primary} onClick={() => startFlow("topic", undefined, { selectedTopicId: "slang_texting", slangNudgeDone: true })}>Let's go</button>
-                  <button style={styles.button} onClick={() => updateUser({ slangNudgeDone: true })}>No thanks</button>
-                </div>
-              </div>
+
+        <div style={styles.hero}>
+          <button data-continue style={{ ...styles.primary, width: "100%", marginTop: 0, minHeight: 72, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : () => startLevel()}>
+            <div style={{ fontSize: 18 }}>{mainLabel}</div>
+            <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.85, marginTop: 2 }}>{mainSub}</div>
+          </button>
+          {fixFirst ? <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => startLevel()}>Retake Level Test</button> : null}
+          {(stage === "word-choice" || stage === "intro") && adaptiveMode === "stretch" ? (
+            <button style={{ ...styles.button, width: "100%", marginTop: 8, fontSize: 13 }} onClick={() => startLevel({ skipChoice: true })}>You're doing well — skip multiple choice, go straight to typing</button>
+          ) : null}
+          <div style={{ height: 14 }} />
+          <div style={{ ...styles.row, alignItems: "center" }}>
+            {renderRing(dailyXp, dailyGoal)}
+            <div style={{ flex: 1, paddingLeft: 8 }}>
+              <div style={{ ...styles.muted, fontSize: 13 }}>Level {user.currentLevel}</div>
+              <h1 style={{ ...styles.title, fontSize: 24, margin: "2px 0 0" }}>{levelInfo.title}</h1>
             </div>
-          );
-        })()}
+            {renderStreakBadge()}
+          </div>
+          <div style={{ ...styles.progress, marginTop: 16 }}><div style={progressFill(levelFraction * 100)} /></div>
+          <div style={{ ...styles.muted, marginTop: 8, fontSize: 14 }}>
+            {stage === "mastered" ? `All ${levelRoadmap.length} levels complete` : stage === "test" ? "Last step: the Level Test" : `${partCount > 1 ? `Part ${partNo} of ${partCount} · ` : ""}Step ${stepNo} of ${isLastPart ? STAGES.length : 3}: ${STAGE_LABELS[stepStage]}`}
+          </div>
+          {(() => {
+            // The next big goal: Survival (500 words), then Basic conversation (1,000).
+            const goal = GOALS.find((g) => wordsKnown < g.words);
+            if (!goal) return <div style={{ marginTop: 8, fontSize: 13, color: BRAND.green }}>Basic conversation reached — {wordsKnown} words known</div>;
+            const prevGoal = GOALS[GOALS.indexOf(goal) - 1]?.words || 0;
+            return (
+              <div style={{ marginTop: 10 }} title={goal.about}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                  <span>{goal.label} goal: <strong>{wordsKnown}</strong> / {goal.words.toLocaleString("en-AU")} words</span>
+                  <span style={{ opacity: 0.7 }}>{Math.round((wordsKnown / goal.words) * 100)}%</span>
+                </div>
+                <div style={{ ...styles.progress, height: 6, marginTop: 4 }}><div style={progressFill(((wordsKnown - prevGoal) / (goal.words - prevGoal)) * 100)} /></div>
+              </div>
+            );
+          })()}
+          {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? BRAND.green : "#7A4F00" }}><Icon name={adaptiveMode === "stretch" ? "bolt" : "sparkle"} size={15} style={{ marginRight: 4 }} />{adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
+          {atRisk ? <div style={{ color: "#7A4F00", marginTop: 6, fontSize: 14 }}><Icon name="flame" size={15} style={{ marginRight: 4 }} />Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
+          {lessonStage ? (
+            <>
+              <div role="group" aria-label="Lesson length" style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                {LESSON_LENGTHS.map((o) => (
+                  <button key={o.n} aria-pressed={lessonLen === o.n} style={{ ...styles.button, flex: 1, minHeight: 36, fontSize: 13, padding: "0 6px", ...(lessonLen === o.n ? styles.active : {}) }} onClick={() => updateUser({ lessonLength: o.n })}>
+                    {o.min} min
+                  </button>
+                ))}
+              </div>
+              <div style={{ ...styles.muted, fontSize: 13, marginTop: 10, lineHeight: 1.5 }}>
+                <strong style={{ color: "#3D4A42" }}>In this lesson:</strong>{" "}
+                {revisePlanned ? `${revisePlanned} to revise · ` : ""}
+                {stage === "mastered" ? "practice across all topics" : `new: ${STAGE_LABELS[stepStage]}`} · listening, speaking and more
+              </div>
+            </>
+          ) : null}
+          {stage === "intro" ? (
+            <details style={{ marginTop: 12 }}>
+              <summary style={{ ...styles.muted, cursor: "pointer", fontSize: 14 }}>Preview this level's words</summary>
+              <div style={{ ...styles.grid2, marginTop: 10 }}>{levelWords.slice(0, 16).map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: BRAND.green }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
+            </details>
+          ) : null}
+        </div>
+
         {(() => {
           // Week-one check: placed above Level 1 but finding it hard → offer the level below.
           const t = user.placementTrack || {};
@@ -5113,72 +5317,41 @@ function BaliBahasaApp() {
             </div>
           );
         })()}
+        {renderFeedback()}
 
-        <div style={styles.hero}>
-          <div style={{ ...styles.row, alignItems: "center" }}>
-            {renderRing(dailyXp, dailyGoal)}
-            <div style={{ flex: 1, paddingLeft: 8 }}>
-              <div style={{ ...styles.muted, fontSize: 13 }}>Level {user.currentLevel}</div>
-              <h1 style={{ ...styles.title, fontSize: 24, margin: "2px 0 0" }}>{levelInfo.title}</h1>
-            </div>
-            {renderStreakBadge()}
-          </div>
-          <div style={{ ...styles.progress, marginTop: 16 }}><div style={progressFill(levelFraction * 100)} /></div>
-          <div style={{ ...styles.muted, marginTop: 8, fontSize: 14 }}>
-            {stage === "mastered" ? `All ${levelRoadmap.length} levels complete 🏆` : stage === "test" ? "Last step: the Level Test" : `${partCount > 1 ? `Part ${partNo} of ${partCount} · ` : ""}Step ${stepNo} of ${isLastPart ? STAGES.length : 3}: ${STAGE_LABELS[stepStage]}`}
-          </div>
-          {(() => {
-            // The next big goal: Survival (500 words), then Basic conversation (1,000).
-            const goal = GOALS.find((g) => wordsKnown < g.words);
-            if (!goal) return <div style={{ marginTop: 8, fontSize: 13, color: BRAND.green }}>💬 Basic conversation reached — {wordsKnown} words known 🎉</div>;
-            const prevGoal = GOALS[GOALS.indexOf(goal) - 1]?.words || 0;
-            return (
-              <div style={{ marginTop: 10 }} title={goal.about}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                  <span>{goal.label} goal: <strong>{wordsKnown}</strong> / {goal.words.toLocaleString("en-AU")} words</span>
-                  <span style={{ opacity: 0.7 }}>{Math.round((wordsKnown / goal.words) * 100)}%</span>
-                </div>
-                <div style={{ ...styles.progress, height: 6, marginTop: 4 }}><div style={progressFill(((wordsKnown - prevGoal) / (goal.words - prevGoal)) * 100)} /></div>
-              </div>
-            );
-          })()}
-          {adaptiveMode !== "steady" ? <div style={{ marginTop: 6, fontSize: 13, color: adaptiveMode === "stretch" ? BRAND.green : "#7A4F00" }}>{adapt.icon} {adapt.label} mode — {adaptiveMode === "stretch" ? "you're flying, so lessons skip easy steps." : "extra practice and free hints for now."}</div> : null}
-          {atRisk ? <div style={{ color: "#7A4F00", marginTop: 6, fontSize: 14 }}>🔥 Streak at risk — about {Math.ceil(xpLeft / AVG_XP_PER_ANSWER)} correct answers to keep it.</div> : null}
-          <button style={{ ...styles.primary, width: "100%", marginTop: 16, minHeight: 64, display: "block" }} onClick={fixFirst ? () => startFlow("weak") : () => startLevel()}>
-            <div style={{ fontSize: 18 }}>{mainLabel}</div>
-            <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.85, marginTop: 2 }}>{mainSub}</div>
-          </button>
-          {fixFirst ? <button style={{ ...styles.button, width: "100%", marginTop: 8 }} onClick={() => startLevel()}>Retake Level Test</button> : null}
-          {(stage === "word-choice" || stage === "intro") && adaptiveMode === "stretch" ? (
-            <button style={{ ...styles.button, width: "100%", marginTop: 8, fontSize: 13 }} onClick={() => startLevel({ skipChoice: true })}>🚀 You're doing well — skip multiple choice, go straight to typing</button>
-          ) : null}
-          {lessonStage ? (
+        {(() => {
+          // Everything else for today as small tiles; a tile either starts straight away or opens its card below.
+          const lvl = user.currentLevel || 1;
+          const nextScene = SCENES.find((x) => x.level <= lvl && !user.sceneStars?.[x.id]);
+          const slangOk = speakingStyle !== "polite" && lvl >= 3 && !user.slangNudgeDone;
+          const installEl = renderInstallCard("home");
+          const followOn = missionAsk || missionFollow || heardNote;
+          const list = [
+            followOn ? { id: "follow", icon: "flag", title: "Yesterday's mission", sub: "How did it go?", hot: true } : null,
+            nextScene ? { id: "scene", icon: "chat", title: "Talk with a local", sub: nextScene.title, go: () => startScene(nextScene) } : null,
+            Object.keys(user.drillStats || {}).length >= 15 ? { id: "shadow", icon: "mic", title: "Shadowing", sub: "10 phrases · 3 min", go: startShadow } : null,
+            wotd ? { id: "wotd", icon: "star", title: "Word of the day", sub: user.wotdDoneDate === today ? `${wotd.idn} ✓` : wotd.idn } : null,
+            mission ? { id: "mission", icon: "flag", title: "Today's mission", sub: missionDone ? "Done ✓" : mission.title } : null,
+            slangOk ? { id: "slang", icon: "people", title: "Learn some slang?", sub: "gpp, otw, mantap…" } : null,
+            installEl ? { id: "install", icon: "phone", title: "Install the app", sub: "Home screen, full screen" } : null
+          ].filter(Boolean);
+          if (!list.length) return null;
+          const open = homePanel && list.some((t) => t.id === homePanel) ? homePanel : missionFollow || heardNote ? "follow" : null;
+          return (
             <>
-              <div role="group" aria-label="Lesson length" style={{ display: "flex", gap: 6, marginTop: 10 }}>
-                {LESSON_LENGTHS.map((o) => (
-                  <button key={o.n} aria-pressed={lessonLen === o.n} style={{ ...styles.button, flex: 1, minHeight: 36, fontSize: 13, padding: "0 6px", ...(lessonLen === o.n ? styles.active : {}) }} onClick={() => updateUser({ lessonLength: o.n })}>
-                    {o.min} min
+              <div data-home-tiles style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
+                {list.map((t) => (
+                  <button key={t.id} data-tile={t.id} aria-expanded={t.go ? undefined : open === t.id} onClick={() => (t.go ? t.go() : setHomePanel(open === t.id ? "" : t.id))}
+                    style={{ ...styles.button, minHeight: 64, padding: "10px 12px", display: "flex", alignItems: "center", gap: 10, textAlign: "left", borderRadius: 18, background: open === t.id ? BRAND.soft : "#FFFFFF", borderColor: t.hot ? BRAND.sun : open === t.id ? BRAND.green : BRAND.line }}>
+                    <span style={{ width: 36, height: 36, borderRadius: 12, background: t.hot ? "#FDF1D6" : BRAND.soft, color: BRAND.green, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Icon name={t.icon} size={19} /></span>
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: "block", fontWeight: 800, fontSize: 14, color: BRAND.ink }}>{t.title}</span>
+                      <span style={{ display: "block", fontSize: 12, color: BRAND.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.sub}</span>
+                    </span>
                   </button>
                 ))}
               </div>
-              <div style={{ ...styles.muted, fontSize: 13, marginTop: 10, lineHeight: 1.5 }}>
-                <strong style={{ color: "#3D4A42" }}>In this lesson:</strong>{" "}
-                {revisePlanned ? `🔁 ${revisePlanned} to revise (${dueNow} due) · ` : ""}
-                ✨ {stage === "mastered" ? "practice across all topics" : `new: ${STAGE_LABELS[stepStage]}`} · 🔀 mixed styles 👆 🎧 🗣️ {stage === "word-choice" || stage === "word-typing" || stage === "intro" ? "" : "🧩 "}✍️
-              </div>
-            </>
-          ) : null}
-          {stage === "intro" ? (
-            <details style={{ marginTop: 12 }}>
-              <summary style={{ ...styles.muted, cursor: "pointer", fontSize: 14 }}>👀 Preview this level's words</summary>
-              <div style={{ ...styles.grid2, marginTop: 10 }}>{levelWords.slice(0, 16).map((w) => <div key={itemKey(w)} style={styles.item}><strong style={{ color: BRAND.green }}>{w.idn}</strong><div style={styles.muted}>{w.eng}</div></div>)}</div>
-            </details>
-          ) : null}
-        </div>
-
-        {renderFeedback()}
-
-        {missionAsk || missionFollow || heardNote ? (
+              {open === "follow" ? <div data-home-panel>{missionAsk || missionFollow || heardNote ? (
           <div data-mission-follow style={{ ...styles.card, display: "flex", gap: 10, alignItems: "flex-start" }}>
             <Toki mood={missionFollow?.how === "great" ? "celebrate" : "wave"} size={56} />
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -5211,72 +5384,61 @@ function BaliBahasaApp() {
               {!missionFollow && !missionAsk && heardNote ? <button style={{ ...styles.button, marginTop: 8 }} onClick={() => setHeardNote("")}>OK</button> : null}
             </div>
           </div>
-        ) : null}
-
-        {(() => {
-          // Talk with a local: the next conversation for this level that hasn't been done yet.
-          const lvl = user.currentLevel || 1;
-          const next = SCENES.find((x) => x.level <= lvl && !user.sceneStars?.[x.id]);
-          if (!next) return null;
-          return (
-            <div data-scene-card style={{ ...styles.card, display: "flex", gap: 12, alignItems: "center" }}>
-              <SceneAvatar who={next.who} size={56} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800, letterSpacing: ".04em" }}>TALK WITH A LOCAL</div>
-                <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 19, lineHeight: 1.15 }}>{next.title}</div>
-                <div style={{ ...styles.muted, fontSize: 13 }}>{next.who.name}, {next.who.role} · about 2 min</div>
-              </div>
-              <button style={{ ...styles.primary, minHeight: 44, padding: "0 16px" }} onClick={() => startScene(next)}>Start</button>
-            </div>
-          );
-        })()}
-
-        {Object.keys(user.drillStats || {}).length >= 15 ? (
-          <div data-shadow-card style={{ ...styles.card, display: "flex", gap: 12, alignItems: "center" }}>
-            <Toki mood="wave" size={56} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ ...styles.muted, fontSize: 12, fontWeight: 800, letterSpacing: ".04em" }}>SPEAKING WARM-UP</div>
-              <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 19, lineHeight: 1.15 }}>Shadowing</div>
-              <div style={{ ...styles.muted, fontSize: 13 }}>Hear 10 phrases, say each straight back · 3 min</div>
-            </div>
-            <button style={{ ...styles.primary, minHeight: 44, padding: "0 16px" }} onClick={startShadow}>Start</button>
-          </div>
-        ) : null}
-
-        {wotd || mission ? (
-          <div style={styles.card}>
-            <div style={{ ...styles.muted, fontSize: 13, fontWeight: 800, marginBottom: 8 }}>TODAY'S BONUSES</div>
-            {wotd ? (
+        ) : null}</div> : null}
+              {open === "wotd" ? <div data-home-panel style={styles.card}>{wotd ? (
               <div style={{ ...styles.item, marginBottom: mission ? 8 : 0 }}>
                 <div style={styles.row}>
                   <div>
-                    <div style={{ ...styles.muted, fontSize: 12 }}>⭐ Word of the day {user.wotdDoneDate === today ? "· bonus collected ✓" : `· +${WOTD_XP} XP`}</div>
+                    <div style={{ ...styles.muted, fontSize: 12 }}><Icon name="star" size={18} style={{ marginRight: 6 }} />Word of the day {user.wotdDoneDate === today ? "· bonus collected ✓" : `· +${WOTD_XP} XP`}</div>
                     <div style={{ fontSize: 20, fontWeight: 900, color: BRAND.green }}>{wotd.idn} <span style={{ ...styles.muted, fontSize: 14, fontWeight: 600 }}>— {wotd.eng}</span></div>
                   </div>
-                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(wotd.idn)} aria-label="Hear the word of the day">🔊</button>
+                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(wotd.idn)} aria-label="Hear the word of the day"><Icon name="speaker" /></button>
                 </div>
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                   <button style={{ ...styles.button, flex: 1, minHeight: 38 }} onClick={() => practiseWords([wotd.key])}>Practise it</button>
                   <button style={{ ...styles.button, flex: 1, minHeight: 38 }} onClick={skipWotd}>{user.wotdDoneDate === today ? "↻ Another word" : "I know it — next"}</button>
                 </div>
               </div>
-            ) : null}
-            {mission ? (
+            ) : null}</div> : null}
+              {open === "mission" ? <div data-home-panel style={styles.card}>{mission ? (
               <div style={{ ...styles.item, opacity: missionDone ? 0.7 : 1 }}>
-                <div style={{ ...styles.muted, fontSize: 12 }}>🌴 Real-world mission · +{MISSION_XP} XP</div>
+                <div style={{ ...styles.muted, fontSize: 12 }}><Icon name="flag" size={18} style={{ marginRight: 6 }} />Real-world mission · +{MISSION_XP} XP</div>
                 <div style={{ fontWeight: 800, marginTop: 2 }}>{mission.title}</div>
                 <div style={{ ...styles.row, marginTop: 6 }}>
                   <div><strong style={{ color: BRAND.green }}>{mission.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{mission.eng}</div></div>
-                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(mission.idn)} aria-label="Hear the mission phrase">🔊</button>
+                  <button style={{ ...styles.button, minWidth: 44, minHeight: 40, padding: 0 }} onClick={() => speak(mission.idn)} aria-label="Hear the mission phrase"><Icon name="speaker" /></button>
                 </div>
-                {mission.tip ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 12 }}>💡 {mission.tip}</div> : null}
+                {mission.tip ? <div style={{ ...styles.muted, marginTop: 6, fontSize: 12 }}><Icon name="bulb" size={18} style={{ marginRight: 6 }} />{mission.tip}</div> : null}
                 {missionDone
                   ? <div style={{ ...styles.muted, marginTop: 8, fontSize: 13 }}>✓ Done today — bagus!</div>
-                  : <button style={{ ...styles.button, width: "100%", marginTop: 8, minHeight: 38 }} onClick={completeMission}>I did it ✅</button>}
+                  : <button style={{ ...styles.button, width: "100%", marginTop: 8, minHeight: 38 }} onClick={completeMission}>I did it </button>}
               </div>
-            ) : null}
-          </div>
-        ) : null}
+            ) : null}</div> : null}
+              {open === "slang" ? <div data-home-panel>{(() => {
+          // One-time nudge: informal / both learners from Level 3 can opt into extra slang practice.
+          if (speakingStyle === "polite" || (user.currentLevel || 1) < 3 || user.slangNudgeDone) return null;
+          return (
+            <div data-slang-nudge style={{ ...styles.card, display: "flex", gap: 10, alignItems: "flex-start" }}>
+              <Toki mood="happy" size={56} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h3 style={{ margin: "0 0 4px" }}>Want to learn some slang?</h3>
+                <p style={{ ...styles.muted, fontSize: 14, margin: "0 0 10px" }}>The words your friends might use when they talk and text — gpp, otw, mantap, wkwk. Optional — it’s in Topics any time.</p>
+                <div style={styles.grid2}>
+                  <button style={styles.primary} onClick={() => startFlow("topic", undefined, { selectedTopicId: "slang_texting", slangNudgeDone: true })}>Let's go</button>
+                  <button style={styles.button} onClick={() => updateUser({ slangNudgeDone: true })}>No thanks</button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}</div> : null}
+              {open === "install" ? <div data-home-panel>{installEl}</div> : null}
+            </>
+          );
+        })()}
+
+
+
+
       </>
     );
   };
@@ -5286,7 +5448,7 @@ function BaliBahasaApp() {
     const pct = Math.round((s.accuracy || 0) * 100);
     return (
       <div style={styles.card}>
-        <div style={{ fontSize: 54, textAlign: "center" }}>{pct >= 90 ? "🏆" : pct >= 70 ? "🎉" : "💪"}</div>
+        <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={96} /></div>
         <h1 style={{ textAlign: "center", margin: "6px 0" }}>Session complete</h1>
         <div style={{ ...styles.grid3, marginTop: 14 }}>
           <div style={styles.stat}><strong style={{ fontSize: 22 }}>+{s.xp}</strong><div style={styles.muted}>XP</div></div>
@@ -5299,12 +5461,12 @@ function BaliBahasaApp() {
         </div>
         {(s.types || []).length ? (
           <div style={{ ...styles.item, marginTop: 14, fontSize: 14, textAlign: "center" }}>
-            {s.reviews ? `🔁 ${s.reviews} revised · ` : ""}{s.answered} answered · styles:{" "}
-            {[...new Set((s.types || []).map((t) => STYLE_ICONS[t] || "•"))].map((icon) => <span key={icon} style={{ marginLeft: 4 }}>{icon}</span>)}
+            {s.reviews ? `${s.reviews} revised · ` : ""}{s.answered} answered · styles:{" "}
+            {[...new Set((s.types || []).map((t) => STYLE_ICONS[t]).filter(Boolean))].map((icon) => <span key={icon} style={{ marginLeft: 6 }}><Icon name={icon} size={18} /></span>)}
           </div>
         ) : null}
-        {s.bonus ? <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>Accuracy bonus: +{s.bonus} 🪙</div> : null}
-        {!goalMetToday ? <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>{Math.max(0, dailyGoal - dailyXp)} XP to today's goal — one more round?</p> : <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>Daily goal done. Anything more is a bonus 💪</p>}
+        {s.bonus ? <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>Accuracy bonus: +{s.bonus} coins</div> : null}
+        {!goalMetToday ? <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>{Math.max(0, dailyGoal - dailyXp)} XP to today's goal — one more round?</p> : <p style={{ ...styles.text, textAlign: "center", marginTop: 12 }}>Daily goal done. Anything more is a bonus </p>}
         {(() => {
           const flow = s.flow || user.currentFlow;
           if (!ONE_PASS_FLOWS.has(flow)) return <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => startFlow(flow)}>Keep Going</button>;
@@ -5330,10 +5492,10 @@ function BaliBahasaApp() {
     const next = info.isLast ? null : levelRoadmap.find((l) => l.level === info.nextLevel);
     return (
       <div style={styles.card}>
-        <div style={{ fontSize: 58, textAlign: "center" }}>🎉</div>
+        <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={96} /></div>
         <h1 style={{ textAlign: "center" }}>Level {completed.level} Complete</h1>
         <p style={{ ...styles.text, textAlign: "center" }}>{completed.capability}</p>
-        <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>+{LEVEL_COMPLETE_COINS} 🪙 · {info.wordCount || 0} words · {info.phraseCount || 0} phrases</div>
+        <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>+{LEVEL_COMPLETE_COINS} coins · {info.wordCount || 0} words · {info.phraseCount || 0} phrases</div>
         <div style={{ ...styles.item, marginTop: 14 }}><strong>Words learned:</strong><div style={{ ...styles.muted, marginTop: 6 }}>{(info.learnedWords || []).join(" · ")}</div></div>
         {next ? (
           <>
@@ -5342,7 +5504,7 @@ function BaliBahasaApp() {
           </>
         ) : (
           <>
-            <div style={{ ...styles.item, marginTop: 14 }}><strong>You've finished every level 🏆</strong><div style={styles.muted}>Keep your streak alive with reviews, weak items, and topic packs.</div></div>
+            <div style={{ ...styles.item, marginTop: 14 }}><strong>You've finished every level </strong><div style={styles.muted}>Keep your streak alive with reviews, weak items, and topic packs.</div></div>
             <button style={{ ...styles.primary, width: "100%", marginTop: 14 }} onClick={() => updateUser({ activeTab: "learn" })}>Continue Practice</button>
           </>
         )}
@@ -5360,7 +5522,7 @@ function BaliBahasaApp() {
     const lower = pl.retake && !pl.applied && lvl < (pl.prevLevel || 1);
     return (
       <div style={{ ...styles.card, textAlign: "center" }}>
-        <div style={{ fontSize: 58 }}>{lvl > 1 ? "🚀" : "🌱"}</div>
+        <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={96} /></div>
         <h1 style={{ margin: "6px 0" }}>{lower ? `This came out at Level ${lvl}` : `You're starting at Level ${lvl}`}</h1>
         <p style={{ ...styles.text, margin: 0 }}>{info?.title}</p>
         <p style={{ ...styles.muted, marginTop: 8 }}>You got {pl.score || 0} of {asked.length} right{pl.estWords ? ` · you already know about ${pl.estWords} words` : ""}.</p>
@@ -5378,9 +5540,9 @@ function BaliBahasaApp() {
         </div>
         <div style={{ ...styles.item, textAlign: "left", marginTop: 12, fontSize: 14, display: "grid", gap: 6 }}>
           <strong>Your plan</strong>
-          <span>✍️ {lvl <= TAP_MAX_LEVEL && (user.answerStyle || "auto") !== "type" ? "Answer by tapping words and tiles; each word switches to typing once it has stuck." : "Type your answers — the fastest way to remember."}</span>
-          <span>{ADAPTIVE[mode].icon} Starting in {ADAPTIVE[mode].label} mode — {ADAPTIVE[mode].about.charAt(0).toLowerCase() + ADAPTIVE[mode].about.slice(1)}</span>
-          {lvl > 1 ? <span>🔁 Words from Levels 1{lvl > 2 ? `–${lvl - 1}` : ""} come back as quick reviews this week, to confirm you know them.</span> : <span>🌱 Short lessons from the most useful words first.</span>}
+          <span><Icon name="pencil" size={18} style={{ marginRight: 6 }} />{lvl <= TAP_MAX_LEVEL && (user.answerStyle || "auto") !== "type" ? "Answer by tapping words and tiles; each word switches to typing once it has stuck." : "Type your answers — the fastest way to remember."}</span>
+          <span>Starting in {ADAPTIVE[mode].label} mode — {ADAPTIVE[mode].about.charAt(0).toLowerCase() + ADAPTIVE[mode].about.slice(1)}</span>
+          {lvl > 1 ? <span><Icon name="repeat" size={18} style={{ marginRight: 6 }} />Words from Levels 1{lvl > 2 ? `–${lvl - 1}` : ""} come back as quick reviews this week, to confirm you know them.</span> : <span>Short lessons from the most useful words first.</span>}
         </div>
         {lower ? (
           <>
@@ -5402,7 +5564,7 @@ function BaliBahasaApp() {
     const passed = pl.passed || 0;
     return (
       <div style={{ ...styles.card, textAlign: "center" }}>
-        <div style={{ fontSize: 58 }}>{passed ? "🚀" : "🌱"}</div>
+        <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={96} /></div>
         <h1 style={{ margin: "6px 0" }}>{passed ? `Starting at Level ${passed + 1}` : "Starting at Level 1"}</h1>
         <p style={styles.text}>You got {pl.score || 0} of {items.length} right.</p>
         <div style={{ display: "grid", gap: 8, marginTop: 14, textAlign: "left" }}>
@@ -5439,7 +5601,7 @@ function BaliBahasaApp() {
               <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderTop: k ? `1px solid ${BRAND.line}` : 0 }}>
                 <div style={{ flex: 1 }}><strong>{shadow.items[k].idn}</strong><div style={{ ...styles.muted, fontSize: 12 }}>{shadow.items[k].eng}</div></div>
                 <span style={{ fontWeight: 800, color: r.score ? SPEECH_SCORE_COLORS[r.score] : BRAND.muted }}>{r.score ? `${r.score}/5` : r.self ? "said" : "skipped"}</span>
-                <button aria-label={`Hear ${shadow.items[k].idn}`} style={{ ...styles.button, minHeight: 36, minWidth: 36, padding: 0 }} onClick={() => playShadow(shadow.items[k])}>🔊</button>
+                <button aria-label={`Hear ${shadow.items[k].idn}`} style={{ ...styles.button, minHeight: 36, minWidth: 36, padding: 0 }} onClick={() => playShadow(shadow.items[k])}><Icon name="speaker" /></button>
               </div>
             ))}
           </div>
@@ -5461,13 +5623,13 @@ function BaliBahasaApp() {
           <div style={{ ...styles.muted, marginTop: 4 }}>{item.eng}</div>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
-          <button style={{ ...styles.button, flex: 1 }} onClick={() => playShadow(item)}>🔊 Hear it</button>
-          <button style={{ ...styles.button, minWidth: 64 }} aria-label="Hear it slowly" onClick={() => playShadow(item, true)}>🐢</button>
+          <button style={{ ...styles.button, flex: 1 }} onClick={() => playShadow(item)}><Icon name="speaker" size={18} style={{ marginRight: 6 }} />Hear it</button>
+          <button style={{ ...styles.button, minWidth: 64 }} aria-label="Hear it slowly" onClick={() => playShadow(item, true)}>0.7×</button>
         </div>
         {voiceSupported ? (
           <>
             <button data-shadow-mic style={{ ...styles.primary, minHeight: 64, fontSize: 18, ...(recording ? { background: "#f59e0b" } : {}) }} onClick={() => startVoice(shadowHeard)}>
-              {recording ? "🎙️ Listening… tap to stop" : last?.score ? "🎤 Say it again" : "🎤 Tap and say it"}
+              {recording ? "Listening… tap to stop" : last?.score ? "Say it again" : "Tap and say it"}
             </button>
             {micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
           </>
@@ -5535,7 +5697,7 @@ function BaliBahasaApp() {
               <>
                 <div style={{ fontSize: 17, fontWeight: 600, lineHeight: 1.3 }}>{m.idn}</div>
                 {english ? <div style={{ ...styles.muted, fontSize: 13, marginTop: 2 }}>{m.eng}</div> : null}
-                {isNew ? <button aria-label="Play again" style={{ ...chip, minHeight: 32, marginTop: 6, fontSize: 12 }} onClick={() => speak(m.idn, NORMAL_RATE, "id", voice)}>🔊 Again</button> : null}
+                {isNew ? <button aria-label="Play again" style={{ ...chip, minHeight: 32, marginTop: 6, fontSize: 12 }} onClick={() => speak(m.idn, NORMAL_RATE, "id", voice)}><Icon name="speaker" size={18} style={{ marginRight: 6 }} />Again</button> : null}
               </>
             )}
           </div>
@@ -5568,7 +5730,7 @@ function BaliBahasaApp() {
               {(scene.review || []).map((r, k) => (
                 <div key={k} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderTop: k ? `1px solid ${BRAND.line}` : 0 }}>
                   <div style={{ flex: 1 }}><strong>{r.idn}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{r.eng}</div></div>
-                  <button aria-label={`Hear ${r.idn}`} style={{ ...chip, minHeight: 36, minWidth: 36, padding: 0 }} onClick={() => speak(r.idn)}>🔊</button>
+                  <button aria-label={`Hear ${r.idn}`} style={{ ...chip, minHeight: 36, minWidth: 36, padding: 0 }} onClick={() => speak(r.idn)}><Icon name="speaker" /></button>
                 </div>
               ))}
             </div>
@@ -5587,7 +5749,7 @@ function BaliBahasaApp() {
                 <div style={{ display: "flex", gap: 6 }}>
                   <button aria-label="Play slowly" style={chip} onClick={() => lastThem && speak(lastThem.idn, SLOW_RATE, "id", voice)}>0.7×</button>
                   <button data-scene-translate aria-label="What did they say?" style={chip} onClick={() => setScene({ ...scene, shown: true, english: true })}>EN</button>
-                  <button data-scene-hint aria-label="Ask Toki for a hint" style={chip} onClick={sceneHint}>💡 Hint</button>
+                  <button data-scene-hint aria-label="Ask Toki for a hint" style={chip} onClick={sceneHint}><Icon name="bulb" size={18} style={{ marginRight: 6 }} />Hint</button>
                 </div>
               </div>
               {scene.mode === "choose" ? options.map((o, k) => (
@@ -5617,7 +5779,7 @@ function BaliBahasaApp() {
                       const node = SCENES.find((x) => x.id === scene?.id)?.nodes?.[scene?.nodeId];
                       answerScene(alts.find((a) => matchSceneReply(node, a, activeProfile)?.reply) || heard);
                     })}>
-                      {recording ? "🎙️ Listening… tap to stop" : "🎤 Say your reply"}
+                      {recording ? "Listening… tap to stop" : "Say your reply"}
                     </button>
                   ) : null}
                   {micShown && voiceSupported ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
@@ -5650,8 +5812,8 @@ function BaliBahasaApp() {
             {mine && !m.ok ? <div style={{ fontSize: 12, color: "#B42318", marginTop: 4 }}>You {m.said && rp.chain ? "said" : "chose"}: {m.said || "—"}</div> : null}
             {!mine ? (
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn)}>🔊</button>
-                <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn, SLOW_RATE)}>🐢</button>
+                <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn)}><Icon name="speaker" /></button>
+                <button style={{ ...styles.button, minHeight: 30, padding: "0 8px", fontSize: 12 }} onClick={() => speak(m.idn, SLOW_RATE)}>0.7×</button>
               </div>
             ) : null}
           </div>
@@ -5662,7 +5824,7 @@ function BaliBahasaApp() {
       <div style={styles.card}>
         <div style={styles.row}>
           <button style={styles.button} onClick={exitRoleplay}>← Exit</button>
-          <span style={styles.badge}>🎭 {rp.chain.category}</span>
+          <span style={styles.badge}><Icon name="chat" size={18} style={{ marginRight: 6 }} />{rp.chain.category}</span>
         </div>
         <h2 style={{ margin: "14px 0 4px" }}>{rp.chain.title}</h2>
         <div style={{ ...styles.muted, fontSize: 13 }}>Your lines: {rp.total}/{userTurns} · {rp.correct} right</div>
@@ -5671,7 +5833,7 @@ function BaliBahasaApp() {
           <div style={{ ...styles.item, marginTop: 14 }}>
             <div style={styles.row}>
               <strong>Your turn</strong>
-              {rp.showIntent ? <span style={{ ...styles.muted, fontSize: 13 }}>💡 {waiting.eng}</span> : <button style={{ ...styles.button, minHeight: 32, fontSize: 12 }} onClick={() => setRp({ ...rp, showIntent: true })}>💡 What should I say?</button>}
+              {rp.showIntent ? <span style={{ ...styles.muted, fontSize: 13 }}><Icon name="bulb" size={18} style={{ marginRight: 6 }} />{waiting.eng}</span> : <button style={{ ...styles.button, minHeight: 32, fontSize: 12 }} onClick={() => setRp({ ...rp, showIntent: true })}><Icon name="bulb" size={18} style={{ marginRight: 6 }} />What should I say?</button>}
             </div>
             <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
               {rp.options.map((o) => <button key={o} style={styles.choice} onClick={() => answerRoleplay(o)}>{o}</button>)}
@@ -5679,7 +5841,7 @@ function BaliBahasaApp() {
             {voiceSupported ? (
               <>
                 <button style={{ ...styles.button, width: "100%", marginTop: 10, ...(recording ? styles.active : {}) }} onClick={() => startVoice((heard, alts = [heard]) => (normalize(heard) ? answerRoleplay(bestSpeech(alts, [rp.chain.turns[rp.awaiting]?.idn]).heard || heard, true) : setRp({ ...rp, heardMsg: "Didn't catch that — try again." })))}>
-                  {recording ? "🎙️ Listening… tap to stop" : "🎤 Or say your reply"}
+                  {recording ? "Listening… tap to stop" : "Or say your reply"}
                 </button>
                 {micShown ? <MicMeter active={recording} live={micLive} peakRef={micPeakRef} /> : null}
               </>
@@ -5697,9 +5859,9 @@ function BaliBahasaApp() {
         ) : null}
         {rp.finished ? (
           <div style={{ ...styles.good, marginTop: 14, textAlign: "center" }}>
-            <div style={{ fontSize: 40 }}>{rp.correct === rp.total ? "🏆" : "👏"}</div>
+            <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={96} /></div>
             <strong>Role-play complete — {rp.correct}/{rp.total} replies right</strong>
-            <div style={{ marginTop: 4 }}>+{rp.xp || 0} XP · +{rp.correct} 🪙</div>
+            <div style={{ marginTop: 4 }}>+{rp.xp || 0} XP · +{rp.correct} coins</div>
             <div style={{ ...styles.grid2, marginTop: 12 }}>
               <button style={styles.button} onClick={() => startRoleplay(rp.chain)}>Play again</button>
               <button style={styles.primary} onClick={exitRoleplay}>Done</button>
@@ -5710,8 +5872,38 @@ function BaliBahasaApp() {
     );
   };
 
-  const renderTopics = () => (
-    <>
+  // Topics: a short page — a section switcher, then a grid of topic tiles with progress rings.
+  const topicProgress = () => {
+    const stats = user.drillStats || {};
+    const total = {};
+    const done = {};
+    allDrills.forEach((d) => {
+      if (!d.topicId || d.topicId === "phrasebook" || !(d.type === "word-choice" || d.type === "typing")) return;
+      const key = d.sourceKey || d.id;
+      (total[d.topicId] = total[d.topicId] || new Set()).add(key);
+      const ok = knownSet.has(key) || [d.id, `word-en-id-${key}`, `word-id-en-${key}`, `builder-${key}`].some((id) => (stats[id]?.correct || 0) >= 1);
+      if (ok) (done[d.topicId] = done[d.topicId] || new Set()).add(key);
+    });
+    return (id) => ({ done: done[id]?.size || 0, total: total[id]?.size || 0 });
+  };
+  const miniRing = (frac, size = 38) => {
+    const r = (size - 6) / 2;
+    const c = 2 * Math.PI * r;
+    return (
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ flexShrink: 0 }}>
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={BRAND.line} strokeWidth="5" fill="none" />
+        <circle cx={size / 2} cy={size / 2} r={r} stroke={frac >= 1 ? BRAND.sun : BRAND.green} strokeWidth="5" fill="none" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - Math.min(1, frac))} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+        <text x="50%" y="55%" textAnchor="middle" fontSize="10" fontWeight="800" fill={BRAND.ink}>{Math.round(Math.min(1, frac) * 100)}</text>
+      </svg>
+    );
+  };
+  const renderTopics = () => {
+    const prog = topicProgress();
+    const views = [["topics", "Topics"], ["conversations", "Conversations"], ["dialogues", "Dialogues"], ["building", "Word building"], ["roleplay", "Role-play"], ["packs", "Packs"]];
+    const sheetTopic = topicSheet ? allTopics.find((t) => t.id === topicSheet) : null;
+    const go = (flow) => { setTopicSheet(null); startFlow(flow); };
+    return (
+      <>
       <div style={{ ...styles.card, display: "flex", gap: 12, alignItems: "center" }}>
         <div style={{ flex: 1 }}>
           <h2 style={{ margin: 0 }}>Shadowing</h2>
@@ -5719,7 +5911,29 @@ function BaliBahasaApp() {
         </div>
         <button style={styles.primary} onClick={startShadow}>Start</button>
       </div>
-      <div data-scene-list style={styles.card}>
+        <div data-topics-switch role="tablist" aria-label="Topics sections" style={{ position: "sticky", top: 0, zIndex: 6, display: "flex", gap: 6, overflowX: "auto", padding: "6px 2px", background: BRAND.paper }}>
+          {views.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={topicsView === id} style={{ ...styles.button, minHeight: 38, padding: "0 14px", fontSize: 13, whiteSpace: "nowrap", borderRadius: 999, ...(topicsView === id ? styles.active : {}) }} onClick={() => setTopicsView(id)}>{label}</button>
+          ))}
+        </div>
+        {topicsView === "topics" ? (
+          <div data-topic-grid style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
+            {[...allTopics].sort((a, b) => (prioritySet.has(b.id) ? 1 : 0) - (prioritySet.has(a.id) ? 1 : 0)).map((topic) => {
+              const p = prog(topic.id);
+              return (
+                <button key={topic.id} data-topic={topic.id} style={{ ...styles.button, minHeight: 72, padding: "10px 10px", display: "flex", alignItems: "center", gap: 8, textAlign: "left", borderRadius: 18, ...(user.selectedTopicId === topic.id ? { borderColor: BRAND.green } : {}) }}
+                  onClick={() => { updateUser({ selectedTopicId: topic.id }); setTopicSheet(topic.id); }}>
+                  {miniRing(p.total ? p.done / p.total : 0)}
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: "block", fontWeight: 800, fontSize: 14, lineHeight: 1.2, color: BRAND.ink }}>{topic.label}</span>
+                    <span style={{ display: "block", fontSize: 11, color: BRAND.muted, marginTop: 2 }}>{prioritySet.has(topic.id) ? "For you · " : ""}{topic.optional ? "Optional · " : ""}{p.done}/{p.total}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        {topicsView === "conversations" ? <>      <div data-scene-list style={styles.card}>
         <h2 style={{ marginTop: 0 }}>Conversations</h2>
         <p style={{ ...styles.muted, marginTop: 0 }}>Talk with a local. They speak first — listen, then reply. Their lines change every time you play.</p>
         <div style={{ display: "grid", gap: 8 }}>
@@ -5738,35 +5952,9 @@ function BaliBahasaApp() {
           })}
         </div>
       </div>
-      <div style={styles.card}>
-        <h2 style={{ marginTop: 0 }}>Practice Topic</h2>
-        <p style={styles.text}>Optional practice when you need a specific situation.</p>
-        <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
-          {[...allTopics].sort((a, b) => (prioritySet.has(b.id) ? 1 : 0) - (prioritySet.has(a.id) ? 1 : 0)).map((topic) => (
-            <button key={topic.id} style={{ ...styles.choice, ...(user.selectedTopicId === topic.id ? styles.active : {}) }} onClick={() => updateUser({ selectedTopicId: topic.id })}>
-              <strong>{prioritySet.has(topic.id) ? "⭐ " : ""}{topic.label}</strong>
-              {topic.recogniseOnly ? <span style={styles.smallBadge}>recognise only</span> : null}
-              {topic.optional ? <span style={styles.smallBadge}>optional</span> : null}
-              <div style={styles.muted}>{topic.description}</div>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div style={styles.card}>
-        <h3>Training Style</h3>
-        <div style={styles.grid2}>
-          <button style={styles.primary} onClick={() => startFlow("topic-words")}>Words First</button>
-          <button style={styles.button} onClick={() => startFlow("topic")}>Phrases</button>
-          <button style={styles.button} onClick={() => startFlow("topic-builder")}>Builder</button>
-          <button style={styles.button} onClick={() => startFlow("topic-listening")}>Listening</button>
-          <button style={styles.button} onClick={() => startFlow("topic-choice")}>Multiple Choice</button>
-          <button style={styles.button} onClick={() => startFlow("topic-flash")}>🃏 Flashcards</button>
-          <button style={styles.button} onClick={() => startFlow("topic-speak")}>🗣️ Speaking</button>
-        </div>
-        {renderFeedback()}
-      </div>
-      <div style={styles.card}>
-        <h3 style={{ marginTop: 0 }}>🎧 Dialogues</h3>
+</> : null}
+        {topicsView === "dialogues" ? <>      <div style={styles.card}>
+        <h3 style={{ marginTop: 0 }}><Icon name="headphones" size={18} style={{ marginRight: 6 }} />Dialogues</h3>
         <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>Short real-life exchanges at normal speed. Listen to the whole thing, then answer two questions.</p>
         <div style={{ display: "grid", gap: 8 }}>
           {DIALOGUES.map((d) => {
@@ -5780,8 +5968,9 @@ function BaliBahasaApp() {
           })}
         </div>
       </div>
-      <div style={styles.card}>
-        <h3 style={{ marginTop: 0 }}>🧱 Word Building</h3>
+</> : null}
+        {topicsView === "building" ? <>      <div style={styles.card}>
+        <h3 style={{ marginTop: 0 }}><Icon name="blocks" size={18} style={{ marginRight: 6 }} />Word Building</h3>
         <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>A few prefixes and suffixes turn one word into many. Learn the pattern once and you can work out words you've never seen.</p>
         <div style={{ display: "grid", gap: 8 }}>
           {WORD_BUILDING.map((p) => {
@@ -5800,7 +5989,7 @@ function BaliBahasaApp() {
                 </button>
                 {open ? (
                   <div style={{ marginTop: 10 }}>
-                    <div style={{ fontSize: 13, marginBottom: 8 }}>💡 {p.tip}</div>
+                    <div style={{ fontSize: 13, marginBottom: 8 }}><Icon name="bulb" size={18} style={{ marginRight: 6 }} />{p.tip}</div>
                     <div style={{ ...styles.grid2, gap: 6 }}>
                       {p.examples.map(([root, rootEng, word, eng]) => (
                         <div key={word} style={{ ...styles.item, fontSize: 13 }}>
@@ -5817,8 +6006,9 @@ function BaliBahasaApp() {
           })}
         </div>
       </div>
-      <div style={styles.card}>
-        <h3 style={{ marginTop: 0 }}>🎭 Role-play</h3>
+</> : null}
+        {topicsView === "roleplay" ? <>      <div style={styles.card}>
+        <h3 style={{ marginTop: 0 }}><Icon name="chat" size={18} style={{ marginRight: 6 }} />Role-play</h3>
         <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>Play a whole conversation, turn by turn. Tap or say your replies.</p>
         <div style={{ display: "grid", gap: 8 }}>
           {[...allChains].sort((a, b) => (a.topicId === user.selectedTopicId ? -1 : 0) - (b.topicId === user.selectedTopicId ? -1 : 0)).map((c) => (
@@ -5829,7 +6019,8 @@ function BaliBahasaApp() {
           ))}
         </div>
       </div>
-      <div style={styles.card}>
+</> : null}
+        {topicsView === "packs" ? <>      <div style={styles.card}>
         <h3>Survival Packs</h3>
         <div style={{ display: "grid", gap: 8 }}>
           {survivalPacks.map((pack) => (
@@ -5840,8 +6031,35 @@ function BaliBahasaApp() {
         </div>
         <button style={{ ...styles.primary, width: "100%", marginTop: 12 }} onClick={() => startFlow("pack")}>Start Selected Pack</button>
       </div>
-    </>
-  );
+</> : null}
+        {user.activeTab === "topics" ? renderFeedback() : null}
+        {sheetTopic ? (
+          <div data-topic-sheet role="dialog" aria-label={sheetTopic.label} style={{ position: "fixed", inset: 0, zIndex: 45, background: "rgba(22,35,28,.35)", display: "flex", alignItems: "flex-end", justifyContent: "center" }} onClick={() => setTopicSheet(null)}>
+            <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, background: "#FFFFFF", borderRadius: "24px 24px 0 0", padding: "16px 16px calc(20px + env(safe-area-inset-bottom))", boxSizing: "border-box", animation: "kwSheet .25s ease-out both" }}>
+              <style>{"@keyframes kwSheet{from{transform:translateY(100%)}to{transform:none}}@media (prefers-reduced-motion: reduce){[data-topic-sheet] *{animation:none!important}}"}</style>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                {miniRing(prog(sheetTopic.id).total ? prog(sheetTopic.id).done / prog(sheetTopic.id).total : 0, 44)}
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontFamily: HEADING_FONT, fontWeight: 800, fontSize: 20 }}>{sheetTopic.label}</div>
+                  <div style={{ ...styles.muted, fontSize: 13 }}>{sheetTopic.description}</div>
+                </div>
+                <button aria-label="Close" style={{ ...styles.button, minHeight: 40, minWidth: 40, padding: 0 }} onClick={() => setTopicSheet(null)}><Icon name="x" /></button>
+              </div>
+              <div style={{ ...styles.grid2, marginTop: 14 }}>
+                <button style={styles.primary} onClick={() => go("topic-words")}>Words first</button>
+                <button style={styles.button} onClick={() => go("topic")}>Phrases</button>
+                <button style={styles.button} onClick={() => go("topic-listening")}><Icon name="headphones" size={18} style={{ marginRight: 6 }} />Listening</button>
+                <button style={styles.button} onClick={() => go("topic-speak")}><Icon name="mic" size={18} style={{ marginRight: 6 }} />Speaking</button>
+                <button style={styles.button} onClick={() => go("topic-builder")}><Icon name="puzzle" size={18} style={{ marginRight: 6 }} />Build sentences</button>
+                <button style={styles.button} onClick={() => go("topic-flash")}><Icon name="cards" size={18} style={{ marginRight: 6 }} />Flashcards</button>
+                <button style={styles.button} onClick={() => go("topic-choice")}>Multiple choice</button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </>
+    );
+  };
 
   // Example phrases that use a word (whole-word match).
   const examplesFor = (idn) => {
@@ -5880,68 +6098,36 @@ function BaliBahasaApp() {
         <div style={styles.hero}>
           <div style={styles.row}>
             <div>
-              <div style={styles.pill}>📖 Your word bank</div>
+              <div style={styles.pill}>Your word bank</div>
               <h1 style={{ ...styles.title, fontSize: 40, margin: "10px 0 0" }}>{wordsKnown}</h1>
               <div style={styles.muted}>words known · {allCounts.mastered || 0} mastered</div>
             </div>
             <div style={{ textAlign: "right", ...styles.muted, fontSize: 13 }}>
-              {nextMilestone ? <>Next milestone<br /><strong style={{ color: BRAND.ink, fontSize: 20 }}>{nextMilestone}</strong></> : "All milestones done 🏆"}
+              {nextMilestone ? <>Next milestone<br /><strong style={{ color: BRAND.ink, fontSize: 20 }}>{nextMilestone}</strong></> : "All milestones done "}
             </div>
           </div>
           {nextMilestone ? <div style={{ ...styles.progress, marginTop: 12 }}><div style={progressFill(((wordsKnown - prevMilestone) / (nextMilestone - prevMilestone)) * 100)} /></div> : null}
           <div style={{ ...styles.grid2, marginTop: 14 }}>
-            <button style={{ ...styles.button, opacity: starred.size ? 1 : 0.5 }} disabled={!starred.size} onClick={() => practiseWords([...starred])}>⭐ Practise starred ({starred.size})</button>
-            <button style={styles.primary} onClick={() => startFlashcards(filtered.filter((e) => !e.recogniseOnly || e.display === "sign"))}>🃏 Flashcards</button>
+            <button style={{ ...styles.button, opacity: starred.size ? 1 : 0.5 }} disabled={!starred.size} onClick={() => practiseWords([...starred])}><Icon name="star" size={18} style={{ marginRight: 6 }} />Practise starred ({starred.size})</button>
+            <button style={styles.primary} onClick={() => startFlashcards(filtered.filter((e) => !e.recogniseOnly || e.display === "sign"))}><Icon name="cards" size={18} style={{ marginRight: 6 }} />Flashcards</button>
           </div>
           <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}>Flashcards use the words in your current filter, unknown words first.</div>
         </div>
 
-        {(user.phrasebook || []).some((x) => !x.eng) ? (
-          <div data-heard-words style={styles.card}>
-            <h3 style={{ marginTop: 0 }}>Words you heard</h3>
-            <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>Add what each one means and it joins your reviews. Not sure? Ask a local: “Artinya apa?”</p>
-            {(user.phrasebook || []).filter((x) => !x.eng).map((x) => (
-              <div key={x.id} style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
-                <strong style={{ minWidth: 80 }}>{x.idn}</strong>
-                <input aria-label={`What ${x.idn} means`} placeholder="Meaning" style={{ ...styles.input, flex: 1, minHeight: 44 }} onKeyDown={(e) => { const v = e.currentTarget.value.trim(); if (e.key === "Enter" && v) updateUser({ phrasebook: user.phrasebook.map((p) => (p.id === x.id ? { ...p, eng: v } : p)) }); }} onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v) updateUser({ phrasebook: user.phrasebook.map((p) => (p.id === x.id ? { ...p, eng: v } : p)) }); }} />
-                <button aria-label={`Remove ${x.idn}`} style={{ ...styles.button, minHeight: 44, minWidth: 44, padding: 0 }} onClick={() => deleteCustom(x.id)}>✕</button>
-              </div>
-            ))}
-          </div>
-        ) : null}
 
         <div style={styles.grid2}>
           <button style={{ ...styles.choice, opacity: dueItems.length ? 1 : 0.55 }} onClick={() => startFlow("review")}>
-            <div style={{ fontSize: 20 }}>🔁</div><strong>{dueItems.length} due</strong><div style={{ ...styles.muted, fontSize: 13 }}>Reviews</div>
+            <div style={{ fontSize: 20 }}><Icon name="repeat" /></div><strong>{dueItems.length} due</strong><div style={{ ...styles.muted, fontSize: 13 }}>Reviews</div>
           </button>
           <button style={{ ...styles.choice, opacity: weakItems.length ? 1 : 0.55 }} onClick={() => startFlow("weak")}>
-            <div style={{ fontSize: 20 }}>🎯</div><strong>{weakItems.length} weak</strong><div style={{ ...styles.muted, fontSize: 13 }}>Fix mistakes</div>
+            <div style={{ fontSize: 20 }}><Icon name="target" /></div><strong>{weakItems.length} weak</strong><div style={{ ...styles.muted, fontSize: 13 }}>Fix mistakes</div>
           </button>
         </div>
         {user.activeTab === "words" && user.feedback && !user.feedback.chosen ? renderFeedback() : null}
 
         <div style={styles.card}>
-          <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: BRAND.ink, cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
-            <h3 style={{ margin: 0 }}>➕ Add a word you heard</h3>
-            <span style={styles.muted}>{showAddWord ? "▲" : customEntries.length ? `${customEntries.length} saved ▼` : "▼"}</span>
-          </button>
-          {showAddWord ? (
-          <>
-          <p style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>Words from real conversations stick best. They're practised both ways and come back for review.</p>
-          <div style={{ display: "grid", gap: 8 }}>
-            <input style={styles.input} value={draftPhrase.idn} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, idn: e.target.value })} placeholder="Bahasa: Bisa antar anak ke sekolah?" />
-            <input style={styles.input} value={draftPhrase.eng} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, eng: e.target.value })} placeholder="English: Can you take the kids to school?" />
-            <input style={styles.input} value={draftPhrase.note} onChange={(e) => setDraftPhrase({ ...draftPhrase, note: e.target.value })} placeholder="Note (optional): who said it, where" />
-            <button style={styles.primary} onClick={addPhrase}>Add to my words</button>
-          </div>
-          </>
-          ) : null}
-          {customEntries.length ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => practiseWords(customEntries.map((e) => e.key))}>Practise my words ({customEntries.length})</button> : null}
-          {user.activeTab === "words" ? renderFeedback() : null}
-        </div>
-
-        <div style={styles.card}>
-          <input style={styles.input} value={wordQuery} onChange={(e) => { setWordQuery(e.target.value); setWordLimit(40); }} placeholder="🔍 Search Bahasa or English" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+          <div data-words-filters style={{ position: "sticky", top: 0, zIndex: 6, background: "#FFFFFF", margin: "-16px -16px 0", padding: "12px 16px 10px", borderRadius: "24px 24px 0 0", borderBottom: `1px solid ${BRAND.line}` }}>
+          <input style={styles.input} value={wordQuery} onChange={(e) => { setWordQuery(e.target.value); setWordLimit(40); }} placeholder="Search Bahasa or English" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
           <select style={{ ...styles.input, marginTop: 8 }} value={wordTopic} onChange={(e) => { setWordTopic(e.target.value); setWordLimit(40); }} aria-label="Topic">
             <option value="all">All topics</option>
             <option value="mine">My words ({customEntries.length})</option>
@@ -5949,13 +6135,14 @@ function BaliBahasaApp() {
           </select>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
             {chip("all", `All ${scoped.length}`)}
-            {chip("starred", `⭐ ${scoped.filter((e) => starred.has(e.key)).length}`)}
+            {chip("starred", `Starred ${scoped.filter((e) => starred.has(e.key)).length}`)}
             {chip("new", `New ${counts.new || 0}`)}
             {chip("learning", `Learning ${counts.learning || 0}`)}
             {chip("known", `Known ${counts.known || 0}`)}
             {chip("mastered", `Mastered ${counts.mastered || 0}`)}
           </div>
           <div style={{ ...styles.muted, fontSize: 12, marginTop: 10 }}>{filtered.length} word{filtered.length === 1 ? "" : "s"}</div>
+          </div>
           <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
             {filtered.slice(0, wordLimit).map((e) => {
               const open = openWord === e.key;
@@ -5963,6 +6150,7 @@ function BaliBahasaApp() {
               return (
                 <div key={e.key} style={{ ...styles.item, padding: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 12 }}>
+                    {pictureFor(e.idn) ? <WordPicture word={e.idn} size={40} /> : null}
                     <button style={{ flex: 1, textAlign: "left", background: "transparent", border: "none", color: BRAND.ink, cursor: "pointer", padding: 0 }} onClick={() => setOpenWord(open ? "" : e.key)} aria-expanded={open}>
                       <strong style={{ color: BRAND.green, fontSize: 16 }}>{e.idn}</strong>
                       {e.custom ? <span style={styles.smallBadge}>mine</span> : null}
@@ -5990,7 +6178,7 @@ function BaliBahasaApp() {
                         ) : null;
                       })()}
                       <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                        <button style={styles.button} onClick={() => speak(e.idn)}>🔊 Hear it</button>
+                        <button style={styles.button} onClick={() => speak(e.idn)}><Icon name="speaker" size={18} style={{ marginRight: 6 }} />Hear it</button>
                         <button style={{ ...styles.button, flex: 1, ...styles.active }} onClick={() => practiseWords([e.key])}>Practise this word</button>
                         {e.custom ? <button style={{ ...styles.button, ...styles.warn }} onClick={() => deleteCustom(e.id)}>Delete</button> : null}
                       </div>
@@ -6011,6 +6199,39 @@ function BaliBahasaApp() {
           {filtered.length > wordLimit ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => setWordLimit(wordLimit + 60)}>Show more ({filtered.length - wordLimit} left)</button> : null}
           {!filtered.length ? <div style={{ ...styles.muted, marginTop: 10 }}>No words match. Try another filter.</div> : null}
         </div>
+        {(user.phrasebook || []).some((x) => !x.eng) ? (
+          <div data-heard-words style={styles.card}>
+            <h3 style={{ marginTop: 0 }}>Words you heard</h3>
+            <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>Add what each one means and it joins your reviews. Not sure? Ask a local: “Artinya apa?”</p>
+            {(user.phrasebook || []).filter((x) => !x.eng).map((x) => (
+              <div key={x.id} style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+                <strong style={{ minWidth: 80 }}>{x.idn}</strong>
+                <input aria-label={`What ${x.idn} means`} placeholder="Meaning" style={{ ...styles.input, flex: 1, minHeight: 44 }} onKeyDown={(e) => { const v = e.currentTarget.value.trim(); if (e.key === "Enter" && v) updateUser({ phrasebook: user.phrasebook.map((p) => (p.id === x.id ? { ...p, eng: v } : p)) }); }} onBlur={(e) => { const v = e.currentTarget.value.trim(); if (v) updateUser({ phrasebook: user.phrasebook.map((p) => (p.id === x.id ? { ...p, eng: v } : p)) }); }} />
+                <button aria-label={`Remove ${x.idn}`} style={{ ...styles.button, minHeight: 44, minWidth: 44, padding: 0 }} onClick={() => deleteCustom(x.id)}>✕</button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <div style={styles.card}>
+          <button style={{ ...styles.row, width: "100%", background: "transparent", border: "none", color: BRAND.ink, cursor: "pointer", padding: 0 }} onClick={() => setShowAddWord(!showAddWord)} aria-expanded={showAddWord}>
+            <h3 style={{ margin: 0 }}><Icon name="sparkle" size={18} style={{ marginRight: 6 }} />Add a word you heard</h3>
+            <span style={styles.muted}>{showAddWord ? "▲" : customEntries.length ? `${customEntries.length} saved ▼` : "▼"}</span>
+          </button>
+          {showAddWord ? (
+          <>
+          <p style={{ ...styles.muted, marginTop: 10, fontSize: 13 }}>Words from real conversations stick best. They're practised both ways and come back for review.</p>
+          <div style={{ display: "grid", gap: 8 }}>
+            <input style={styles.input} value={draftPhrase.idn} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, idn: e.target.value })} placeholder="Bahasa: Bisa antar anak ke sekolah?" />
+            <input style={styles.input} value={draftPhrase.eng} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setDraftPhrase({ ...draftPhrase, eng: e.target.value })} placeholder="English: Can you take the kids to school?" />
+            <input style={styles.input} value={draftPhrase.note} onChange={(e) => setDraftPhrase({ ...draftPhrase, note: e.target.value })} placeholder="Note (optional): who said it, where" />
+            <button style={styles.primary} onClick={addPhrase}>Add to my words</button>
+          </div>
+          </>
+          ) : null}
+          {customEntries.length ? <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={() => practiseWords(customEntries.map((e) => e.key))}>Practise my words ({customEntries.length})</button> : null}
+          {user.activeTab === "words" ? renderFeedback() : null}
+        </div>
+
       </>
     );
   };
@@ -6036,9 +6257,9 @@ function BaliBahasaApp() {
             <h1 style={{ margin: "8px 0" }}>Daily goal reached!</h1>
             <div style={{ display: "flex", justifyContent: "center", gap: 24, margin: "16px 0" }}>
               {renderRing(dailyXp, dailyGoal, 96)}
-              <div style={{ textAlign: "center" }}><div style={{ fontSize: 44 }}>🔥</div><div style={{ fontWeight: 900, fontSize: 28 }}>{c.streak}</div><div style={styles.muted}>day streak</div></div>
+              <div style={{ textAlign: "center" }}><div style={{ fontSize: 44 }}><Icon name="flame" /></div><div style={{ fontWeight: 900, fontSize: 28 }}>{c.streak}</div><div style={styles.muted}>day streak</div></div>
             </div>
-            <div style={styles.good}>+{c.coins} 🪙 goal bonus</div>
+            <div style={styles.good}>+{c.coins} coins goal bonus</div>
             <p style={{ ...styles.text, marginTop: 12 }}>{c.streak >= 7 ? "A whole week or more — luar biasa (amazing)!" : c.streak >= 3 ? "You're building a real habit. Keep it going tomorrow!" : "Come back tomorrow to grow your streak."}</p>
           </>
         ) : c.type === "words" ? (
@@ -6059,14 +6280,14 @@ function BaliBahasaApp() {
                 </>
               );
             })()}
-            <button style={{ ...styles.button, width: "100%", marginTop: 14 }} onClick={() => shareMilestone(c.count)}>📤 Share your milestone</button>
+            <button style={{ ...styles.button, width: "100%", marginTop: 14 }} onClick={() => shareMilestone(c.count)}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Share your milestone</button>
           </>
         ) : (
           <>
             <div style={{ display: "flex", justifyContent: "center" }}><Toki mood="celebrate" size={150} /></div>
             <h1 style={{ margin: "8px 0" }}>Mission complete!</h1>
             <p style={styles.text}>{c.title}</p>
-            <div style={{ ...styles.good, marginTop: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS} 🪙</div>
+            <div style={{ ...styles.good, marginTop: 12 }}>+{MISSION_XP} XP · +{MISSION_COINS} coins</div>
             <p style={{ ...styles.text, marginTop: 12 }}>Real conversations are where Bahasa sticks. Bagus!</p>
           </>
         )}
@@ -6121,7 +6342,7 @@ function BaliBahasaApp() {
       });
       g.fillStyle = "#F2B33D";
       g.font = "bold 56px Arial";
-      g.fillText(`🔥 ${user.dayStreak || 0}-day streak · ${activeProfile}`, 540, 960);
+      g.fillText(`${user.dayStreak || 0}-day streak · ${activeProfile}`, 540, 960);
       const blob = await new Promise((resolve) => c.toBlob(resolve, "image/png"));
       const file = new File([blob], "bali-bahasa-week.png", { type: "image/png" });
       if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], text: `My week in Bahasa Indonesia: ${w.xp} XP, ${w.newWords} new words 🇮🇩` });
@@ -6147,6 +6368,13 @@ function BaliBahasaApp() {
     const rankLevel = user.completedLevels?.length || 0;
     return (
       <>
+        <div role="tablist" aria-label="Me" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, background: "#FFFFFF", border: `1px solid ${BRAND.line}`, borderRadius: 999, padding: 4 }}>
+          {[["progress", "Progress"], ["settings", "Settings"]].map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={meView === id} style={{ ...styles.button, minHeight: 40, borderRadius: 999, border: 0, ...(meView === id ? { background: BRAND.green, color: "#FFFFFF" } : { background: "transparent" }) }} onClick={() => setMeView(id)}>{label}</button>
+          ))}
+        </div>
+        {meView === "progress" ? (
+          <>
         <div style={styles.card}>
           <h2 style={{ marginTop: 0 }}>{activeProfile}</h2>
           <div style={styles.grid3}>
@@ -6162,7 +6390,7 @@ function BaliBahasaApp() {
         <div style={styles.card}>
           <div style={styles.row}>
             <h3 style={{ margin: 0 }}>This week</h3>
-            <button style={{ ...styles.button, minHeight: 34, fontSize: 12 }} onClick={shareWeek}>📤 Share</button>
+            <button style={{ ...styles.button, minHeight: 34, fontSize: 12 }} onClick={shareWeek}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Share</button>
           </div>
           {(() => {
             const w = weekStats();
@@ -6183,18 +6411,18 @@ function BaliBahasaApp() {
         </div>
 
         <div style={styles.card}>
-          <div style={styles.row}><h3 style={{ margin: 0 }}>🛍️ Coin shop</h3><span style={styles.pill}>🪙 {user.coins}</span></div>
+          <div style={styles.row}><h3 style={{ margin: 0 }}>Coin shop</h3><span style={styles.pill}><Icon name="coin" size={18} style={{ marginRight: 6 }} />{user.coins}</span></div>
           <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
             {[
-              { icon: "🧊", name: "Streak freeze", desc: `Protects your streak for one missed day. Own ${user.streakFreezes || 0}/${MAX_STREAK_FREEZES}.`, cost: STREAK_FREEZE_COST, disabled: (user.streakFreezes || 0) >= MAX_STREAK_FREEZES, onBuy: buyFreeze },
-              { icon: "⚡", name: `Double XP · ${DOUBLE_XP_MINUTES} min`, desc: doubleXpActive ? `Active — ${Math.max(1, Math.ceil((user.doubleXpUntil - nowMs) / 60000))} min left. Buying adds more time.` : "Every answer earns twice the XP. Great before a long session.", cost: DOUBLE_XP_COST, disabled: false, onBuy: buyDoubleXp },
-              { icon: "🛡️", name: "Combo shield", desc: `Saves a combo of 3+ from one mistake. Own ${user.comboShields || 0}/${MAX_COMBO_SHIELDS}.`, cost: COMBO_SHIELD_COST, disabled: (user.comboShields || 0) >= MAX_COMBO_SHIELDS, onBuy: buyShield },
-              { icon: "💡", name: "Hint token", desc: `An extra hint from Toki once your ${FREE_HINTS_PER_LESSON} free hints in a lesson are used. Own ${user.hintTokens || 0}/${MAX_HINT_TOKENS}.`, cost: HINT_TOKEN_COST, disabled: (user.hintTokens || 0) >= MAX_HINT_TOKENS, onBuy: buyHints }
+              { icon: "flame", name: "Streak freeze", desc: `Protects your streak for one missed day. Own ${user.streakFreezes || 0}/${MAX_STREAK_FREEZES}.`, cost: STREAK_FREEZE_COST, disabled: (user.streakFreezes || 0) >= MAX_STREAK_FREEZES, onBuy: buyFreeze },
+              { icon: "bolt", name: `Double XP · ${DOUBLE_XP_MINUTES} min`, desc: doubleXpActive ? `Active — ${Math.max(1, Math.ceil((user.doubleXpUntil - nowMs) / 60000))} min left. Buying adds more time.` : "Every answer earns twice the XP. Great before a long session.", cost: DOUBLE_XP_COST, disabled: false, onBuy: buyDoubleXp },
+              { icon: "target", name: "Combo shield", desc: `Saves a combo of 3+ from one mistake. Own ${user.comboShields || 0}/${MAX_COMBO_SHIELDS}.`, cost: COMBO_SHIELD_COST, disabled: (user.comboShields || 0) >= MAX_COMBO_SHIELDS, onBuy: buyShield },
+              { icon: "bulb", name: "Hint token", desc: `An extra hint from Toki once your ${FREE_HINTS_PER_LESSON} free hints in a lesson are used. Own ${user.hintTokens || 0}/${MAX_HINT_TOKENS}.`, cost: HINT_TOKEN_COST, disabled: (user.hintTokens || 0) >= MAX_HINT_TOKENS, onBuy: buyHints }
             ].map((item) => (
               <div key={item.name} style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
-                <div style={{ fontSize: 26 }}>{item.icon}</div>
+                <span style={{ width: 40, height: 40, borderRadius: 12, background: BRAND.soft, color: BRAND.green, display: "inline-flex", alignItems: "center", justifyContent: "center" }}><Icon name={item.icon} size={22} /></span>
                 <div style={{ flex: 1 }}><strong>{item.name}</strong><div style={{ ...styles.muted, fontSize: 13 }}>{item.desc}</div></div>
-                <button style={{ ...styles.button, minWidth: 74, opacity: item.disabled || user.coins < item.cost ? 0.45 : 1 }} disabled={item.disabled || user.coins < item.cost} onClick={item.onBuy}>{item.cost} 🪙</button>
+                <button style={{ ...styles.button, minWidth: 74, opacity: item.disabled || user.coins < item.cost ? 0.45 : 1 }} disabled={item.disabled || user.coins < item.cost} onClick={item.onBuy}>{item.cost} coins</button>
               </div>
             ))}
           </div>
@@ -6202,27 +6430,30 @@ function BaliBahasaApp() {
 
         {Object.keys(profiles).length > 1 ? (
           <div style={styles.card}>
-            <h3 style={{ marginTop: 0 }}>🏁 This week's race</h3>
+            <h3 style={{ marginTop: 0 }}><Icon name="flag" size={18} style={{ marginRight: 6 }} />This week's race</h3>
             <p style={{ ...styles.muted, marginTop: 0, fontSize: 13 }}>XP earned since Monday. Resets every week.</p>
             {weeklyRace().map((r, i) => (
               <div key={r.name} style={{ ...styles.item, marginTop: 8, display: "flex", alignItems: "center", gap: 10, ...(r.name === activeProfile ? styles.active : {}) }}>
-                <div style={{ fontSize: 22, width: 30 }}>{["🥇", "🥈", "🥉"][i] || `${i + 1}.`}</div>
-                <div style={{ flex: 1 }}><strong>{r.name}</strong><div style={{ ...styles.muted, fontSize: 12 }}>🔥 {r.streak}-day streak</div></div>
+                <div style={{ fontSize: 22, width: 30 }}>{["", "", ""][i] || `${i + 1}.`}</div>
+                <div style={{ flex: 1 }}><strong>{r.name}</strong><div style={{ ...styles.muted, fontSize: 12 }}><Icon name="flame" size={18} style={{ marginRight: 6 }} />{r.streak}-day streak</div></div>
                 <strong>{r.xp} XP</strong>
               </div>
             ))}
           </div>
         ) : (
           <div style={styles.card}>
-            <h3 style={{ marginTop: 0 }}>🏁 Weekly race</h3>
+            <h3 style={{ marginTop: 0 }}><Icon name="flag" size={18} style={{ marginRight: 6 }} />Weekly race</h3>
             <p style={{ ...styles.muted, margin: 0, fontSize: 13 }}>Add a second learner under Switch Profile to race each other on XP every week.</p>
           </div>
         )}
 
+          </>
+        ) : (
+          <>
         <div style={styles.card}>
-          <h3 style={{ marginTop: 0 }}>🧠 How your lessons adapt</h3>
+          <h3 style={{ marginTop: 0 }}>How your lessons adapt</h3>
           <div style={{ ...styles.item, display: "flex", gap: 10, alignItems: "center" }}>
-            <div style={{ fontSize: 26 }}>{adapt.icon}</div>
+            <div style={{ fontSize: 26 }}><Icon name={adaptiveMode === "stretch" ? "bolt" : adaptiveMode === "support" ? "sparkle" : "target"} size={26} /></div>
             <div><strong>{adapt.label} mode</strong><div style={{ ...styles.muted, fontSize: 13 }}>{adapt.about}</div></div>
           </div>
           {(() => {
@@ -6261,14 +6492,14 @@ function BaliBahasaApp() {
             <input type="checkbox" checked={Boolean(user.phoneVoice)} onChange={(e) => updateUser({ phoneVoice: e.target.checked })} /> Use my phone's own voice instead
           </label>
           <p style={{ ...styles.muted, fontSize: 12, margin: "4px 0 0" }}>Natural Indonesian voices. In conversations the other speaker uses the other voice.</p>
-          <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => startAssessment(Math.min(levelRoadmap.length, Math.max(2, user.currentLevel || 1)), true)}>🧭 Retake the level check (3 min)</button>
+          <button style={{ ...styles.button, width: "100%", marginTop: 12 }} onClick={() => startAssessment(Math.min(levelRoadmap.length, Math.max(2, user.currentLevel || 1)), true)}>Retake the level check (3 min)</button>
           <h4 style={{ margin: "14px 0 8px" }}>What you need Indonesian for</h4>
           {renderPriorityChips()}
           <p style={{ ...styles.muted, fontSize: 12, marginBottom: 0 }}>Reviews come just before you'd forget each word. Mostly right → lessons speed up. Struggling → more practice and hints.</p>
         </div>
 
         <div style={styles.card}>
-          <h3 style={{ marginTop: 0 }}>🎨 Themes</h3>
+          <h3 style={{ marginTop: 0 }}>Themes</h3>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(130px,1fr))", gap: 8 }}>
             {Object.entries(THEMES).map(([id, t]) => {
               const owned = (user.ownedThemes || ["night"]).includes(id);
@@ -6276,7 +6507,7 @@ function BaliBahasaApp() {
               return (
                 <button key={id} style={{ ...styles.button, padding: 8, minHeight: 76, textAlign: "left", background: t.bg, ...(active ? { border: `2px solid ${BRAND.green}` } : {}), opacity: !owned && user.coins < t.cost ? 0.55 : 1 }} disabled={!owned && user.coins < t.cost} onClick={() => chooseTheme(id)}>
                   <strong style={{ fontSize: 13 }}>{t.name}</strong>
-                  <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>{active ? "✓ In use" : owned ? "Owned · tap to use" : `${t.cost} 🪙`}</div>
+                  <div style={{ fontSize: 12, opacity: 0.85, marginTop: 4 }}>{active ? "✓ In use" : owned ? "Owned · tap to use" : `${t.cost} coins`}</div>
                 </button>
               );
             })}
@@ -6284,20 +6515,20 @@ function BaliBahasaApp() {
         </div>
 
         <div style={styles.card}>
-          <h3 style={{ marginTop: 0 }}>⏰ Daily reminder</h3>
+          <h3 style={{ marginTop: 0 }}>Daily reminder</h3>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <label style={{ ...styles.muted, fontSize: 14 }} htmlFor="reminder-time">Remind me at</label>
             <input id="reminder-time" type="time" style={{ ...styles.input, width: 130, minHeight: 44 }} value={user.reminderTime || "19:00"} onChange={(e) => updateUser({ reminderTime: e.target.value || "19:00", notifiedDate: "" })} />
           </div>
-          <button style={{ ...styles.primary, width: "100%", marginTop: 10 }} onClick={downloadReminder}>📅 Add daily reminder to my calendar</button>
+          <button style={{ ...styles.primary, width: "100%", marginTop: 10 }} onClick={downloadReminder}>Add daily reminder to my calendar</button>
           <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>Works on every phone: your calendar alerts you every day at this time.</p>
-          <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={toggleInAppNotify}>{user.notifyInApp ? "🔔 App notifications: On" : "🔕 App notifications: Off"}</button>
+          <button style={{ ...styles.button, width: "100%", marginTop: 10 }} onClick={toggleInAppNotify}>{user.notifyInApp ? "App notifications: On" : "App notifications: Off"}</button>
           <p style={{ ...styles.muted, fontSize: 12, margin: "6px 0 0" }}>Notifies you at reminder time if the app is open (even in a background tab) and today's goal isn't done.</p>
         </div>
 
         {renderInstallCard("profile")}
         <div style={styles.card}>
-          <h3 style={{ marginTop: 0 }}>🔁 Move my progress</h3>
+          <h3 style={{ marginTop: 0 }}><Icon name="repeat" size={18} style={{ marginRight: 6 }} />Move my progress</h3>
           <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>
             {installEnv.standalone
               ? "✓ You're using the home-screen app. Started in Safari first? Copy your code there, then paste it here."
@@ -6307,11 +6538,11 @@ function BaliBahasaApp() {
         </div>
 
         <div style={styles.card}>
-          <h3 style={{ marginTop: 0 }}>💾 Backup & restore</h3>
+          <h3 style={{ marginTop: 0 }}>Backup & restore</h3>
           <p style={{ ...styles.muted, fontSize: 13, marginTop: 0 }}>Progress is saved only on this phone. Save a backup now and then — and before changing phones or clearing your browser.</p>
           <div style={styles.grid2}>
-            <button style={styles.primary} onClick={exportBackup}>📤 Save backup</button>
-            <button style={styles.button} onClick={() => importRef.current?.click()}>📥 Restore</button>
+            <button style={styles.primary} onClick={exportBackup}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Save backup</button>
+            <button style={styles.button} onClick={() => importRef.current?.click()}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Restore</button>
           </div>
           {importInput}
           {backupMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{backupMessage}</div> : null}
@@ -6323,7 +6554,8 @@ function BaliBahasaApp() {
             <button style={styles.button} onClick={() => setShowProfileManager(true)}>Switch Profile</button>
             <button style={styles.button} onClick={() => updateUser({ muted: !user.muted })}>{user.muted ? "Unmute Sounds" : "Mute Sounds & Vibration"}</button>
             <button style={styles.button} onClick={() => updateUser({ autoPlayAnswer: !user.autoPlayAnswer })}>{user.autoPlayAnswer ? "Auto-play Answer: On" : "Auto-play Answer: Off"}</button>
-            <button style={styles.button} onClick={() => updateUser({ micVisual: (user.micVisual || "on") === "off" ? "on" : "off" })}>{(user.micVisual || "on") === "off" ? "🎙️ Mic visualiser: Off" : "🎙️ Mic visualiser: On"}</button>
+            <button style={styles.button} onClick={() => updateUser({ autoPlayPrompt: user.autoPlayPrompt === false })}>{user.autoPlayPrompt === false ? "Read questions aloud: Off" : "Read questions aloud: On"}</button>
+            <button style={styles.button} onClick={() => updateUser({ micVisual: (user.micVisual || "on") === "off" ? "on" : "off" })}>{(user.micVisual || "on") === "off" ? "Mic visualiser: Off" : "Mic visualiser: On"}</button>
             {micPulseOnly && (user.micVisual || "on") !== "off" ? (
               <button style={{ ...styles.button, fontSize: 13 }} onClick={() => { try { localStorage.removeItem(MIC_PULSE_KEY); } catch { /* private mode */ } micClashRef.current = 0; setMicPulseOnly(false); }}>Try the live waveform again on this phone</button>
             ) : null}
@@ -6335,6 +6567,8 @@ function BaliBahasaApp() {
             }}>Reset Profile</button>
           </div>
         </div>
+          </>
+        )}
       </>
     );
   };
@@ -6401,7 +6635,7 @@ function BaliBahasaApp() {
                   <div style={styles.muted}>Level {profiles[name]?.currentLevel || 1} · {profiles[name]?.dayStreak || 0}-day streak</div>
                 </button>
                 {Object.keys(profiles).length > 1 ? (
-                  <button style={{ ...styles.button, ...styles.warn, minWidth: 52 }} onClick={() => deleteProfile(name)} aria-label={`Delete ${name}`} title={`Delete ${name}`}>🗑</button>
+                  <button style={{ ...styles.button, ...styles.warn, minWidth: 52 }} onClick={() => deleteProfile(name)} aria-label={`Delete ${name}`} title={`Delete ${name}`}></button>
                 ) : null}
               </div>
             ))}
@@ -6462,7 +6696,7 @@ function BaliBahasaApp() {
           <div style={styles.card}>
             <h3 style={{ marginTop: 0 }}>Moving from another phone?</h3>
             {!installEnv.standalone ? <div style={{ marginBottom: 8 }}>{renderMoveProgress(true)}</div> : null}
-            <button style={{ ...styles.button, width: "100%" }} onClick={() => importRef.current?.click()}>📥 Restore from a backup file</button>
+            <button style={{ ...styles.button, width: "100%" }} onClick={() => importRef.current?.click()}><Icon name="arrow" size={18} style={{ marginRight: 6 }} />Restore from a backup file</button>
             {backupMessage ? <div style={{ ...styles.muted, marginTop: 8 }}>{backupMessage}</div> : null}
           </div>
           {importInput}
