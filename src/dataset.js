@@ -18,7 +18,7 @@
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path),
 //   levelPath (v4.0 topics: the level that teaches them, 7–10).
 
-export const DATASET_VERSION = "4.2.0";
+export const DATASET_VERSION = "4.3.0";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -3416,6 +3416,28 @@ export const scenes = [
   }
 ];
 
+// Sentence frames (v4.8): high-frequency patterns from Level 1. Swap a word into the gap and you
+// can say something new. eng uses {x} for the swapped-in part; a filler's third item overrides
+// the whole English sentence. casual: the informal version of the frame (when it differs).
+export const sentenceFrames = [
+  { id: "ada", level: 1, frame: "Ada ___?", eng: "Do you have {x}?", meaning: "Do you have …? / Is there …?", tip: "Ada = there is / have. Put a thing after it to ask if they've got it.",
+    fillers: [["kopi", "coffee"], ["air", "water"], ["es teh", "iced tea"], ["toilet", "a toilet", "Is there a toilet?"], ["wifi", "wifi"], ["kamar kosong", "a free room"], ["handuk", "a towel"], ["nasi goreng", "fried rice"]] },
+  { id: "sayamau", level: 1, frame: "Saya mau ___.", casual: "Aku mau ___.", eng: "I'd like {x}.", meaning: "I'd like … / I want …", tip: "Mau = want. Works for things (kopi) and actions (bayar, pulang).",
+    fillers: [["kopi", "a coffee"], ["air", "water"], ["nasi goreng", "fried rice"], ["ke pantai", "to go to the beach"], ["bayar", "to pay"], ["pulang", "to go home"]] },
+  { id: "mau", level: 1, frame: "Mau ___?", eng: "Do you want {x}?", meaning: "Do you want …? / Would you like …?", tip: "Mau on its own, as a question, is how people offer things.",
+    fillers: [["kopi", "a coffee"], ["makan", "to eat"], ["minum", "a drink"], ["pulang", "to go home"], ["ke pantai", "to go to the beach"], ["coba", "to try"]] },
+  { id: "berapa", level: 1, frame: "___ berapa?", eng: "How much is {x}?", meaning: "How much is …?", tip: "Name the thing, then berapa. The quickest way to ask a price.",
+    fillers: [["Ini", "this"], ["Itu", "that"], ["Kopi", "the coffee"], ["Kelapa", "a coconut"], ["Satu kilo", "one kilo"], ["Sewa motor", "scooter hire"]] },
+  { id: "dimana", level: 1, frame: "Di mana ___?", eng: "Where is {x}?", meaning: "Where is …?", tip: "You can also put the place first: Toilet di mana?",
+    fillers: [["toilet", "the toilet"], ["pantai", "the beach"], ["ATM", "the ATM"], ["apotek", "the pharmacy"], ["pasar", "the market"], ["pintu keluar", "the exit"]] },
+  { id: "boleh", level: 2, frame: "Boleh ___?", eng: "May I {x}?", meaning: "May I …? / Is it OK to …?", tip: "Boleh = allowed. A polite way to ask permission.",
+    fillers: [["duduk di sini", "sit here"], ["foto", "take a photo"], ["coba", "try it"], ["parkir di sini", "park here"], ["bayar pakai kartu", "pay by card"], ["minta air", "have some water"]] },
+  { id: "bisa", level: 2, frame: "Bisa ___?", eng: "Can you {x}?", meaning: "Can you …?", tip: "Bisa = can. Use it to ask someone to do something.",
+    fillers: [["bantu saya", "help me"], ["ulang", "say that again"], ["tunggu sebentar", "wait a moment"], ["pelan-pelan", "slow down", "Can you go slowly?"], ["kurang", "go a bit lower", "Can you go a bit lower? (bargaining)"], ["antar saya", "take me"]] },
+  { id: "sudah", level: 2, frame: "Sudah ___ belum?", casual: "Udah ___ belum?", eng: "Have you {x} yet?", meaning: "Have you … yet?", tip: "Sudah … belum? = already … or not yet? Very common, and friendly.",
+    fillers: [["makan", "eaten"], ["sampai", "arrived"], ["bayar", "paid"], ["selesai", "finished"], ["siap", "ready", "Are you ready yet?"], ["mandi", "showered"]] }
+];
+
 export const baliBahasaDataset = {
   meta: {
     name: "Bali Bahasa Conversation Dataset",
@@ -3429,6 +3451,7 @@ export const baliBahasaDataset = {
   topics,
   missions,
   scenes,
+  sentenceFrames,
   wordBuilding,
   commonWordOrder,
   dialogues,
