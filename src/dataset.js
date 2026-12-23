@@ -18,7 +18,7 @@
 // Topic fields: recogniseOnly (default for its items), optional (not part of the level path),
 //   levelPath (v4.0 topics: the level that teaches them, 7–10).
 
-export const DATASET_VERSION = "4.3.0";
+export const DATASET_VERSION = "4.4.0";
 
 const makePhrase = (id, idn, eng, level = 1, tags = [], pattern = "", breakdown = [], extra = {}) => ({
   id,
@@ -3438,6 +3438,31 @@ export const sentenceFrames = [
     fillers: [["makan", "eaten"], ["sampai", "arrived"], ["bayar", "paid"], ["selesai", "finished"], ["siap", "ready", "Are you ready yet?"], ["mandi", "showered"]] }
 ];
 
+// How locals really talk (v4.9): particles and fillers. They rarely translate word for word, so the
+// questions ask how a line *sounds* (feel) and which particle fits. lines: [Indonesian, English].
+export const particles = [
+  { id: "ya", word: "ya", level: 2, feel: "Friendly — softens a request", gist: "“…okay?” / “please”", tip: "Put it at the end to sound warm, not bossy.",
+    lines: [["Tunggu sebentar, ya.", "Wait a moment, okay?"], ["Jangan lupa, ya!", "Don't forget, okay!"], ["Dua kopi, ya.", "Two coffees, please."]] },
+  { id: "kan", word: "kan", level: 2, feel: "Checking — “right?”", gist: "“…right?” / “isn't it?”", tip: "Says something you think is true and checks the other person agrees.",
+    lines: [["Kamu dari Australia, kan?", "You're from Australia, right?"], ["Besok libur, kan?", "Tomorrow's a day off, right?"], ["Enak, kan?", "It's good, isn't it?"]] },
+  { id: "kok", word: "kok", level: 2, feel: "Surprised — “how come?”", gist: "“how come…?”", tip: "Usually at the start. Shows something isn't what you expected.",
+    lines: [["Kok mahal?", "How come it's so expensive?"], ["Kok belum datang?", "How come they're not here yet?"], ["Kok sepi hari ini?", "How come it's so quiet today?"]] },
+  { id: "dong", word: "dong", level: 2, feel: "Pushing — “come on” / “of course”", gist: "“come on!” / “obviously”", tip: "Friendly pressure, or 'that's obvious'. Use it with friends, not officials.",
+    lines: [["Ayo, dong!", "Come on!"], ["Bantu, dong!", "Help me out, come on!"], ["Ya iya, dong.", "Well, of course!"]] },
+  { id: "sih", word: "sih", level: 2, feel: "Softening — “though” / “anyway”", gist: "“…though” / “…anyway?”", tip: "Takes the edge off. In a question it sounds curious, or a little impatient.",
+    lines: [["Enak sih, tapi mahal.", "It's good, though it's expensive."], ["Kenapa sih?", "Why, though? / What's up?"], ["Siapa sih dia?", "Who is that, anyway?"]] },
+  { id: "deh", word: "deh", level: 2, feel: "Deciding — “okay then” / “go on”", gist: "“…then” / “go on”", tip: "Settles something, or gently persuades someone to try.",
+    lines: [["Ya udah, deh.", "Okay then, fine."], ["Coba, deh!", "Go on, try it!"], ["Saya ambil yang ini, deh.", "I'll take this one, then."]] },
+  { id: "lho", word: "lho", level: 2, feel: "Surprise — or “you know!”", gist: "“oh!” / “…you know”", tip: "At the start: surprise. At the end: a friendly heads-up. Also written loh.",
+    lines: [["Lho, kamu di sini?", "Oh! You're here?"], ["Ini enak, lho!", "This is really good, you know!"], ["Hati-hati, lho. Licin.", "Careful, you know. It's slippery."]] },
+  { id: "nih", word: "nih", level: 2, feel: "Here and now — pointing at something", gist: "“here” / “this one”", tip: "Casual ini. Points at something right in front of you, or how things are right now.",
+    lines: [["Ini nih, kopinya.", "Here you go, your coffee."], ["Panas nih hari ini.", "It's really hot today."], ["Enak nih!", "This is good!"]] },
+  { id: "gitu", word: "gitu", level: 2, feel: "“Like that” / “I see”", gist: "“like that” / “so”", tip: "Casual begitu. Oh, gitu = Oh, I see.",
+    lines: [["Oh, gitu.", "Oh, I see."], ["Jangan gitu, dong.", "Don't be like that."], ["Katanya gitu.", "That's what they say."]] },
+  { id: "anu", word: "anu", level: 2, feel: "Searching for a word — “um…”", gist: "“um…” / “what's-it”", tip: "Fills the gap while you think. Handy when a word won't come!",
+    lines: [["Anu, Pak, saya mau tanya.", "Um, sir, I'd like to ask something."], ["Saya mau, anu, yang merah itu.", "I'd like, um, that red one."], ["Anu, di mana, ya, kuncinya?", "Um, where's the key, again?"]] }
+];
+
 export const baliBahasaDataset = {
   meta: {
     name: "Bali Bahasa Conversation Dataset",
@@ -3452,6 +3477,7 @@ export const baliBahasaDataset = {
   missions,
   scenes,
   sentenceFrames,
+  particles,
   wordBuilding,
   commonWordOrder,
   dialogues,
