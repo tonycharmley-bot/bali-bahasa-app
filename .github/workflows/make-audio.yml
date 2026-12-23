@@ -1,0 +1,64 @@
+# Kawani — make the recorded audio on GitHub (no computer setup needed).
+# Run it from the Actions tab: "Make audio" → Run workflow.
+# Needs a repository secret called GOOGLE_TTS_KEY (Settings → Secrets and variables → Actions).
+name: Make audio
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "samples = 5 test phrases per voice to listen to first; all = make every clip and add it to the app"
+        type: choice
+        options: [samples, all]
+        default: samples
+      hd:
+        description: "Use Google's newest Chirp 3 HD voices instead of WaveNet"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Make samples
+        if: inputs.mode == 'samples'
+        env:
+          GOOGLE_TTS_KEY: ${{ secrets.GOOGLE_TTS_KEY }}
+        run: node scripts/make-audio.mjs --sample ${{ inputs.hd && '--hd' || '' }}
+
+      - name: Save samples for download
+        if: inputs.mode == 'samples'
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-samples
+          path: audio-samples/
+
+      - name: Make every clip
+        if: inputs.mode == 'all'
+        env:
+          GOOGLE_TTS_KEY: ${{ secrets.GOOGLE_TTS_KEY }}
+        run: node scripts/make-audio.mjs ${{ inputs.hd && '--hd' || '' }}
+
+      - name: Add the clips to the app
+        if: inputs.mode == 'all' && always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/audio
+          if git diff --cached --quiet; then
+            echo "No new clips to add."
+          else
+            git commit -q -m "Add recorded audio clips"
+            git push
+            echo "Clips added — Vercel will deploy them automatically."
+          fi
