@@ -5,8 +5,8 @@ import baliBahasaDataset from "./dataset";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = "4.7.0";
-const APP_VERSION_LABEL = "Kawani 4.7";
+const APP_VERSION = "4.8.0";
+const APP_VERSION_LABEL = "Kawani 4.8";
 /* Kawani brand colours (Sawah) and heading font */
 const BRAND = { green: "#1F6B47", sun: "#F2B33D", paper: "#F7F5EE", ink: "#16231C", muted: "#5B6B61", line: "#E3E0D5", toki: "#4E9A6E", belly: "#BFDCA8", soft: "#EEF4EF" };
 const HEADING_FONT = "'Bricolage Grotesque', Inter, system-ui, sans-serif";
@@ -79,6 +79,7 @@ const LESSON_LENGTHS = [
 const defaultLessonLength = (goal) => (goal <= 100 ? 12 : goal <= 200 ? 20 : 40);
 const ADAPT_SKIP_KNOWN = 0.7; // skip multiple choice when you already know 70% of a level's words
 const STYLE_EVERY = 3; // every 3rd question: something you already know, in a different style
+const FRAME_EVERY = 4; // about every 4th lesson question practises a sentence frame (Ada …? Mau …? …)
 const BUILD_EVERY = 4; // in the word steps (1 and 2), about every 4th question puts a short phrase in order
 const BUILD_MAX_TILES = 4; // …2–4 words long
 const AFFIX_EVERY = 5; // from Level 2, about every 5th question practises a prefix/suffix
@@ -188,7 +189,8 @@ const STAGE_LABELS = {
   mastered: "Free Practice"
 };
 // Share of a stage's items that must be answered correctly at least once to move on.
-const STAGE_PASS_RATES = { "word-choice": 0.7, "word-typing": 0.7, phrases: 0.6, conversation: 0.8 };
+// Recognition is the slowest way to learn, so it only needs 40%: the rest keep coming back in recall and reviews.
+const STAGE_PASS_RATES = { "word-choice": 0.4, "word-typing": 0.7, phrases: 0.6, conversation: 0.8 };
 
 /* ------------------------------------------------------------------ */
 /* Text + answer checking                                              */
@@ -664,6 +666,35 @@ function makeWordDrills(words) {
 }
 
 // Word building: "what does berjalan mean?" then "jalan + ber- → to walk = ?"
+// Sentence frames: say it (build/type) and hear it (listen and pick the meaning), one pair per swapped-in word.
+const FRAMES_BY_ID = new Map((baliBahasaDataset?.sentenceFrames || []).map((f) => [f.id, f]));
+export function makeFrameDrills(frames) {
+  return (frames || []).flatMap((f) =>
+    f.fillers.flatMap(([x, xEng, engOverride], i) => {
+      const idn = f.frame.replace("___", x);
+      const casual = f.casual ? f.casual.replace("___", x) : null;
+      const eng = engOverride || f.eng.replace("{x}", xEng);
+      const others = f.fillers.filter((_, j) => j !== i).map(([, e2, o2]) => o2 || f.eng.replace("{x}", e2));
+      const frameWords = f.frame.replace(/[?.!]/g, "").replace("___", "").trim();
+      const common = {
+        frameId: f.id,
+        sourceKey: `frame-${f.id}-${i}`,
+        topicId: "core_basics",
+        category: "Sentence frame",
+        scenario: `Pattern · ${f.frame}`,
+        level: f.level,
+        breakdown: [[frameWords, f.meaning], [x, xEng]],
+        explanation: `${idn} = ${eng}\nPattern: ${f.frame} = ${f.meaning}. ${f.tip}`,
+        styles: casual ? { plain: idn, polite: idn, casual, eng, note: "", given: [] } : null
+      };
+      return [
+        { ...common, id: `frame-say-${f.id}-${i}`, type: "typing", instruction: `Say it with ${f.frame}`, prompt: eng, answers: withReorder([idn, ...(casual ? [casual] : [])], idn) },
+        { ...common, id: `frame-hear-${f.id}-${i}`, type: "listening", instruction: "Listen — what are they saying?", prompt: idn, answers: [eng], optionSource: "fixed", distractors: shuffle(others).slice(0, 3) }
+      ];
+    })
+  );
+}
+
 function makeAffixDrills(patterns) {
   return patterns.flatMap((p) =>
     p.examples.flatMap(([root, rootEng, word, eng]) => {
@@ -985,6 +1016,7 @@ export const baseContent = {
   conversation: makeConversationDrills(allChains),
   wordStyle: makeWordStyleDrills(allWords),
   affix: makeAffixDrills(WORD_BUILDING),
+  frames: makeFrameDrills(baliBahasaDataset?.sentenceFrames || []),
   sentence: makeSentenceDrills(allWords),
   dialogue: makeDialogueDrills(DIALOGUES)
 };
@@ -2346,6 +2378,7 @@ function BaliBahasaApp() {
       conversation: baseContent.conversation,
       wordStyle: baseContent.wordStyle.filter(visible),
       affix: baseContent.affix,
+      frames: baseContent.frames,
       dialogue: baseContent.dialogue,
       sentence: baseContent.sentence,
       phrasebook: phrasebookDrills
@@ -2353,7 +2386,7 @@ function BaliBahasaApp() {
   }, [user.showMature, phrasebookDrills]);
 
   const allDrills = useMemo(
-    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.dialogue, ...content.sentence, ...phrasebookDrills], (d) => d.id),
+    () => uniqueBy([...content.words, ...content.typing, ...content.builder, ...content.listening, ...content.choice, ...content.speak, ...content.conversation, ...content.wordStyle, ...content.affix, ...content.frames, ...content.dialogue, ...content.sentence, ...phrasebookDrills], (d) => d.id),
     [content, phrasebookDrills]
   );
   const drillById = useMemo(() => new Map(allDrills.map((d) => [d.id, d])), [allDrills]);
@@ -2524,12 +2557,20 @@ function BaliBahasaApp() {
       return lc.wordDrills
         .filter((d) => d.type === "word-choice")
         // Stretch mode fast-tracks straight to producing the word in Bahasa.
-        .map((d) => ((stats[d.id]?.correct || 0) >= 1 ? lc.wordDrills.find((x) => x.id === `word-${adaptiveMode === "stretch" ? "en-id" : "id-en"}-${d.sourceKey}`) || lc.wordDrills.find((x) => x.id === `word-id-en-${d.sourceKey}`) || d : d));
+        .map((d) => {
+          if ((stats[d.id]?.correct || 0) < 1) return d;
+          // Recognised once: next time you hear it or say it, rather than picking the English again.
+          const listen = drillById.get(`word-listen-${d.sourceKey}`);
+          const say = lc.wordDrills.find((x) => x.id === `word-en-id-${d.sourceKey}`);
+          const pick = adaptiveMode === "stretch" ? say : hashString(d.id) % 2 ? say || listen : listen || say;
+          return pick || lc.wordDrills.find((x) => x.id === `word-id-en-${d.sourceKey}`) || d;
+        });
     }
     if (stage === "word-typing") {
       if (adaptiveMode === "stretch") return lc.wordDrills.filter((d) => d.type === "word-en-id"); // recall only
       if (adaptiveMode === "support") return lc.wordDrills; // recognition mixed back in
-      return lc.wordDrills.filter((d) => d.type !== "word-choice");
+      const say = lc.wordDrills.filter((d) => d.type === "word-en-id");
+      return say.length ? say : lc.wordDrills.filter((d) => d.type !== "word-choice");
     }
     if (stage === "phrases") {
       if (adaptiveMode === "stretch") return [...pd.builder, ...pd.typing];
@@ -2862,6 +2903,19 @@ function BaliBahasaApp() {
   };
 
   // Something you've already got right, in a style you haven't used lately (listening, speaking, building, typing…).
+  // Sentence frames unlocked at your level: new ones first (heard before said), then the least practised.
+  const pickFrame = (avoid) => {
+    const stats = user.drillStats || {};
+    const lvl = user.currentLevel || 1;
+    const cands = (content.frames || []).filter((d) => d.level <= lvl && !avoid.has(d.id) && notKnown(d));
+    if (!cands.length) return null;
+    const heardOk = (d) => (stats[`frame-hear-${d.frameId}-${d.sourceKey.split("-").pop()}`]?.correct || 0) >= 1;
+    const score = (d) => (stats[d.id]?.correct || 0) * 10 + (d.type === "typing" && !heardOk(d) ? 5 : 0) + d.level;
+    const ranked = [...cands].sort((a, b) => score(a) - score(b));
+    const top = ranked.slice(0, 6);
+    return top[Math.floor(Math.random() * top.length)];
+  };
+
   const pickStyleSwitch = (avoid) => {
     const stats = user.drillStats || {};
     const learned = new Set();
@@ -2874,7 +2928,9 @@ function BaliBahasaApp() {
     const lastTypes = new Set([current?.type, ...used.slice(-2)].map((t) => STYLE_NAMES[t]));
     const count = (t) => used.filter((x) => STYLE_NAMES[x] === STYLE_NAMES[t]).length;
     // Stretch mode: recall and speaking rather than tapping.
-    const styles = [...new Set(cands.map((d) => d.type))].filter((t) => !lastTypes.has(STYLE_NAMES[t]) && !(adaptiveMode === "stretch" && STYLE_NAMES[t] === "multiple choice"));
+    // Mix in listening, speaking and producing; multiple choice and "type the meaning" only in Support mode.
+    const passive = (t) => STYLE_NAMES[t] === "multiple choice" || STYLE_NAMES[t] === "type the meaning";
+    const styles = [...new Set(cands.map((d) => d.type))].filter((t) => !lastTypes.has(STYLE_NAMES[t]) && !(adaptiveMode !== "support" && passive(t)));
     if (!styles.length) return null;
     // Least-used style this lesson first; ties broken at random.
     const minUse = Math.min(...styles.map(count));
@@ -3025,6 +3081,11 @@ function BaliBahasaApp() {
       const d = pickSentence(avoid);
       if (d) return { drill: d, kind: "sentence" };
     }
+    // Sentence frames from Level 1: every new word becomes something you can say.
+    if (st !== "test" && (sess.framed || 0) < Math.floor(n / FRAME_EVERY) && lastKind !== "frame") {
+      const d = pickFrame(avoid);
+      if (d) return { drill: d, kind: "frame" };
+    }
     // Steps 1–2: put words in order from the first lesson, not just at the Phrases step.
     if ((st === "word-choice" || st === "word-typing") && (sess.built || 0) < Math.floor(n / BUILD_EVERY) && lastKind !== "builder") {
       const d = pickEarlyBuilder(avoid);
@@ -3080,6 +3141,7 @@ function BaliBahasaApp() {
         session: { ...sess, reviews: (sess.reviews || 0) + (inj.kind === "review" ? 1 : 0), styled: (sess.styled || 0) + (inj.kind === "style" ? 1 : 0), affixed: (sess.affixed || 0) + (inj.kind === "affix" ? 1 : 0),
           built: (sess.built || 0) + (inj.kind === "builder" ? 1 : 0),
           sentenced: (sess.sentenced || 0) + (inj.kind === "sentence" ? 1 : 0),
+          framed: (sess.framed || 0) + (inj.kind === "frame" ? 1 : 0),
           dialogues: (sess.dialogues || 0) + (inj.kind === "dialogue" && inj.drill.id.endsWith("-q1") ? 1 : 0),
           dialogueIds: inj.kind === "dialogue" ? [...(sess.dialogueIds || []), inj.drill.id] : sess.dialogueIds || [] } });
       setDrillNonce((x) => x + 1);
@@ -4398,6 +4460,12 @@ function BaliBahasaApp() {
               if (!p) return "🧱 Word building";
               const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`affix-mean-${p.id}-`) || id.startsWith(`affix-build-${p.id}-`));
               return met ? `🧱 Word building · ${p.affix} = ${p.meaning}` : `🧱 New pattern · ${p.affix} = ${p.meaning}. ${p.tip}`;
+            })() : injectedKind === "frame" ? (() => {
+              const f = FRAMES_BY_ID.get(current.frameId);
+              if (!f) return "💬 Sentence pattern";
+              const shown = speakingStyle === "casual" && f.casual ? f.casual : f.frame;
+              const met = Object.keys(user.drillStats || {}).some((id) => id.startsWith(`frame-say-${f.id}-`) || id.startsWith(`frame-hear-${f.id}-`));
+              return met ? `💬 Pattern · ${shown} = ${f.meaning}` : `💬 New pattern · ${shown} = ${f.meaning} ${f.tip}`;
             })() : injectedKind === "weak" ? "🎯 One you missed before — have another go" : "🔁 Quick review — this one was due today"}
           </div>
         ) : null}
